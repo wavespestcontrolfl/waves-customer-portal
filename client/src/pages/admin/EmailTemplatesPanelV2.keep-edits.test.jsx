@@ -380,7 +380,7 @@ it("holds the page against a swipe while a new template is open, and lets go on 
   await screen.findByDisplayValue("Subject A");
   const held = () => document.querySelector("[data-swipe-hold]");
   expect(held()).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "New Template" }));
+  fireEvent.click(screen.getByRole("button", { name: "New template" }));
   expect(held()).toContainElement(screen.getByText("New email template"));
   fireEvent.click(within(held()).getByRole("button", { name: "Cancel" }));
   expect(held()).toBeNull();

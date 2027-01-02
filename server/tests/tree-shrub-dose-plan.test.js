@@ -10,7 +10,7 @@ const CARDS = [
 ];
 const FACTS = { serviceId: 'visit-1', serviceLine: 'tree_shrub' };
 const VISIT = { id: 'visit-1', customer_id: 'c1', property_id: 'p1', scheduled_date: '2026-12-22' };
-const home = (extra = {}) => ({ id: 'p1', customer_id: 'c1', address_line1: '100 Fixture St', city: 'Sarasota', zip: '34231', ...extra });
+const home = (extra = {}) => ({ id: 'p1', customer_id: 'c1', active: true, address_line1: '100 Fixture St', city: 'Sarasota', zip: '34231', ...extra });
 const measured = (property, saved) => ({ ...property, service_area_measurements: { addressKey: addressKey(property), ...saved } });
 
 // Every read answers from one table of fixtures; a chain method returns the chain.

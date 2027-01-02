@@ -7,7 +7,7 @@ const SERVICE_MINUTES = 60;
 // Other recurring work (including foam) remains office-scheduled.
 const ALLOCATABLE_FAMILIES = new Set([
   'pest_control', 'lawn_care', 'tree_shrub', 'mosquito',
-  'termite_bait', 'rodent_bait', 'palm_injection',
+  'termite_bait', 'rodent_bait', 'palm_injection', 'bed_weed_control',
 ]);
 
 function capacityUnavailable() {

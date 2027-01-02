@@ -411,3 +411,16 @@ it('a technician adds a code where no entrance is a keypad', async () => {
   tap('Save');
   await waitFor(() => expect(sent()).toEqual([['POST', `/admin/neighborhood-access/mine/${ID}/entries`, { gateLabel: 'Back gate', code: '2468' }]]));
 });
+
+it.each([[false], [true]])('says when a code last worked, for the office and a technician (own: %s)', async (own) => {
+  const worked = (id, lastWorkedAt, over) => entrance(id, `Gate ${id}`, { lastWorkedAt, ...over });
+  hood.entries = [
+    worked('1', '2026-12-25T14:00:00Z'), worked('2', '2025-12-12T15:00:00Z'), worked('3', null),
+    // Old: the same press is the last confirmed day, said once. A later office yes is another day.
+    worked('4', '2026-03-02T15:00:00Z', { stale: true, lastConfirmedAt: '2026-03-02T15:00:00Z' }),
+    worked('5', '2026-03-02T15:00:00Z', { stale: true, lastConfirmedAt: '2026-04-06T15:00:00Z' }),
+  ];
+  await open({ own });
+  const said = lines('Entrances').map((text) => text.match(/Worked (?:today|[A-Z][a-z]+ \d+(?:, \d{4})?)|Last confirmed [A-Z][a-z]+ \d+/g));
+  expect(said).toEqual([['Worked today'], ['Worked Dec 12, 2025'], null, ['Last confirmed Mar 2'], ['Worked Mar 2', 'Last confirmed Apr 6']]);
+});

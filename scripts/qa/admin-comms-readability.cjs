@@ -127,14 +127,10 @@ async function main() {
         const scroller = table.locator("xpath=..");
         const scroll = await scroller.evaluate((node) => ({ client: node.clientWidth, scroll: node.scrollWidth, role: node.getAttribute("role"), label: node.getAttribute("aria-label"), tabIndex: node.tabIndex }));
         if (spec.width < 1000) {
-          assert.ok(scroll.scroll > scroll.client + 1, `${tag} ${label} must retain horizontal width`);
-          assert.equal(scroll.role, "region", `${tag} ${label} scroll region`);
-          assert.equal(scroll.label, label, `${tag} ${label} region name`);
-          assert.equal(scroll.tabIndex, 0, `${tag} ${label} keyboard access`);
-          await scroller.focus();
-          const before = await scroller.evaluate((node) => node.scrollLeft);
-          await page.keyboard.press("ArrowRight");
-          assert.ok(await scroller.evaluate((node) => node.scrollLeft) > before, `${tag} ${label} ArrowRight scroll`);
+          // A phone shows each record as labelled rows, so nothing is cut off at the side.
+          assert.ok(scroll.scroll <= scroll.client + 1, `${tag} ${label} must fit without sideways scrolling`);
+          const unlabelled = await table.locator("tbody td:not([data-label]):not([colspan]):not(:has(button))").count();
+          assert.equal(unlabelled, 0, `${tag} ${label} every phone row has its label`);
         }
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${tag} ${label} page overflow`);
         await shot(label.toLowerCase().replaceAll(" ", "-"));

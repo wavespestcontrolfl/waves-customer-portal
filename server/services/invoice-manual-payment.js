@@ -162,6 +162,28 @@ async function retireOpenPaymentIntentBeforeSettlement(invoice, { action }) {
   return { status: 409, error: `Open payment session ${openPiId} could not be verified (${verdict.detail || 'payment service unavailable'}); resolve it before ${action}` };
 }
 
+// A card dispute not settled for this invoice yet: a won dispute puts the invoice back to the paid state of the disputed payment and
+// zeroes amount_paid, which would swallow a part received meanwhile. Undecided (no dispute_final), or won while this invoice is still
+// open (the combined closure marks the payment won before it restores each invoice; a crash can stop in between). Lost lets parts in.
+// The shapes the dispute handlers persist: markPaymentDisputed sets status 'disputed' (+ dispute_invoice_id), a closure adds dispute_final.
+const unsettledDispute = (conn, invoice) => conn('payments')
+  .whereRaw("(metadata->>'dispute_invoice_id' = CAST(? AS text) OR metadata->>'invoice_id' = CAST(? AS text))", [invoice.id, invoice.id])
+  .whereRaw("((status = 'disputed' AND metadata->>'dispute_final' IS NULL) OR metadata->>'dispute_final' IN ('won', 'warning_closed'))")
+  .first('id');
+
+// A payment row for this invoice, received, on its way or disputed: a card charge's row can name it only by the dispute.
+const paymentRowOnInvoice = (conn, id) => conn('payments')
+  .whereIn('status', ['paid', 'processing', 'disputed'])
+  .whereRaw("(metadata::jsonb ->> 'invoice_id' = ? OR metadata::jsonb ->> 'dispute_invoice_id' = ? OR metadata::jsonb ->> 'waves_invoice_id' = ?)", [id, id, id])
+  .first('id');
+
+// The bill of a prepaid year, whichever side the link is kept on.
+async function onPrepayTerm(conn, invoice) {
+  const { resolveInvoiceTermId } = require('./invoice-prepay');
+  return await resolveInvoiceTermId(invoice, conn, { strict: true })
+    || ((await conn.schema.hasTable('annual_prepay_terms')) && await conn('annual_prepay_terms').where({ prepay_invoice_id: invoice.id }).first('id'));
+}
+
 // Why this invoice cannot take a part payment right now, or null. `conn` is the pool (before the lock) or the transaction holding the invoice
 // lock. Auto Pay reads fail closed: an unreadable answer refuses. The messages are for the office, in plain English.
 async function partPaymentRefusal(conn, invoice) {
@@ -170,19 +192,8 @@ async function partPaymentRefusal(conn, invoice) {
   }
   const plan = await conn('payment_plans').where({ invoice_id: invoice.id, status: 'active' }).first('id');
   if (plan) return 'This invoice has a payment plan, so a part payment cannot be recorded on it.';
-  // A card dispute not settled for this invoice yet: a won dispute puts the invoice back to the paid state of the disputed payment and
-  // zeroes amount_paid, which would swallow a part received meanwhile. Undecided (no dispute_final), or won while this invoice is still
-  // open (the combined closure marks the payment won before it restores each invoice; a crash can stop in between). Lost lets parts in.
-  // The shapes the dispute handlers persist: markPaymentDisputed sets status 'disputed' (+ dispute_invoice_id), a closure adds dispute_final.
-  const openDispute = await conn('payments')
-    .whereRaw("(metadata->>'dispute_invoice_id' = CAST(? AS text) OR metadata->>'invoice_id' = CAST(? AS text))", [invoice.id, invoice.id])
-    .whereRaw("((status = 'disputed' AND metadata->>'dispute_final' IS NULL) OR metadata->>'dispute_final' IN ('won', 'warning_closed'))")
-    .first('id');
-  if (openDispute) return 'This invoice has a card dispute that is not settled yet, so a part payment cannot be recorded until it is.';
-  const { resolveInvoiceTermId } = require('./invoice-prepay');
-  const onTerm = await resolveInvoiceTermId(invoice, conn, { strict: true })
-    || ((await conn.schema.hasTable('annual_prepay_terms')) && await conn('annual_prepay_terms').where({ prepay_invoice_id: invoice.id }).first('id'));
-  if (onTerm) return 'This is an annual prepay invoice, so a part payment cannot be recorded on it.';
+  if (await unsettledDispute(conn, invoice)) return 'This invoice has a card dispute that is not settled yet, so a part payment cannot be recorded until it is.';
+  if (await onPrepayTerm(conn, invoice)) return 'This is an annual prepay invoice, so a part payment cannot be recorded on it.';
   try {
     const customer = await conn('customers').where({ id: invoice.customer_id }).first();
     if (!customer || await customerOnAutopay(customer, { db: conn, failClosed: true })) {
@@ -929,5 +940,8 @@ module.exports = {
   runManualPaymentPostCommitEffects,
   enrollPaidInvoiceReviewWithAlert,
   partPaymentRefusal,
+  unsettledDispute,
+  paymentRowOnInvoice,
+  onPrepayTerm,
   retireOpenPaymentIntentBeforeSettlement,
 };

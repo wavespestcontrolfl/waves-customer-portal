@@ -7,7 +7,7 @@ const path = require('path');
 const yaml = require('js-yaml');
 
 const ROOT = path.resolve(__dirname, '../..');
-const { plan, build, expired } = require('../../scripts/merge-batch');
+const { plan, build, clashes, expired } = require('../../scripts/merge-batch');
 const { members, batchRuns, CONTEXT } = require('../../scripts/merge-ready/batch');
 const { decide } = require('../../scripts/merge-ready/decide');
 const read = (name) => fs.readFileSync(path.join(ROOT, '.github/workflows', name), 'utf8');
@@ -69,6 +69,13 @@ describe('a batch in git', () => {
     expect(included.map((p) => p.sha)).toEqual([a, b]);
     expect(git('ls-tree', '--name-only', tip).trim().split('\n')).toEqual(['a.txt', 'b.txt', 'one.txt']);
     expect(members(git, tip, 'main')).toEqual([a, b]);
+  });
+
+  test('a PR that clashes with main is told apart, so it cannot hold a place for good', () => {
+    expect(clashes(git, a, clash)).toBe(true);
+    expect(clashes(git, a, b)).toBe(false);
+    const waitingPr = read('../../scripts/merge-batch/index.js').split('function waitingPr')[1].split('\n}')[0];
+    expect(waitingPr).toContain("clashes(pr.git, 'origin/main', pr.sha)");
   });
 
   test('counts for nobody when a file in it was edited by hand', () => {

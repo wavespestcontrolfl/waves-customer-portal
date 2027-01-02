@@ -49,16 +49,17 @@ describeDb('facts saved on a stored lookup', () => {
   });
 
   it('a lawn size is stored on the lookup it was measured for, and found again by its lot', async () => {
-    const parcel = { parcelId: `T${crypto.randomUUID().slice(0, 12)}`, county: 'Sarasota', polygon: [[[0, 0]]] };
-    const reading = { status: 'ok', version: 'test-1', totalSf: 5400, yearBuilt: 2005 };
+    const parcel = { parcelId: `T${crypto.randomUUID().slice(0, 12)}`, county: 'Sarasota', polygon: [[[0, 0], [0, 1], [1, 1], [0, 0]]] };
+    const reading = { status: 'ok', version: 'test-1', totalSf: 5400, yearBuilt: 2005, lookupLotSqFt: 9000 };
     process.env.GATE_LAWN_HEIGHT_RECORD = 'true';
     await cache.saveLookup(address, {
       propertyRecord: { _parcel: parcel, county: 'Sarasota', _lawnHeight: reading }, aiAnalysis: {}, satellite: { lat: 1, lng: 1 },
-      enriched: { estimatedTurfSf: 7000, turfSource: 'vision' }, meta: { timestamp: savedAt.toISOString() },
+      enriched: { propertyType: 'Single Family', yearBuilt: 2005, estimatedTurfSf: 7000, turfSource: 'vision' }, meta: { timestamp: savedAt.toISOString() },
     }, crypto.randomUUID());
     delete process.env.GATE_LAWN_HEIGHT_RECORD;
-    await new Promise((resolve) => { setTimeout(resolve, 300); });
     const stored = { ...reading, todaySf: 7000, todaySource: 'vision' };
+    // The size is put on the saved lookup in the background.
+    for (let i = 0; i < 400 && !(await row()).property_record._lawnHeight?.todaySource; i += 1) await new Promise((resolve) => { setTimeout(resolve, 25); });
     expect((await row()).property_record._lawnHeight).toEqual(stored);
     expect(await cache.getStoredLawnHeight(parcel, 'test-1')).toEqual(stored);
     expect(await cache.getStoredLawnHeight(parcel, 'test-2')).toBeUndefined();

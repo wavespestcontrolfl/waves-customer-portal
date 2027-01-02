@@ -45,7 +45,7 @@ describe("BuyerViewRow", () => {
     expect(screen.queryByText(/pay missing/)).not.toBeInTheDocument();
     unmount();
     show({ ownerProfit: { ...PROFIT, ownerPay: { officeMonths: 9, fieldMonths: 12, months: 12, missingMonths: 3 } } });
-    expect(screen.getByText("EBITDA after your pay, last 12 months · pay missing in 3")).toBeInTheDocument();
+    expect(screen.getByText("Last 12 months · pay missing in 3")).toBeInTheDocument();
   });
 
   test("a loss after pay is said plainly", () => {
@@ -57,7 +57,7 @@ describe("BuyerViewRow", () => {
   test("without a year to compare, revenue names its best month and says how many months", () => {
     show({ revenue: { value: 20000, growthPct: null, monthsCounted: 2 } });
     expect(screen.getByText("May brought in the most, $11,000")).toBeInTheDocument();
-    expect(screen.getByText("Revenue by month, 2 of the last 12 months")).toBeInTheDocument();
+    expect(screen.getByText("May brought in the most, $11,000").closest("figure")).toHaveTextContent("2 of the last 12 months");
   });
 
   test("a chart with nothing behind it is left out, and nothing at all leaves no section", () => {

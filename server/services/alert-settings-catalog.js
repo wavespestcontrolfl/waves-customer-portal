@@ -85,7 +85,7 @@ const OFFICE = [
     groups: [
       group('schedule', 'Schedule', ['schedule', 'appointment']),
       group('conflicts', 'Conflicts', ['schedule_conflict']),
-      group('service', 'Service', ['service', 'stale_visit_sweep', 'wdo_report_attention']),
+      group('service', 'Service', ['service', 'wdo_report_attention']),
       group('photos', 'Photos', ['visit_prep_photos']),
       group('stock', 'Truck and stock', ['truck_kit', 'truck_photo_check', 'inventory']),
       group('gates', 'Gate codes', ['access_codes']),

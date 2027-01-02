@@ -83,7 +83,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
   });
 
   test('a tree & shrub visit still to do has its card: the plan, the next visit and the amounts for the home, none of it saved', async () => {
-    const id = await visit('tree_shrub_program', { recurring_pattern: 'bimonthly', scheduled_date: '2026-06-10' });
+    const id = await visit('tree_shrub_program', { recurring_pattern: 'bimonthly', scheduled_date: '2026-06-10', created_at: '2026-05-01' }); // booked before bed weeds became their own service
     const { customer_id: customerId, service_id: serviceId } = await mockPg('scheduled_services').where({ id }).first();
     const [{ id: propertyId }] = await mockPg('customer_properties').insert({ customer_id: customerId, address_line1: '1 Fixture Way', city: 'Bradenton',
       zip: '34205', address_key: `fixture-${id}`, active: true, is_primary: true, bed_sqft: 2000 }).returning('id');
@@ -157,7 +157,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
       const [bond] = await mockPg('termite_bonds').insert({ customer_id: customerId, scheduled_service_id: anchor.id, service_type: 'Termite Bond Service (5-Year Term)', term_years: 5, started_at: '2024-03-03', renews_at: '2029-03-03' }).returning('id');
       expect((await card()).coverage).toBeNull();
       await mockPg('scheduled_services').where({ id: anchor.id }).update({ property_id: home });
-      expect((await card()).coverage).toEqual({ kind: 'bond', years: 5, ends: '2029-03-03' });
+      expect((await card()).coverage).toEqual({ kind: 'bond', years: 5, ends: '2029-03-03', repairs: false });
       await mockPg('termite_bonds').where({ id: bond.id }).update({ renews_at: '2026-06-10' });
       expect((await card()).coverage).toMatchObject({ kind: 'bond', ends: '2026-06-10' });
       await mockPg('termite_bonds').where({ id: bond.id }).update({ renews_at: '2026-06-09' });

@@ -7,10 +7,14 @@
 // download Schedule.
 export const FIELD_VIEW_ASSETS_ID = 'field-view-assets';
 
-// The modules /admin/dispatch loads: App.jsx's route, the page inside it, and a technician's clock above that.
+// The modules /admin/dispatch loads: App.jsx's route, the page inside it, and a technician's clock above that. Then
+// what a tap there loads and the phone must hold with no signal too: the long completion form with the job card
+// (SchedulePage.jsx), and a finished visit's own screen.
 export const FIELD_VIEW_MODULES = Object.freeze([
   '/src/pages/admin/AdminDispatchPage.jsx',
   '/src/pages/admin/DispatchPageV2.jsx',
+  '/src/pages/admin/SchedulePage.jsx',
+  '/src/components/tech/FinishedVisitSheet.jsx',
   '/src/pages/admin/FieldNotices.jsx',
 ]);
 
@@ -79,6 +83,8 @@ export const ADMIN_CORE_MODULES = Object.freeze([
   '/src/components/AdminLayoutV2.jsx',
   '/src/pages/admin/AdminDispatchPage.jsx',
   '/src/pages/admin/DispatchPageV2.jsx',
+  '/src/pages/admin/SchedulePage.jsx',
+  '/src/components/tech/FinishedVisitSheet.jsx',
   '/src/pages/admin/FieldNotices.jsx',
   '/src/pages/admin/EstimatesPageV2.jsx',
   '/src/pages/admin/EstimateToolViewV2.jsx',

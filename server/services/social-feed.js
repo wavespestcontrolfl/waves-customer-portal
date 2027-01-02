@@ -27,6 +27,7 @@
  */
 
 const logger = require('./logger');
+const { answerWithin } = require('../utils/answer-within');
 const gbpService = require('./google-business');
 const { WAVES_LOCATIONS } = require('../config/locations');
 
@@ -35,6 +36,8 @@ const FACEBOOK_PAGE_ID = process.env.FACEBOOK_PAGE_ID;
 const INSTAGRAM_ACCOUNT_ID = process.env.INSTAGRAM_ACCOUNT_ID;
 
 const TTL_MS = 15 * 60 * 1000; // 15 minutes
+// A copy up to this long past its time is shown at once while the next one is read; an older one only after 2.5 seconds.
+const SHOW_WHILE_READING_MS = 24 * 60 * 60 * 1000;
 const CAPTION_MAX = 300;
 const IG_LIMIT = 8;
 const FB_LIMIT = 8;
@@ -334,8 +337,13 @@ async function build() {
 async function getFeed({ force = false } = {}) {
   const now = Date.now();
   if (!force && CACHE.payload && now < CACHE.expires) return CACHE.payload;
-  if (INFLIGHT) return INFLIGHT;
+  const reading = readFeed();
+  if (force || !CACHE.payload) return reading;
+  return now - CACHE.expires < SHOW_WHILE_READING_MS ? CACHE.payload : answerWithin(reading, () => CACHE.payload);
+}
 
+function readFeed() {
+  if (INFLIGHT) return INFLIGHT;
   INFLIGHT = build()
     .then((payload) => {
       CACHE = { payload, expires: Date.now() + TTL_MS };

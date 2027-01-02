@@ -10,12 +10,15 @@
  * What was never opened is left out: a price nobody saw lost nothing. Margins are the Margins screen's own (real-margins.js).
  */
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
-const { resolvedRows, outcomeOf } = require('./estimate-winloss');
-const { currentData, oneServiceOf } = require('./estimate-one-service');
+const { SLICE_COLUMNS, resolvedRows, outcomeOf } = require('./estimate-winloss');
+const { PRICED_DATA, currentData, oneServiceOf } = require('./estimate-one-service');
 const { dimensionsFrom } = require('./estimate-pricing-audit');
 const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { basisOf, pricedVisits } = require('./real-margins');
 const { TARGET_PCT } = require('./customer-margins');
+const { KINDS, lineOf, plain } = require('./margin-rows');
+const { SERVICE_LINE_LABELS } = require('./estimate-service-lines');
+const { mapInTurns } = require('../utils/yield-to-loop');
 
 const DAYS = 365;
 const ENOUGH = 10; // estimates on each side of the middle price, and visits behind a margin
@@ -172,8 +175,8 @@ function byVisits(list) {
   return [...groups.values()];
 }
 
-function serviceRow(own, visits) {
-  const [{ service, name, per }] = own;
+function serviceRow(own, visits, name) {
+  const [{ service, per }] = own;
   const sizes = ['small', 'middle', 'large', NO_SIZE].map((size) => ({ size, lists: byVisits(own.filter((one) => one.size === size)) })).filter(({ lists }) => lists.length);
   // Homes of a size we do not know can be of any size, so their prices are not compared.
   sizes.filter(({ size }) => size !== NO_SIZE).forEach(({ lists }) => lists.forEach(markDearer));
@@ -184,6 +187,22 @@ function serviceRow(own, visits) {
     ...figures(sizes.flatMap(({ lists }) => lists), marginOf(visits)),
     sizes: sizes.map(({ size, lists }) => ({ key: size, name: sizeName(service, size), ...figures(lists, marginOf(visits.filter((visit) => visit.size === size))) })),
   };
+}
+
+/** The name of its Margins row. An old one-time estimate can have only the name of the service family, which alone would read as its plans. */
+function marginsName({ service, name, per }) {
+  if (per === 'month') return `Recurring ${KINDS[service].toLowerCase()}`;
+  return name === SERVICE_LINE_LABELS[service] ? `One-time ${(KINDS[service] || name).toLowerCase()}` : lineOf(name).of.replace(/^Recurring /, 'One-time ');
+}
+
+/** One name for each row. Two jobs of one Margins row are two prices here, so each of them keeps its own, and still says it is one-time. */
+function namesOf(rows) {
+  const names = rows.map(([one]) => marginsName(one));
+  return names.map((name, i) => {
+    if (names.indexOf(name) === names.lastIndexOf(name)) return name;
+    const own = plain(rows[i][0].name);
+    return /^One-time /.test(name) && !/^One-time /.test(own) ? `${own}, one time` : own;
+  });
 }
 
 /** A plan is one row per service. A one-time job is one row per job: an inspection and a treatment are not two prices of one thing. */
@@ -201,8 +220,7 @@ function sizeLookup(list) {
 }
 
 /** Finished visits with what the study adds: whether they belong to a plan, the estimate they came from, and the size. */
-async function sizedVisits(db, from, to, sizeOfVisit) {
-  const { visits } = await pricedVisits(db, from, to);
+async function sizedVisits(db, visits, sizeOfVisit) {
   // An included second visit has no price and no estimate of its own: it is a cost of the visit it follows.
   const booked = await db('scheduled_services as ss')
     .joinRaw('LEFT JOIN scheduled_services AS source ON ss.followup_included AND source.id = COALESCE(ss.followup_source_service_id, ss.parent_service_id)')
@@ -225,20 +243,27 @@ function visitsBehind(own, visits) {
   return visits.filter((visit) => sizes.has(visit.estimateId)).map((visit) => ({ ...visit, size: sizes.get(visit.estimateId) }));
 }
 
-const realCustomers = (query) => query.select('pricing_authority')
+const COLUMNS = ['pricing_authority', ...SLICE_COLUMNS.filter((column) => column !== 'estimate_data')];
+const realCustomers = (query) => query.whereNull('estimates.archived_at')
   .whereRaw(`NOT (LOWER(COALESCE(estimates.customer_name, '')) = ANY(?))`, [INTERNAL_TEST_CUSTOMERS])
   .modify(whereNotInternalTestCustomer, 'estimates.customer_id');
 
 async function getPriceStudy(db, { now = new Date() } = {}) {
   const [from, to] = [etDateString(addETDays(now, -DAYS)), etDateString(now)];
-  const rows = (await resolvedRows(parseETDateTime(`${from}T00:00`).getTime(), { beforeMs: now.getTime(), narrow: realCustomers })).map(studied).filter(Boolean);
+  const [decided, { visits: finished }, competitors] = await Promise.all([
+    resolvedRows(parseETDateTime(`${from}T00:00`).getTime(), { beforeMs: now.getTime(), narrow: realCustomers, columns: [...COLUMNS, db.raw(PRICED_DATA)] }),
+    pricedVisits(db, from, to, { buyerOnly: true, supplies: true }),
+    require('./competitor-prices').getCompetitorPrices(db, { from, now }),
+  ]);
+  const rows = (await mapInTurns(decided, studied)).filter(Boolean);
   const list = rows.filter((one) => !one.out);
-  const visits = await sizedVisits(db, from, to, sizeLookup(list));
+  const visits = await sizedVisits(db, finished, sizeLookup(list));
   const rowsOf = new Map();
   for (const one of list) rowsOf.set(rowKeyOf(one), [...(rowsOf.get(rowKeyOf(one)) || []), one]);
   // A job done once or twice has nothing to compare, so it is counted and not listed. A plan always has its row.
   const [listed, rare] = [true, false].map((shown) => [...rowsOf.values()].filter((own) => (own[0].per === 'month' || own.length >= ENOUGH_FOR_A_MIDDLE) === shown));
-  const services = listed.map((own) => serviceRow(own, visitsBehind(own, visits)));
+  const names = namesOf(listed);
+  const services = listed.map((own, i) => serviceRow(own, visitsBehind(own, visits), names[i]));
   return {
     from,
     to,
@@ -246,7 +271,7 @@ async function getPriceStudy(db, { now = new Date() } = {}) {
     services,
     rareJobs: rare.flat().length,
     bundles: count(rows, (one) => one.out === 'bundles'),
-    competitors: await require('./competitor-prices').getCompetitorPrices(db, { from, now }),
+    competitors,
   };
 }
 

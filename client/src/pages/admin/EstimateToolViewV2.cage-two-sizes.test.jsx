@@ -87,7 +87,7 @@ function reopen(size, sourceExtra = {}, storedResult = resultWith()) {
   render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa-cage-estimate" /></MemoryRouter>);
 }
 const sizeValues = async () => {
-  const box = await screen.findByLabelText('Pool Cage Size');
+  const box = await screen.findByLabelText('Pool cage size');
   return [...box.options].map((o) => o.value);
 };
 
@@ -95,7 +95,7 @@ describe('Pool Cage Size box on a reopened estimate', () => {
   it('offers Medium and Large when the edit source says two sizes, and keeps a saved Oversized listed', async () => {
     reopen('OVERSIZED', { poolCageTwoSizes: true });
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE', 'OVERSIZED']);
-    expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('OVERSIZED');
+    expect(screen.getByLabelText('Pool cage size')).toHaveValue('OVERSIZED');
   });
 
   it('offers only Medium and Large for a saved Medium', async () => {
@@ -107,12 +107,12 @@ describe('Pool Cage Size box on a reopened estimate', () => {
     reopen('OVERSIZED', { poolCageTwoSizes: true });
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE', 'OVERSIZED']);
     // A pricing edit clears the estimate (setEstimate(null)); the gate value is editor state.
-    fireEvent.change(screen.getByLabelText('Home Sq Ft'), { target: { value: '2600' } });
-    await waitFor(() => expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(2600));
+    fireEvent.change(screen.getByLabelText('Home sq ft'), { target: { value: '2600' } });
+    await waitFor(() => expect(screen.getByLabelText('Home sq ft')).toHaveValue(2600));
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE', 'OVERSIZED']);
     // Moving to Large keeps the saved Oversized listed, so the operator can return to it.
-    fireEvent.change(screen.getByLabelText('Pool Cage Size'), { target: { value: 'LARGE' } });
-    await waitFor(() => expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('LARGE'));
+    fireEvent.change(screen.getByLabelText('Pool cage size'), { target: { value: 'LARGE' } });
+    await waitFor(() => expect(screen.getByLabelText('Pool cage size')).toHaveValue('LARGE'));
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE', 'OVERSIZED']);
   });
 
@@ -127,7 +127,7 @@ describe('Pool Cage Size box on a calculate result with no property lookup', () 
     reopen('LARGE');
     expect(await sizeValues()).toEqual(['SMALL', 'MEDIUM', 'LARGE', 'OVERSIZED']);
     calculateResult = resultWith({ poolCageTwoSizes: true });
-    fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/calculate-estimate'))).toHaveLength(1));
     await waitFor(async () => expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']));
   });
@@ -137,7 +137,7 @@ describe('Pool Cage Size box on a calculate result with no property lookup', () 
 describe('Pool Cage Size box on a fresh editor', () => {
   const openFresh = () => {
     render(<MemoryRouter><EstimateToolViewV2 /></MemoryRouter>);
-    fireEvent.change(screen.getByLabelText('Pool Cage'), { target: { value: 'YES' } });
+    fireEvent.click(screen.getByRole('switch', { name: 'Pool cage' }));
   };
 
   it('shows two options before any lookup or calculate when the startup read says two sizes', async () => {
@@ -156,12 +156,12 @@ describe('Pool Cage Size box on a fresh editor', () => {
     gateRead = new Promise((resolve) => { release = resolve; });
     startupRow = { poolCageTwoSizes: true };
     openFresh();
-    fireEvent.change(await screen.findByLabelText('Pool Cage Size'), { target: { value: 'SMALL' } });
-    expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('SMALL');
+    fireEvent.change(await screen.findByLabelText('Pool cage size'), { target: { value: 'SMALL' } });
+    expect(screen.getByLabelText('Pool cage size')).toHaveValue('SMALL');
     release();
-    await waitFor(() => expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('MEDIUM'));
+    await waitFor(() => expect(screen.getByLabelText('Pool cage size')).toHaveValue('MEDIUM'));
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']);
-    fireEvent.change(screen.getByLabelText('Pool Cage Size'), { target: { value: 'LARGE' } });
+    fireEvent.change(screen.getByLabelText('Pool cage size'), { target: { value: 'LARGE' } });
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']);
   });
 
@@ -170,13 +170,13 @@ describe('Pool Cage Size box on a fresh editor', () => {
     reopen('OVERSIZED', { poolCageTwoSizes: true });
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE', 'OVERSIZED']);
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/pricing-config/lawn_pricing_v2'))).toBe(true));
-    expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('OVERSIZED');
+    expect(screen.getByLabelText('Pool cage size')).toHaveValue('OVERSIZED');
   });
 
   it('a reopened Small stays listed and selected; a reopened Medium shows only two', async () => {
     reopen('SMALL', { poolCageTwoSizes: true });
     expect(await sizeValues()).toEqual(['SMALL', 'MEDIUM', 'LARGE']);
-    expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('SMALL');
+    expect(screen.getByLabelText('Pool cage size')).toHaveValue('SMALL');
     cleanup();
     reopen('MEDIUM', { poolCageTwoSizes: true });
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']);
@@ -185,19 +185,19 @@ describe('Pool Cage Size box on a fresh editor', () => {
 
 // Reuse paths: the saved size of the estimate just opened must not follow the editor into the next one.
 describe('Pool Cage Size box after a reuse path', () => {
-  const setCageYes = () => fireEvent.change(screen.getByLabelText('Pool Cage'), { target: { value: 'YES' } });
+  const setCageYes = () => fireEvent.click(screen.getByRole('switch', { name: 'Pool cage' }));
 
   it('"Next estimate (keep services)" offers only Medium and Large (the saved Oversized is not carried over)', async () => {
     startupRow = { poolCageTwoSizes: true };
     reopen('OVERSIZED', { poolCageTwoSizes: true });
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE', 'OVERSIZED']);
     fireEvent.click(screen.getByRole('button', { name: /Next estimate \(keep services\)/ }));
-    await waitFor(() => expect(screen.getByLabelText('Pool Cage')).toHaveValue('NO'));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Pool cage' })).not.toBeChecked());
     setCageYes();
     // The fresh builder reads the gate again.
     await waitFor(async () => expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']));
     // The previous Oversized is gone from the box and the new estimate starts at the default Medium.
-    expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('MEDIUM');
+    expect(screen.getByLabelText('Pool cage size')).toHaveValue('MEDIUM');
   }, 120000);
 
   it('"Add another property" offers only Medium and Large (the saved Oversized is not carried over)', async () => {
@@ -205,12 +205,12 @@ describe('Pool Cage Size box after a reuse path', () => {
     reopen('OVERSIZED', { poolCageTwoSizes: true });
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE', 'OVERSIZED']);
     fireEvent.click(screen.getByRole('button', { name: /Add another property/ }));
-    await waitFor(() => expect(screen.getByLabelText('Pool Cage')).toHaveValue('NO'));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Pool cage' })).not.toBeChecked());
     setCageYes();
     // The fresh builder reads the gate again.
     await waitFor(async () => expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']));
     // The previous Oversized is gone from the box and the new estimate starts at the default Medium.
-    expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('MEDIUM');
+    expect(screen.getByLabelText('Pool cage size')).toHaveValue('MEDIUM');
   }, 120000);
 });
 
@@ -219,7 +219,7 @@ describe('Pool Cage Size box after a reuse path', () => {
 describe('Pool Cage Size automatic conversion keeps its provenance', () => {
   const ADDRESS = '500 Example Court, Venice, FL 34285';
   const lookUp = async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Property lookup', exact: true }));
     await screen.findByRole('region', { name: 'Property lookup results' });
   };
   const openWithGateHeld = () => {
@@ -236,13 +236,13 @@ describe('Pool Cage Size automatic conversion keeps its provenance', () => {
     lookupAnswer = { enriched: { poolCageSize: 'SMALL' } };
     const release = openWithGateHeld();
     await lookUp();
-    expect(await screen.findByLabelText('Pool Cage Size')).toHaveValue('SMALL');
+    expect(await screen.findByLabelText('Pool cage size')).toHaveValue('SMALL');
     release();
-    await waitFor(() => expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('MEDIUM'));
+    await waitFor(() => expect(screen.getByLabelText('Pool cage size')).toHaveValue('MEDIUM'));
     // The next lookup's own two-size answer (over 1,000 sq ft) wins: the conversion was not a manual pick.
     lookupAnswer = { enriched: { poolCageSize: 'LARGE', poolCageSqft: 1200 }, meta: { poolCageTwoSizes: true } };
     await lookUp();
-    await waitFor(() => expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('LARGE'));
+    await waitFor(() => expect(screen.getByLabelText('Pool cage size')).toHaveValue('LARGE'));
   }, 120000);
 
   // A lookup made while the gate was off answers four sizes (no poolCageLegacySize key). Once the gate is
@@ -251,9 +251,9 @@ describe('Pool Cage Size automatic conversion keeps its provenance', () => {
     lookupAnswer = { enriched: { poolCageSize: 'LARGE', poolCageSqft: 750 } };
     const release = openWithGateHeld();
     await lookUp();
-    expect(await screen.findByLabelText('Pool Cage Size')).toHaveValue('LARGE');
+    expect(await screen.findByLabelText('Pool cage size')).toHaveValue('LARGE');
     release();
-    await waitFor(() => expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('MEDIUM'));
+    await waitFor(() => expect(screen.getByLabelText('Pool cage size')).toHaveValue('MEDIUM'));
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']);
   }, 120000);
 
@@ -261,32 +261,32 @@ describe('Pool Cage Size automatic conversion keeps its provenance', () => {
     lookupAnswer = { enriched: { poolCageSize: 'OVERSIZED', poolCageSqft: 950 } };
     const release = openWithGateHeld();
     await lookUp();
-    expect(await screen.findByLabelText('Pool Cage Size')).toHaveValue('OVERSIZED');
+    expect(await screen.findByLabelText('Pool cage size')).toHaveValue('OVERSIZED');
     release();
-    await waitFor(() => expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('MEDIUM'));
+    await waitFor(() => expect(screen.getByLabelText('Pool cage size')).toHaveValue('MEDIUM'));
   }, 120000);
 
   it('an operator\'s Large over a four-size lookup of 750 sq ft stays Large', async () => {
     lookupAnswer = { enriched: { poolCageSize: 'MEDIUM', poolCageSqft: 750 } };
     const release = openWithGateHeld();
     await lookUp();
-    fireEvent.change(await screen.findByLabelText('Pool Cage Size'), { target: { value: 'LARGE' } });
-    expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('LARGE');
+    fireEvent.change(await screen.findByLabelText('Pool cage size'), { target: { value: 'LARGE' } });
+    expect(screen.getByLabelText('Pool cage size')).toHaveValue('LARGE');
     release();
     await waitFor(async () => expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']));
-    expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('LARGE');
+    expect(screen.getByLabelText('Pool cage size')).toHaveValue('LARGE');
   }, 120000);
 
   it('a manual Small pick converted to Medium stays Medium after that lookup', async () => {
     lookupAnswer = { enriched: { poolCageSize: 'MEDIUM' } };
     const release = openWithGateHeld();
     await lookUp();
-    fireEvent.change(await screen.findByLabelText('Pool Cage Size'), { target: { value: 'SMALL' } });
-    expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('SMALL');
+    fireEvent.change(await screen.findByLabelText('Pool cage size'), { target: { value: 'SMALL' } });
+    expect(screen.getByLabelText('Pool cage size')).toHaveValue('SMALL');
     release();
-    await waitFor(() => expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('MEDIUM'));
+    await waitFor(() => expect(screen.getByLabelText('Pool cage size')).toHaveValue('MEDIUM'));
     lookupAnswer = { enriched: { poolCageSize: 'LARGE', poolCageSqft: 1200 }, meta: { poolCageTwoSizes: true } };
     await lookUp();
-    await waitFor(() => expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('MEDIUM'));
+    await waitFor(() => expect(screen.getByLabelText('Pool cage size')).toHaveValue('MEDIUM'));
   }, 120000);
 });

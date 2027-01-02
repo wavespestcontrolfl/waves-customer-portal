@@ -515,6 +515,7 @@ const ADDON_PROGRAMS = Object.freeze({
       area_addon_fire_ant_yard: 'area_addon',
       area_addon_lawn_insect_preventive: 'area_addon',
       area_addon_hardscape_weed: 'area_addon',
+      bed_weed_control: 'bed_weeds',
     },
   },
   // mosquito_misting_system (the misting SYSTEM's design-visit identity) is
@@ -1557,7 +1558,7 @@ async function loadLawnPlan(serviceId, { dbh = db, deps = {}, now = new Date(), 
   // as an empty catalog, so an outage is a visible plan block, never
   // "no products matched". The "Use" ticks on "if needed" lines ride in as
   // selectedConditionalProductIds, as on the plan route; none = the base plan.
-  const build = (ids) => (deps.buildPlan || buildPlanForService)(serviceId, { db: dbh, now, strict: true, once: deps.once, ...(ids.length ? { selectedConditionalProductIds: ids } : {}) });
+  const build = (ids) => (deps.buildPlan || buildPlanForService)(serviceId, { db: dbh, now, strict: true, once: deps.once, readWidth: deps.readWidth, ...(ids.length ? { selectedConditionalProductIds: ids } : {}) });
   try {
     const plan = await build(selectedConditionalProductIds);
     const branchIds = selectedConditionalProductIds.length ? branchOverrideIds(plan) : null;
@@ -1715,7 +1716,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
 // program (they keep their procedure). Flea and bed bug are indoor sprays: people and pets out until dry, fish tanks covered, nothing
 // fogged. Mosquito: the wind limit, the strips from water and storm drains, and no fogger (owner 2026-11-25, D7). Rodent: gloves, the
 // bleach spray before bagging, the P100 fit test, no glue boards, bats before sealing (D9). Palm injection: PPE, no food palms, disinfect the bit between palms (D8).
-const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'];
+const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'bed_weeds', 'field_nonchemical'];
 // A visit's own note (mosquito-rotation.js: what went down here too recently) comes first, and by itself as `rotationNote`: the visit
 // screens leave it out while product warnings are off (client ProductWarnings.jsx).
 // `rules`: a visit's own safety lines, in place of the program's.
@@ -2722,6 +2723,7 @@ function visitProtocolSummary(primaryKey, { visit, note, addons, procedure }) {
 
 // The company-wide tables every card reads.
 // `deps.once`: a batch of cards reads them, and the lawn plan's own tables, one time (utils/read-once.js).
+// `deps.readWidth`: how many of the lawn plan's look-ups may run at once (one, unless the route says how many visits share the connections).
 const readTables = (dbh, deps) => onceFor(deps)('tables', () => Promise.all([loadCatalog(dbh), loadRigCalibrations(dbh), loadRigSystems(dbh)]));
 
 // Once there are two trucks a card's stock is what is on its own technician's (truck-limits.js), before any line is picked by it.
@@ -2795,7 +2797,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const cards = await attachProductFacts(await require('./area-addon-limits').attachLimitUse(
     await buildProductCards({ facts, lines: cardLines, verdicts: sprayCheck.verdicts, packSizes, blocked: blocks.length > 0, tankReason: tank.calibrated ? null : tank.reason, includePricing, dbh }),
     { serviceId: facts.serviceId, visitDay: facts.scheduledDate, dbh },
-  ), { catalog, labelSources, limitsOf: productLimits, serviceId: facts.serviceId, structured, dbh });
+  ), { catalog, labelSources, limitsOf: productLimits, serviceId: facts.serviceId, structured, dbh, readWidth: deps.readWidth });
 
   // A month reference keeps its scaled mixing amounts whatever the label and weather checks say (owner 2026-11-26:
   // "EVERYTHING SHOULD ONLY BE WARNED, NEVER BLOCKED FROM USING, FOR NOW"). Each check that used to withhold the
@@ -2833,7 +2835,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     planBlocks: blocks,
     // A lawn visit at the primary home: the grass type and size box at the top of the Job tab.
     lawnGrass,
-    ...visitProtocolSummary(facts.serviceKey, { visit, note, addons, procedure: require('./pest-tank-sizing').withinTaurusYear(procedure, pestSizing) }), ...treatmentPick(facts), ...roachPick(facts, procedure), ...reference,
+    ...visitProtocolSummary(facts.serviceKey, { visit, note, addons, procedure }), ...treatmentPick(facts), ...roachPick(facts, procedure), ...reference,
   };
 }
 
@@ -2895,6 +2897,12 @@ function resolvePlannedMixForProduct(lawnPlan, product) {
   const rowCarrier = spotCarrier > 0 ? (minCarrier ? Math.max(spotCarrier, minCarrier) : spotCarrier) : null;
   return { planned, plannedRate, rowCarrier, minCarrier };
 }
+
+// The search asks no pest, so it says what another pest takes in place of this amount (waveguard-plan-engine.js pestDosesOf).
+const pestDoseWarnings = (planned) => [
+  planned?.spot?.grubRatePer1000 && `Grubs take ${(planned.spot.grubRatePer1000 * 28.3495).toFixed(1)} g per 1,000 sq ft, not this amount.`,
+  planned?.spot?.flOzPerMound && `A fire ant mound takes ${planned.spot.flOzPerMound} fl oz, not this amount.`,
+].filter(Boolean);
 
 // A product this lawn's grass gets no amount of (config/grass-notes.js). The visit can still record what was sprayed.
 async function withGrassHold(card, { onLawn, visit, dbh }) {
@@ -3072,7 +3080,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
       };
     },
   }[doseMode]();
-  const warnings = [...mixWarnings({ svc, protocolLine, treatment, primaryIsLawn, lawnAddon, planWide, productBlocks, product, tankMixable, sprayCheck, labelPerGallon, governedRows }), ...doseWarnings];
+  const warnings = [...mixWarnings({ svc, protocolLine, treatment, primaryIsLawn, lawnAddon, planWide, productBlocks, product, tankMixable, sprayCheck, labelPerGallon, governedRows }), ...pestDoseWarnings(planned), ...doseWarnings];
   const packSizes = await loadPackSizes(dbh, [product.id]);
   return withGrassHold({
     productId: product.id,

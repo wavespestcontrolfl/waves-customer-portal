@@ -69,10 +69,10 @@ describe('reopening an estimate saved before the lookup guards', () => {
   it('clears the development lot the lookup filled in and refuses the stored price until regenerated', async () => {
     reopen({ svcPest: true, homeSqFt: '1100', lotSqFt: '400000', stories: '1' }, CONDO_ON_DEVELOPMENT_PARCEL);
     expect(await screen.findByText(/Removed values the lookup filled in: lot size\./)).toBeInTheDocument();
-    expect(screen.getByLabelText('Lot Sq Ft')).toHaveValue(null);
+    expect(screen.getByLabelText('Lot sq ft')).toHaveValue(null);
     expect(reviewAndSend()).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
     await waitFor(() => expect(callsTo('/calculate-estimate')).toHaveLength(1));
     expect(JSON.parse(callsTo('/calculate-estimate')[0][1].body).profile.lotSqFt).toBe(0);
     await waitFor(() => expect(screen.queryByText(NOTICE)).not.toBeInTheDocument());
@@ -83,7 +83,7 @@ describe('reopening an estimate saved before the lookup guards', () => {
       { svcPest: true, homeSqFt: '1100', lotSqFt: '1500', stories: '1', _lotSqFtEdited: true, _manualFields: ['lotSqFt'] },
       CONDO_ON_DEVELOPMENT_PARCEL,
     );
-    await waitFor(() => expect(screen.getByLabelText('Lot Sq Ft')).toHaveValue(1500));
+    await waitFor(() => expect(screen.getByLabelText('Lot sq ft')).toHaveValue(1500));
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
     expect(reviewAndSend()).toBeEnabled();
   });
@@ -91,7 +91,7 @@ describe('reopening an estimate saved before the lookup guards', () => {
   it('refuses a stored price the engine guessed at a 2,000 sq ft house', async () => {
     reopen({ svcPest: true, homeSqFt: '', lotSqFt: '9000', stories: '1' }, HOUSE, resultWith(pestLine({ footprintWasDefaulted: true })));
     expect(await screen.findByText(/a guess at a 2,000 sq ft house\. Enter home sq ft\./)).toBeInTheDocument();
-    expect(screen.getByLabelText('Lot Sq Ft')).toHaveValue(9000);
+    expect(screen.getByLabelText('Lot sq ft')).toHaveValue(9000);
     expect(reviewAndSend()).toBeDisabled();
   });
 
@@ -104,7 +104,7 @@ describe('reopening an estimate saved before the lookup guards', () => {
 
   it('restores a clean estimate as saved', async () => {
     reopen({ svcPest: true, homeSqFt: '2400', lotSqFt: '9000', stories: '2' }, HOUSE);
-    await waitFor(() => expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(2400));
+    await waitFor(() => expect(screen.getByLabelText('Home sq ft')).toHaveValue(2400));
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
     expect(reviewAndSend()).toBeEnabled();
   });
@@ -123,7 +123,7 @@ describe('reopening a bifenthrin pre-slab estimate saved before the Crosscheck P
     expect(labelCheck()).not.toBeChecked();
     expect(reviewAndSend()).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
     await waitFor(() => expect(callsTo('/calculate-estimate')).toHaveLength(1));
     // The form now carries the Crosscheck Plus bottle mark, so a check ticked again counts on the server and on its replay.
     expect(JSON.parse(callsTo('/calculate-estimate')[0][1].body).options)
@@ -156,7 +156,7 @@ describe('reopening a bifenthrin pre-slab estimate saved before the Crosscheck P
     await waitFor(() => expect(labelCheck()).not.toBeChecked());
     fireEvent.click(labelCheck());
     await waitFor(() => expect(labelCheck()).toBeChecked());
-    fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
     await waitFor(() => expect(callsTo('/calculate-estimate')).toHaveLength(1));
     expect(JSON.parse(callsTo('/calculate-estimate')[0][1].body).options)
       .toMatchObject({ preslabLabelConfirmed: true, bifenthrinLabelBottle: 'lesco_crosscheck_plus' });
@@ -166,12 +166,12 @@ describe('reopening a bifenthrin pre-slab estimate saved before the Crosscheck P
   // service, stays current (pre-push audit 29).
   it('clears the check of a deselected pre-slab service and keeps a pest-only estimate sendable', async () => {
     reopen({ svcPest: true, homeSqFt: '2400', lotSqFt: '9000', stories: '2', preslabProductKey: 'talstar_p', preslabLabelConfirmed: true }, HOUSE);
-    await waitFor(() => expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(2400));
+    await waitFor(() => expect(screen.getByLabelText('Home sq ft')).toHaveValue(2400));
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
     expect(screen.queryByText(/label check was for the earlier bifenthrin bottle/)).not.toBeInTheDocument();
     expect(reviewAndSend()).toBeEnabled();
 
-    fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
     await waitFor(() => expect(callsTo('/calculate-estimate')).toHaveLength(1));
     expect(JSON.parse(callsTo('/calculate-estimate')[0][1].body).options)
       .toMatchObject({ preslabLabelConfirmed: false, bifenthrinLabelBottle: 'lesco_crosscheck_plus' });
@@ -182,7 +182,7 @@ describe('reopening a bifenthrin pre-slab estimate saved before the Crosscheck P
     await waitFor(() => expect(labelCheck()).toBeChecked());
     fireEvent.change(document.getElementById('estimate-preslabProductKey'), { target: { value: 'talstar_p' } });
     await waitFor(() => expect(labelCheck()).not.toBeChecked());
-    fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
     await waitFor(() => expect(callsTo('/calculate-estimate')).toHaveLength(1));
     const options = JSON.parse(callsTo('/calculate-estimate')[0][1].body).options;
     expect(options).toMatchObject({ preslabProductKey: 'talstar_p', preslabLabelConfirmed: false, bifenthrinLabelBottle: 'lesco_crosscheck_plus' });
@@ -217,7 +217,7 @@ describe('the trenching label check', () => {
     await waitFor(() => expect(labelCheck()).toBeChecked());
     fireEvent.change(document.getElementById(id), { target: { value } });
     await waitFor(() => expect(labelCheck()).not.toBeChecked());
-    fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
     await waitFor(() => expect(callsTo('/calculate-estimate')).toHaveLength(1));
     expect(JSON.parse(callsTo('/calculate-estimate')[0][1].body).options).toMatchObject({ trenchingLabelConfirmed: false });
   });
@@ -297,7 +297,7 @@ describe('the perimeter a lookup filled in', () => {
     reopen({ svcTermiteBait: true, termiteFootprintSqFt: '1677', trenchingPerimeterLF: '205', _trenchingPerimeterAuto: auto, homeSqFt: '1677', lotSqFt: '9000', stories: '1' }, HOUSE);
     const footprint = await waitFor(() => { const box = document.getElementById('estimate-termiteFootprintSqFt'); expect(box).toHaveValue(1677); return box; });
     fireEvent.change(footprint, { target: { value: '2600' } });
-    fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
     await waitFor(() => expect(callsTo('/calculate-estimate')).toHaveLength(1));
     expect(JSON.parse(callsTo('/calculate-estimate')[0][1].body).options)
       .toMatchObject({ termiteFootprintSqFt: 2600, trenchingPerimeterLF: 205, trenchingPerimeterEstimated: auto });

@@ -645,7 +645,6 @@
   {"method":"POST","endpoint":"/admin/leads/sources/:id/cost","fields":["cost_amount","cost_category","month","notes"]},
   {"method":"DELETE","endpoint":"/admin/leads/sources/:id/costs/:costId","fields":[]},
   {"method":"PUT","endpoint":"/admin/leads/sources/:id/costs/:costId","fields":["cost_amount","cost_category","month","notes"]},
-  {"method":"POST","endpoint":"/admin/mic-test/pilot-edits","fields":["action","clipIds","clips","editDistance","editPairs","etDate","finalText","rawCount","retryCount","surface","tidyCount","undoCount"]},
   {"method":"POST","endpoint":"/admin/mileage/geo-fences","fields":["fence_type","lat","lng","name","notes","radius_meters"]},
   {"method":"DELETE","endpoint":"/admin/mileage/geo-fences/:id","fields":[]},
   {"method":"PUT","endpoint":"/admin/mileage/geo-fences/:id","fields":["fence_type","lat","lng","name","notes","radius_meters"]},

@@ -28,11 +28,11 @@ export function isAreaAddOnServiceKey(serviceKey) {
   return typeof serviceKey === "string" && serviceKey.startsWith(AREA_ADDON_KEY_PREFIX);
 }
 
-// The visit's own catalog key: the completion profile's, else the schedule row's.
+// The visit's own catalog key: the completion profile's, else the schedule row's. A Bed Weed Control plan visit is the one-time bed
+// job on a schedule, so it takes the same generic form: no palm count, blooms or insect stage.
+const takesGenericForm = (key) => key === "bed_weed_control" || isAreaAddOnServiceKey(key);
 export function isAreaAddOnVisit(service) {
-  return isAreaAddOnServiceKey(service?.completionProfile?.serviceKey)
-    || isAreaAddOnServiceKey(service?.serviceKey)
-    || isAreaAddOnServiceKey(service?.service_key_snapshot);
+  return [service?.completionProfile?.serviceKey, service?.serviceKey, service?.service_key_snapshot].some(takesGenericForm);
 }
 
 // A visit that carries area add-on work: it is an add-on itself, or it has an
@@ -92,8 +92,18 @@ export function addOnForRow(service, row) {
     const attached = hostAreaAddOns(service).find((addOn) => addOn.key === row.areaAddOnKey);
     return attached ? { key: attached.key, governed: attached.governed || null } : null;
   }
+  if (isSpotSpray(service?.areaAddOnOwn, row)) return null;
   const ownKey = [service?.completionProfile?.serviceKey, service?.serviceKey, service?.service_key_snapshot].find(isChemicalAreaAddOnKey);
-  return ownKey ? { key: ownKey, governed: service?.areaAddOnOwn?.key === ownKey ? service.areaAddOnOwn.governed || null : null } : null;
+  return ownKey ? { key: ownKey, governed: service.areaAddOnOwn?.key === ownKey ? service.areaAddOnOwn.governed || null : null } : null;
+}
+
+// Is this row a spot spray the visit's own add-on allows beside its product (the server's `areaAddOnOwn.spotSprayIds`)? It is a
+// plain application: no treated square feet and no governed rate, and it is not the add-on's own record.
+export function isSpotSpray(own, row) {
+  // On a Bed Weed Control plan visit only the granules are put down by area, the ones it opened with or ones added by hand.
+  if (own?.plan) return !row?.bedDose && !/granul/i.test(row?.product?.formulation);
+  const id = row?.productId ?? row?.id;
+  return !row?.areaAddOnKey && id != null && (own?.spotSprayIds || []).some((spray) => String(spray) === String(id));
 }
 
 // Is this catalog product the add-on's governed product? By the ID the feed carries (`governed.productId`), never by name.
@@ -137,7 +147,8 @@ export function withGovernedAddOnRate(service, product, row) {
 // Does a product row record a chemical add-on (the server tags it and the closeout counts it)? A row tagged with a
 // chemical add-on does; so does an untagged row on a visit whose own service is a chemical add-on.
 export function isAddOnRecordRow(service, row) {
-  return row?.areaAddOnKey ? isChemicalAreaAddOnKey(row.areaAddOnKey) : isChemicalAreaAddOnVisit(service);
+  if (row?.areaAddOnKey) return isChemicalAreaAddOnKey(row.areaAddOnKey);
+  return isChemicalAreaAddOnVisit(service) && !isSpotSpray(service.areaAddOnOwn, row);
 }
 
 // A per-gallon mix concentration ("oz/gal") has no treated area to multiply by, so its total amount is typed.
@@ -176,7 +187,7 @@ export function addOnRecordMissingProblem(service, rows) {
   const unrecorded = hostAreaAddOns(service).find((addOn) => isChemicalAreaAddOnKey(addOn.key) && !list.some((row) => row?.areaAddOnKey === addOn.key));
   const sentence = (name) => `${name} add-on: no product is recorded for it. Record its product, rate and treated square feet, then complete the visit. If it was not applied, ask the office to take it off this visit first.`;
   if (unrecorded) return sentence(unrecorded.name || "Area");
-  if (isChemicalAreaAddOnVisit(service) && !list.some((row) => !row?.areaAddOnKey)) return sentence(service?.serviceType || "Area");
+  if (isChemicalAreaAddOnVisit(service) && !list.some((row) => !row?.areaAddOnKey && !isSpotSpray(service?.areaAddOnOwn, row))) return sentence(service?.serviceType || "Area");
   return null;
 }
 

@@ -1,7 +1,7 @@
 // The product rows of an area add-on visit on the Fast Complete sheet: the add-on's own product at its governed rate (the
 // schedule row's `areaAddOnOwn`), and the treated square feet its application record needs. The total follows from the two,
 // as /complete works it out (services/area-addon-governed-rate.js).
-import { isChemicalAreaAddOnKey, isGovernedProduct, missingAddOnActuals } from './areaAddOns';
+import { isChemicalAreaAddOnKey, isGovernedProduct, isSpotSpray, missingAddOnActuals } from './areaAddOns';
 
 const SQFT_PER_ACRE = 43560;
 // The add-ons that cover the whole area, and how: granules whatever the catalog row says of the product's form, or a spray
@@ -57,10 +57,17 @@ export function seedAddOnRows(own, products, buildRow) {
   }];
 }
 
+// The sheet's rows with each spot spray the add-on allows marked `spotSpray`: it takes a plain amount, never square feet.
+export const withSpotSprays = (own, rows) => (own?.plan || own?.spotSprayIds?.length
+  ? rows.map((row) => (isSpotSpray(own, row) ? { ...row, spotSpray: true } : row)) : rows);
+
+// Is this row the add-on's own, so its total follows its area and rate (AreaAddOnAmounts)?
+export const isAddOnRow = (row) => isChemicalAreaAddOnKey(row.lane) && !row.spotSpray;
+
 // What a chemical add-on's rows still need before the report, or ''.
 export function addOnRowsHold(lane, rows, rateOf) {
   if (!isChemicalAreaAddOnKey(lane)) return '';
-  for (const row of rows) {
+  for (const row of rows.filter(({ spotSpray }) => !spotSpray)) {
     const missing = missingAddOnActuals({ ...addOnRateOf(row, rateOf(row)), areaValue: row.areaSqFt, areaUnit: 'sqft', totalAmount: row.totalAmount });
     if (missing.length) return `Enter the ${missing.join(' and ')} for ${row.name}: see Area treated.`;
   }

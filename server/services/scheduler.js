@@ -1067,8 +1067,8 @@ async function runNightlyRetentionSweeps() {
   }
 }
 
-// The dictation pilot's clips and words are kept 7 days at most, so this runs every hour whatever the
-// pilot gate or GATE_CRON_JOBS says (clips outlive both). A failed run is a failed job, and the next run catches up.
+// The dictation pilot (ended 2026-12-29) kept clips and words 7 days at most, so this runs every hour whatever
+// GATE_CRON_JOBS says, until the last of them are gone (about 2027-01-05). A failed run is a failed job, and the next run catches up.
 async function runDictationPilotPurge() {
   if (!require('../config').s3?.bucket) return;
   try {
@@ -8496,15 +8496,13 @@ function initScheduledJobs() {
     logger.info('Running: tax deadline alert check');
     try {
       await runExclusive('tax-deadline-alerts', async () => {
-      const now = new Date();
-
-      // Payroll tax rows (GATE_PAYROLL_TAX_CALENDAR; returns at once when off)
-      // so quarters with no pay run and new hires are on the calendar and
-      // get this run's reminder. Never throws.
+      // Payroll tax rows first (GATE_PAYROLL_TAX_CALENDAR), so this run reminds of them; never throws. Last, the
+      // returns the portal files itself (GATE_PAYROLL_EFILE). Each returns at once when off.
       await require('./payroll-tax-calendar').syncPayrollFilingsSafe();
 
       // Owner 2026-10-30: the reminders ring the admin bell, one per row and stage.
-      await require('./tax-deadline-reminders').runTaxDeadlineReminders({ now });
+      await require('./tax-deadline-reminders').runTaxDeadlineReminders({ now: new Date() });
+      await require('./payroll-efile').runDaily();
       });
     } catch (err) {
       logger.error(`Tax deadline alert failed: ${err.message}`);
@@ -10304,28 +10302,6 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`Visit-hold sweep failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
-  // DAILY 6:40PM — Stale-visit sweep (past-dated open appointments)
-  // =========================================================================
-  // Runs after the 6PM missed-appointment check on purpose: that check only
-  // covers a yesterday→today window of pending/confirmed rows, so anything
-  // older accumulates silently (250 open past-dated rows in the July 2026
-  // audit). Detection only — one deduped admin bell, never a row mutation.
-  // Gated (GATE_STALE_VISIT_SWEEP) and cross-replica serialized inside the
-  // sweep itself, like the WDO attention sweep.
-  cron.schedule('40 18 * * *', async () => {
-    logger.info('Running: stale-visit sweep');
-    try {
-      const { runStaleVisitSweep } = require('./stale-visit-sweep');
-      const result = await runStaleVisitSweep();
-      if (result?.rang) {
-        logger.info(`Stale-visit sweep rang: ${result.items} open past-dated visit(s)`);
-      }
-    } catch (err) {
-      logger.error(`Stale-visit sweep failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

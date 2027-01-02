@@ -681,14 +681,14 @@ postgres('SMS operations on PostgreSQL', () => {
   });
 
   test('a free-form fact for a customer without a preferences row becomes a vaulted proposal', async () => {
-    const quote = 'Please text before you arrive.';
+    const quote = 'Zone two sprays the driveway.';
     message.message_body = quote;
     await mockPg('sms_log').where({ id: message.id }).update({ message_body: quote });
-    result.facts = [{ field: 'special_instructions', quote, value: quote, property_id: context.properties[0].id, duration: 'durable' }];
+    result.facts = [{ field: 'irrigation_issues', quote, value: quote, property_id: context.properties[0].id, duration: 'durable' }];
     await recordMessageOperations(mockPg, message, result, context);
     expect(await mockPg('property_preferences')).toHaveLength(0);
     const [proposal] = await mockPg('data_hygiene_proposals');
-    expect(proposal).toMatchObject({ field: 'special_instructions', resource_id: null, status: 'pending', is_sensitive: true });
+    expect(proposal).toMatchObject({ field: 'irrigation_issues', resource_id: null, status: 'pending', is_sensitive: true });
     expect(proposal.proposed_value).toMatchObject({ length: quote.length });
     const [vault] = await mockPg('data_hygiene_sensitive_vault').where({ proposal_id: proposal.id });
     const decrypted = await mockPg.raw('SELECT pgp_sym_decrypt(?::bytea, ?) AS raw', [vault.after_encrypted, process.env.DATA_HYGIENE_VAULT_KEY]);
@@ -765,23 +765,23 @@ postgres('SMS operations on PostgreSQL', () => {
 
   test('an SMS proposal retires the extraction phase\'s pending sibling for the same field', async () => {
     const sibling = (scope_id, field) => ({ rule_id: `extract.${field}`, rule_version: '1', resource_type: 'property_preferences',
-      scope_type: 'customer', scope_id, field, source: 'message-extraction', proposed_value: JSON.stringify('dogs in the yard'),
+      scope_type: 'customer', scope_id, field, source: 'message-extraction', proposed_value: JSON.stringify('a leak'),
       confidence: 0.82, tier: 'medium', is_sensitive: true, status: 'pending', idempotency_key: randomUUID(),
       evidence: JSON.stringify({ evidence_source_type: 'message', evidence_source_id: randomUUID() }) });
     const otherCustomer = randomUUID();
     await mockPg('customers').insert({ id: otherCustomer, first_name: 'Other', last_name: 'Fixture',
       phone: '+12025550199', address_line1: '200 Example Lane', city: 'Sarasota', zip: '34236' });
     await mockPg('data_hygiene_proposals').insert([
-      sibling(message.customer_id, 'pet_details'), sibling(message.customer_id, 'parking_notes'), sibling(otherCustomer, 'pet_details'),
+      sibling(message.customer_id, 'irrigation_issues'), sibling(message.customer_id, 'parking_notes'), sibling(otherCustomer, 'irrigation_issues'),
     ]);
-    const quote = 'Two friendly dogs in the yard.';
+    const quote = 'Zone two sprays the driveway.';
     message.message_body = quote;
     await mockPg('sms_log').where({ id: message.id }).update({ message_body: quote });
-    result.facts = [{ field: 'pet_details', quote, value: quote, property_id: context.properties[0].id, duration: 'durable' }];
+    result.facts = [{ field: 'irrigation_issues', quote, value: quote, property_id: context.properties[0].id, duration: 'durable' }];
     await recordMessageOperations(mockPg, message, result, context);
     const rows = await mockPg('data_hygiene_proposals').select('scope_id', 'field', 'status', 'rule_id').orderBy(['field', 'rule_id']);
-    expect(rows.filter((row) => row.scope_id === message.customer_id && row.field === 'pet_details').map((row) => [row.rule_id, row.status]))
-      .toEqual([['extract.pet_details', 'stale'], ['extract.sms_profile', 'pending']]);
+    expect(rows.filter((row) => row.scope_id === message.customer_id && row.field === 'irrigation_issues').map((row) => [row.rule_id, row.status]))
+      .toEqual([['extract.irrigation_issues', 'stale'], ['extract.sms_profile', 'pending']]);
     expect(rows.filter((row) => row.status === 'pending')).toHaveLength(3);
   });
 
@@ -825,16 +825,16 @@ postgres('SMS operations on PostgreSQL', () => {
   test.each([3600_000, 30_000])('a retried SMS never displaces a pending proposal %i ms newer', async (gap) => {
     const newer = new Date(message.created_at.getTime() + gap).toISOString();
     await mockPg('data_hygiene_proposals').insert({ rule_id: 'extract.sms_profile', rule_version: 'sms-profile-v5',
-      resource_type: 'property_preferences', scope_type: 'customer', scope_id: message.customer_id, field: 'pet_details',
+      resource_type: 'property_preferences', scope_type: 'customer', scope_id: message.customer_id, field: 'irrigation_issues',
       source: 'message-extraction', proposed_value: JSON.stringify({ masked: 'O***.', length: 12 }), confidence: 0.9,
       tier: 'medium', is_sensitive: true, status: 'pending', idempotency_key: randomUUID(),
       evidence: JSON.stringify({ evidence_source_type: 'message', evidence_source_id: randomUUID(), source_at: newer }) });
-    const quote = 'Two friendly dogs in the yard.';
+    const quote = 'Zone two sprays the driveway.';
     message.message_body = quote;
     await mockPg('sms_log').where({ id: message.id }).update({ message_body: quote });
-    result.facts = [{ field: 'pet_details', quote, value: quote, property_id: context.properties[0].id, duration: 'durable' }];
+    result.facts = [{ field: 'irrigation_issues', quote, value: quote, property_id: context.properties[0].id, duration: 'durable' }];
     await recordMessageOperations(mockPg, message, result, context);
-    const rows = await mockPg('data_hygiene_proposals').where({ field: 'pet_details' });
+    const rows = await mockPg('data_hygiene_proposals').where({ field: 'irrigation_issues' });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ status: 'pending' });
     expect(rows[0].evidence.source_at).toBe(newer);
@@ -842,27 +842,34 @@ postgres('SMS operations on PostgreSQL', () => {
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   });
 
-  test.each([false, true])('the extraction phase recognizes the same SMS by identity (legacy evidence: %s)', async (legacy) => {
+  test('an older note is held, with an alert, while a later message\'s suggestion for the same field waits', async () => {
+    const text = 'Please do not spray inside the garage';
+    message.message_body = text;
+    await mockPg('sms_log').where({ id: message.id }).update({ message_body: text });
+    await mockPg('data_hygiene_proposals').insert({ rule_id: 'extract.sms_profile', rule_version: 'sms-profile-v5',
+      resource_type: 'property_preferences', scope_type: 'customer', scope_id: message.customer_id, field: 'special_instructions',
+      source: 'message-extraction', proposed_value: JSON.stringify({ masked: 'O***.', length: 12 }), confidence: 0.9,
+      tier: 'medium', is_sensitive: true, status: 'pending', idempotency_key: randomUUID(),
+      evidence: JSON.stringify({ evidence_source_type: 'message', evidence_source_id: randomUUID(),
+        source_at: new Date(message.created_at.getTime() + 3600_000).toISOString() }) });
+    result.facts = [{ field: 'special_instructions', quote: text, value: text, property_id: context.properties[0].id, duration: 'durable' }];
+    await recordMessageOperations(mockPg, message, result, context);
+    expect(await mockPg('property_preferences')).toHaveLength(0);
+    expect(await mockPg('data_hygiene_proposals').where({ field: 'special_instructions', status: 'pending' })).toHaveLength(1);
+    expect((await mockPg('sms_log').first()).operational_analysis.facts[0].outcome).toBe('newer_note_waiting');
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+  });
+
+  test('a note the reader saved is not suggested again by the extraction phase', async () => {
     const { runMessageExtractionPhase } = require('../services/data-hygiene/message-extractor');
     const quote = 'Two friendly dogs in the yard.';
-    message.message_body = quote;
-    await mockPg('sms_log').where({ id: message.id }).update({ message_body: quote });
-    result.facts = [{ field: 'pet_details', quote, value: quote, property_id: context.properties[0].id, duration: 'durable' }];
-    await recordMessageOperations(mockPg, message, result, context);
-    if (legacy) {
-      const proposal = await mockPg('data_hygiene_proposals').first();
-      delete proposal.evidence.twilio_sid;
-      await mockPg('data_hygiene_proposals').where({ id: proposal.id }).update({ evidence: JSON.stringify(proposal.evidence) });
-    }
+    await readNote(quote, { field: 'pet_details' });
     const [conversation] = await mockPg('conversations').insert({ customer_id: message.customer_id, channel: 'sms' }).returning('id');
     await mockPg('messages').insert({ conversation_id: conversation.id, channel: 'sms', direction: 'inbound',
       author_type: 'customer', body: quote, twilio_sid: message.twilio_sid,
       created_at: new Date(message.created_at.getTime() + 180_000) });
-    const counts = await runMessageExtractionPhase({ lookbackDays: 1, limit: 10 });
-    expect(counts).toMatchObject({ created: 0, duplicates: 1, errors: 0 });
-    const pending = await mockPg('data_hygiene_proposals').where({ status: 'pending', field: 'pet_details' });
-    expect(pending).toHaveLength(1);
-    expect(pending[0].rule_id).toBe('extract.sms_profile');
+    expect(await runMessageExtractionPhase({ lookbackDays: 1, limit: 10 })).toMatchObject({ created: 0, errors: 0 });
+    expect(await mockPg('data_hygiene_proposals').where({ status: 'pending' })).toHaveLength(0);
   });
 
   test('the extraction phase checks for a sibling only under the customer preference lock', async () => {
@@ -908,19 +915,89 @@ postgres('SMS operations on PostgreSQL', () => {
     await recordMessageOperations(mockPg, message, result, context);
     expect((await mockPg('data_hygiene_proposals').where({ id: proposal.id }).first()).status).toBe('stale');
     const outcome = (await mockPg('sms_log').where({ id: message.id }).first()).operational_analysis.facts[0].outcome;
-    expect(outcome).toBe(field === 'pet_details' ? 'proposed' : 'applied');
-    expect(await mockPg('data_hygiene_proposals').where({ status: 'pending', field })).toHaveLength(field === 'pet_details' ? 1 : 0);
+    expect(outcome).toBe('applied');
+    expect(await mockPg('data_hygiene_proposals').where({ status: 'pending', field })).toHaveLength(0);
   });
 
-  test('a stated pet becomes a pending proposal instead of a direct write', async () => {
-    const quote = 'Two friendly dogs in the yard.';
-    message.message_body = quote;
-    await mockPg('sms_log').where({ id: message.id }).update({ message_body: quote });
-    result.facts = [{ field: 'pet_details', quote, value: quote, property_id: context.properties[0].id, duration: 'durable' }];
-    await recordMessageOperations(mockPg, message, result, context);
-    expect(await mockPg('property_preferences')).toHaveLength(0);
-    expect(await mockPg('data_hygiene_proposals').first()).toMatchObject({ field: 'pet_details', status: 'pending', is_sensitive: true });
+  // Owner 2027-01-01: a lasting request saves itself, in the customer's words, and so does one of unclear length.
+  const readNote = async (text, fact = {}) => {
+    message.message_body = text;
+    await mockPg('sms_log').where({ id: message.id }).update({ message_body: text });
+    context = await loadMessageContext(mockPg, message);
+    return recordMessageOperations(mockPg, message, { dropped: 0, facts: [{ field: 'special_instructions', value: text, quote: text,
+      duration: 'durable', property_id: context.properties[0].id, ...fact }] }, context);
+  };
+  const outcome = async () => (await mockPg('sms_log').where({ id: message.id }).first()).operational_analysis.facts[0].outcome;
+  const dated = (text) => `[text ${require('../utils/datetime-et').etDateString(message.created_at)}] ${text}`;
+  const NO_SPRAY = 'Please do not spray inside the garage or inside the pool cage';
+
+  test.each(['durable', 'uncertain'])('a %s request saves itself as a dated line, with an audit and no alert', async (duration) => {
+    expect(await readNote(NO_SPRAY, { duration })).toMatchObject({ applied: 1, proposed: 0 });
+    expect((await mockPg('property_preferences').first()).special_instructions).toBe(dated(NO_SPRAY));
+    const [audit, ...rest] = await mockPg('audit_log').where({ action: 'sms.property_preference.updated' });
+    expect(rest).toHaveLength(0);
+    expect(audit).toMatchObject({ actor_type: 'system' });
+    expect(audit.metadata).toMatchObject({ sms_log_id: message.id, field: 'special_instructions', via: 'note_line' });
+    expect(JSON.stringify(audit)).not.toContain('pool cage');
+    expect(await mockPg('data_hygiene_proposals')).toHaveLength(0);
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+  });
+
+  test('a request is added under what staff wrote, never over it, and the same words are not added twice', async () => {
+    await mockPg('property_preferences').insert({ customer_id: message.customer_id, special_instructions: 'Text me first' });
+    await readNote(NO_SPRAY);
+    const saved = `Text me first\n${dated(NO_SPRAY)}`;
+    expect((await mockPg('property_preferences').first()).special_instructions).toBe(saved);
+    message = { ...message, id: randomUUID(), twilio_sid: `SM${randomUUID().replaceAll('-', '')}`, created_at: new Date(message.created_at.getTime() + 1000) };
+    await mockPg('sms_log').insert(message);
+    await readNote(`${NO_SPRAY}.`);
+    expect(await outcome()).toBe('unchanged');
+    expect((await mockPg('property_preferences').first()).special_instructions).toBe(saved);
+  });
+
+  test('two readers of one text at once save it once', async () => {
+    await readNote(NO_SPRAY, { duration: 'visit_only' });
+    await mockPg('sms_log').where({ id: message.id }).update({ operational_analysis: null });
+    await Promise.all([readNote(NO_SPRAY), readNote(NO_SPRAY)]);
+    expect((await mockPg('property_preferences').first()).special_instructions).toBe(dated(NO_SPRAY));
+    expect(await mockPg('audit_log').where({ action: 'sms.property_preference.updated' })).toHaveLength(1);
+  });
+
+  test.each([
+    ['visit_only', NO_SPRAY, false], ['durable', `${NO_SPRAY} today`, true], ['uncertain', 'Skip the garage this time', true],
+  ])('a %s request worded "%s" is never saved by itself', async (duration, text, rings) => {
+    await readNote(text, { duration });
+    expect(await outcome()).toBe('temporary_instruction');
+    expect(await mockPg('property_preferences')).toHaveLength(0);
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(rings ? 1 : 0);
+  });
+
+  test('a request from a phone that is not the main one, or for a customer with two homes, waits for a person', async () => {
+    await mockPg('customers').where({ id: message.customer_id }).update({ phone: '+12025550177' });
+    await readNote(NO_SPRAY);
+    expect(await outcome()).toBe('contact_authority');
+    await mockPg('customers').where({ id: message.customer_id }).update({ phone: message.from_phone });
+    await mockPg('customer_properties').insert({ customer_id: message.customer_id, is_primary: false,
+      address_line1: '200 Example Lane', city: 'Sarasota', zip: '34236', active: true });
+    await mockPg('sms_log').where({ id: message.id }).update({ operational_analysis: null });
+    await readNote(NO_SPRAY);
+    expect(await outcome()).toBe('property_ambiguous');
+    expect(await mockPg('property_preferences')).toHaveLength(0);
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(2);
+  });
+
+  test('a note saves even when the code beside it still waits for a person', async () => {
+    const text = 'Two dogs in the yard. Lockbox code is #0123';
+    message.message_body = text;
+    await mockPg('sms_log').where({ id: message.id }).update({ message_body: text });
+    const property_id = context.properties[0].id;
+    await recordMessageOperations(mockPg, message, { dropped: 0, facts: [
+      { field: 'pet_details', value: text, quote: text, duration: 'durable', property_id },
+      { field: 'lockbox_code', value: '#0123', quote: text, duration: 'durable', property_id }] }, context);
+    expect(await mockPg('property_preferences')).toHaveLength(1);
+    expect(await mockPg('property_preferences').first()).toMatchObject({ pet_details: dated(text), lockbox_code: null });
+    expect((await mockPg('sms_log').first()).operational_analysis.facts.map((fact) => fact.outcome)).toEqual(['applied', 'code_uncertain']);
+    expect(NotificationService.notifyAdmin.mock.calls[0][3].metadata.fields).toEqual(['lockbox_code']);
   });
 
   test('access-code audits contain only ids and field provenance', async () => {
@@ -1013,8 +1090,7 @@ postgres('SMS operations on PostgreSQL', () => {
 
   // Owner ruling 2026-10-21: live rows that rang for nothing.
   test.each([
-    ['uncertain', "It's the door up the sidewalk."],
-    ['uncertain', 'You are welcome to come earlier..I am here. Anytime'],
+    ['uncertain', 'You are welcome to come earlier today..I am here.'],
     ['durable', "It's the door up the sidewalk, for tomorrow's visit."],
   ])('owner ruling 2026-10-21: a %s access note held back as a temporary instruction stays silent: %s', async (duration, text) => {
     message.message_body = text;
@@ -1385,12 +1461,12 @@ postgres('SMS operations on PostgreSQL', () => {
     const savedAudits = () => mockPg('audit_log').where({ action: 'sms.property_preference.updated' });
 
     test('Save adds the text as a dated line through the shared writer, audits it, and closes the bell it claimed', async () => {
-      const bell = await raiseBell('Skip the shed please', { field: 'special_instructions', value: 'Skip the shed please', duration: 'uncertain' },
+      const bell = await raiseBell('Skip the shed today please', { field: 'special_instructions', value: 'Skip the shed today please', duration: 'uncertain' },
         { special_instructions: 'Text me first' });
       expect(await served(bell)).toEqual(['save', 'one_visit']);
       expect(await tap(bell, 'save')).toEqual({ status: 200, body: { success: true, message: 'Saved to the profile.' } });
       expect((await mockPg('property_preferences').first()).special_instructions)
-        .toBe(`Text me first\n[text ${etDateString(message.created_at)}] Skip the shed please`);
+        .toBe(`Text me first\n[text ${etDateString(message.created_at)}] Skip the shed today please`);
       const audits = await savedAudits();
       expect(audits).toHaveLength(1);
       expect(audits[0]).toMatchObject({ actor_type: 'technician', actor_id: STAFF });
@@ -1401,7 +1477,7 @@ postgres('SMS operations on PostgreSQL', () => {
     });
 
     test('the SMS reader switched off after the bell rang: Save is not offered and the tap writes nothing (Codex Security r1)', async () => {
-      const bell = await raiseBell('Skip the shed please', { field: 'special_instructions', value: 'Skip the shed please', duration: 'uncertain' });
+      const bell = await raiseBell('Skip the shed today please', { field: 'special_instructions', value: 'Skip the shed today please', duration: 'uncertain' });
       process.env.GATE_SMS_OPERATIONAL_ACTIONS = 'false';
       expect(await served(bell)).toEqual(['one_visit']);
       expect(await tap(bell, 'save')).toMatchObject({ status: 409, body: { error: 'reader_off' } });
@@ -1420,7 +1496,7 @@ postgres('SMS operations on PostgreSQL', () => {
       .returning('id').then(([row]) => row.id);
 
     test('a later text\'s pending suggestion for the field: Save is not offered, refuses, and the suggestion stays (Codex Security r2)', async () => {
-      const bell = await raiseBell('Skip the shed please', { field: 'special_instructions', value: 'Skip the shed please', duration: 'uncertain' });
+      const bell = await raiseBell('Skip the shed today please', { field: 'special_instructions', value: 'Skip the shed today please', duration: 'uncertain' });
       const newer = await pendingSuggestion(60_000);
       expect(await served(bell)).toEqual(['one_visit']);
       const refused = await tap(bell, 'save');
@@ -1432,18 +1508,18 @@ postgres('SMS operations on PostgreSQL', () => {
     });
 
     test('an older text\'s pending suggestion, or the same text\'s twin, is retired by Save; the bell\'s text is saved', async () => {
-      const bell = await raiseBell('Skip the shed please', { field: 'special_instructions', value: 'Skip the shed please', duration: 'uncertain' });
+      const bell = await raiseBell('Skip the shed today please', { field: 'special_instructions', value: 'Skip the shed today please', duration: 'uncertain' });
       const older = await pendingSuggestion(-60_000);
       const twin = await pendingSuggestion(5_000, message.twilio_sid);
       expect(await served(bell)).toEqual(['save', 'one_visit']);
       expect(await tap(bell, 'save')).toMatchObject({ status: 200, body: { success: true } });
       expect((await mockPg('property_preferences').first()).special_instructions)
-        .toBe(`[text ${etDateString(message.created_at)}] Skip the shed please`);
+        .toBe(`[text ${etDateString(message.created_at)}] Skip the shed today please`);
       expect((await mockPg('data_hygiene_proposals').whereIn('id', [older, twin]).select('status')).map((r) => r.status)).toEqual(['stale', 'stale']);
     });
 
     test('a tap on a bell that changed since it was served saves nothing', async () => {
-      const bell = await raiseBell('Skip the shed please', { field: 'special_instructions', value: 'Skip the shed please', duration: 'uncertain' });
+      const bell = await raiseBell('Skip the shed today please', { field: 'special_instructions', value: 'Skip the shed today please', duration: 'uncertain' });
       expect(await tap(bell, 'save', 'f'.repeat(32))).toEqual({ status: 409, body: { error: 'changed' } });
       expect(await mockPg('property_preferences')).toHaveLength(0);
       expect(await savedAudits()).toHaveLength(0);

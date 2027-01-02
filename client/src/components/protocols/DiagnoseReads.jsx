@@ -70,7 +70,7 @@ export default function DiagnoseReads() {
   const [open, setOpen] = useState(null);
   const shown = sections.find((section) => section.name === open);
   return <>
-    {!shown && error && <ActionFeedback error onRetry={load}>{error}</ActionFeedback>}
+    {!shown && error && <ActionFeedback error className="mb-4" onRetry={load}>{error}</ActionFeedback>}
     {sections.length > 0 && <RowCard title="Was Diagnose right?" className="mb-4">
       {sections.map((section) => <OpenRow key={section.name} name={section.name} note={section.waiting > 0 && `${section.waiting} to check`} value={section.named > 0 && `${section.right} of ${section.named} right`} onOpen={() => setOpen(section.name)} />)}
     </RowCard>}

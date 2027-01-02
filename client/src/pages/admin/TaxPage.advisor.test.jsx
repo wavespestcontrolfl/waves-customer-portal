@@ -4,7 +4,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import TaxPage, { AdvisorTab } from './TaxPage.jsx';
 
@@ -79,7 +79,7 @@ it('flags legacy unverified reports and withholds stale snapshot and shifted ale
   };
 
   render(<AdvisorTab />);
-  await waitFor(() => expect(screen.getAllByText('Unverified')).toHaveLength(2));
+  await waitFor(() => expect(screen.getAllByText('Unverified')).toHaveLength(1));
   expect(screen.getByText(/unreliable totals and filing dates/i)).toBeInTheDocument();
   expect(screen.queryByText('Year to date')).not.toBeInTheDocument();
   expect(screen.queryByText('Shifted alert 4/19/2026')).not.toBeInTheDocument();
@@ -120,7 +120,7 @@ it('renders verified data-only snapshot keeping legitimate $0 distinct from unav
   };
 
   render(<AdvisorTab />);
-  await waitFor(() => expect(screen.getAllByText('Portal records')).toHaveLength(2));
+  await waitFor(() => expect(screen.getAllByText('Portal records')).toHaveLength(1));
   expect(screen.getByText('Year to date')).toBeInTheDocument();
   expect(screen.getByText('$0.00')).toBeInTheDocument();
   expect(screen.getByText('Missing from this report: Sales tax collected')).toBeInTheDocument();
@@ -138,5 +138,36 @@ it('calls out provisional revenue when the payment ledger is incomplete', async 
   render(<AdvisorTab />);
   expect(await screen.findByText('Provisional revenue excluding sales tax')).toBeInTheDocument();
   expect(screen.getByText('Provisional sales tax collected')).toBeInTheDocument();
-  expect(screen.getAllByText('Partial report')).toHaveLength(2);
+  expect(screen.getAllByText('Partial report')).toHaveLength(1);
+});
+
+it('offers a choice of reports only when there are two or more', async () => {
+  const report = (id, period) => ({ id, date: '2026-12-20', period, grade: 'B', summary: `About ${period}.` });
+  mockResponses['/admin/tax/advisor/reports'] = { reports: [report('r1', 'Sample week 1')] };
+  const one = render(<AdvisorTab />);
+  expect(await screen.findByText('About Sample week 1.')).toBeInTheDocument();
+  expect(screen.queryByRole('group', { name: 'Report' })).not.toBeInTheDocument();
+  one.unmount();
+
+  mockResponses['/admin/tax/advisor/reports'] = { reports: [report('r1', 'Sample week 1'), report('r2', 'Sample week 2')] };
+  render(<AdvisorTab />);
+  const choice = await screen.findByRole('group', { name: 'Report' });
+  fireEvent.click(within(choice).getByRole('button', { name: /Sample week 2/ }));
+  expect(screen.getByText('About Sample week 2.')).toBeInTheDocument();
+});
+
+it('a new action item has one yellow button, and each button saves the same status as before', async () => {
+  mockResponses['/admin/tax/advisor/alerts?status=new'] = {
+    alerts: [{ id: 'a1', status: 'new', priority: 'high', type: 'deadline', title: 'Sample action item' }], counts: { new: 1 },
+  };
+  render(<AdvisorTab />);
+  const row = (await screen.findByText('Sample action item')).closest('.money-row');
+  const buttons = within(row).getAllByRole('button');
+  expect(buttons.filter((b) => b.classList.contains('ui-btn-primary')).map((b) => b.textContent)).toEqual(['Done']);
+  for (const [name, status] of [['Mark reviewed', 'reviewed'], ['Done', 'acted_on'], ['Dismiss', 'dismissed']]) {
+    fireEvent.click(within(row).getByRole('button', { name }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/admin/tax/advisor/alerts/a1',
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ status }) })));
+    await waitFor(() => expect(within(row).getByRole('button', { name })).toBeEnabled());
+  }
 });

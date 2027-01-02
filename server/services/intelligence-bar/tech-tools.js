@@ -94,7 +94,7 @@ Use for: "what's the protocol for quarterly pest?", "lawn care protocol for St. 
     input_schema: {
       type: 'object',
       properties: {
-        service_type: { type: 'string', description: 'pest, lawn, mosquito, mosquito_misting (automatic misting system), termite, tree_shrub, rodent, palm_injection, cockroach, bed_bug, flea, bee_wasp, area_addon (one-time add-on treatment), field_nonchemical (work with no product), specialty_pest (pests with no service: powderpost beetles, bird mites, drain flies, pantry pests, scorpions), or assessment' },
+        service_type: { type: 'string', description: 'pest, lawn, mosquito, mosquito_misting (automatic misting system), termite, tree_shrub, rodent, palm_injection, cockroach, bed_bug, flea, bee_wasp, area_addon (one-time add-on treatment), bed_weeds (bed weed control plan), field_nonchemical (work with no product), specialty_pest (pests with no service: powderpost beetles, bird mites, drain flies, pantry pests, scorpions), or assessment' },
         lawn_track: { type: 'string', description: 'For lawn: st_augustine, bermuda, zoysia, or bahia (legacy A/B, C1, C2, D are accepted).' },
       },
       required: ['service_type'],
@@ -211,7 +211,7 @@ Use for: "what's my morning tank mix plan?", "I have 35 gallons left in Tank 1, 
         rate_per_1000: { type: 'number', description: 'Label product rate per 1,000 sq ft for top_off' },
         rate_unit: { type: 'string', description: 'Rate unit (default fl oz) for top_off' },
         carrier_gal_per_1000: { type: 'number', description: 'Carrier gallons per 1,000 sq ft (default 2.0 lawn / 1.0 pest FlowZone). Tree and shrub or palm: always pass one, whatever the sprayer: the product\'s own label volume or the sprayer\'s tested one if known, else 4.0' },
-        tank_capacity_gal: { type: 'number', description: 'Tank capacity in gallons (never 65 — fresh water only)' },
+        tank_capacity_gal: { type: 'number', description: 'Tank capacity in gallons (never 50: that tank is fresh water only)' },
         old_concentration_factor: { type: 'number', description: 'Existing tank concentration multiplier (0 = clean water, 1.0 = full target strength)' },
         total_sqft: { type: 'number', description: 'Total lawn sq ft for spreader' },
         product_name: { type: 'string', description: 'Granular or palm product name' },

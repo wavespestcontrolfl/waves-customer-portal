@@ -11,8 +11,6 @@ import {
   pestDefaultMixSelections,
 } from "../../lib/pest-default-mix";
 import {
-  PRODUCT_DESCRIPTIONS,
-  TRACK_SAFETY_RULES,
   catalogUnitOption,
   allowedTargetLinesForServiceType,
   allowedTargetLinesForVisit,
@@ -24,6 +22,7 @@ import {
   MAX_LABEL_TARGET_PREFILL,
   productTargetsNutrition,
 } from "./SchedulePage.jsx";
+import { PRODUCT_DESCRIPTIONS, TRACK_SAFETY_RULES } from "../../lib/protocol-reference-text";
 
 // Every distinct products_catalog.target_pests value in prod on 2026-08-01,
 // UNIONED with every value the seed migrations write — a target can be seeded
@@ -702,7 +701,7 @@ describe("default pest tank mix (owner ruling 2026-09-26, supersedes 2026-08-29)
   const CATALOG = [
     { id: 1, name: "Advion Ant Bait Gel" },
     { id: 2, name: "LESCO 90/10 Nonionic Surfactant" },
-    { id: 3, name: "Taurus SC" },
+    { id: 3, name: "Navigator SC" },
     { id: 4, name: "LESCO Crosscheck Plus" },
     // The house bifenthrin until 2026-11-18: still in the catalog, never seeded.
     { id: 7, name: "Atticus Talak 7.9 F" },
@@ -798,10 +797,10 @@ describe("default pest tank mix (owner ruling 2026-09-26, supersedes 2026-08-29)
     })).toBe(false);
   });
 
-  it("resolves Taurus SC, LESCO Crosscheck Plus, and the LESCO 90/10 surfactant with the house totals", () => {
+  it("resolves Navigator SC, LESCO Crosscheck Plus, and the LESCO 90/10 surfactant with the house totals", () => {
     const selections = pestDefaultMixSelections(CATALOG);
     expect(selections.map((s) => [s.product.name, s.totalAmount])).toEqual([
-      ["Taurus SC", 0.3],
+      ["Navigator SC", 0.6],
       ["LESCO Crosscheck Plus", 1.25],
       // Exact identity only — the bare "Non-ionic Surfactant", the
       // retired "Talstar P" and the old "Atticus Talak 7.9 F" rows are never eligible.
@@ -812,7 +811,7 @@ describe("default pest tank mix (owner ruling 2026-09-26, supersedes 2026-08-29)
   it("takes the amounts of the home the Job tab showed, with the starting rate on the same number", () => {
     const selections = pestDefaultMixSelections(CATALOG, pestTanks(400));
     expect(selections.map((s) => [s.product.name, s.totalAmount])).toEqual([
-      ["Taurus SC", 0.5],
+      ["Navigator SC", 1],
       ["LESCO Crosscheck Plus", 2.187],
       ["LESCO 90/10 Nonionic Surfactant", 0.218],
     ]);
@@ -821,7 +820,7 @@ describe("default pest tank mix (owner ruling 2026-09-26, supersedes 2026-08-29)
 
   it("skips a missing entry instead of substituting another product", () => {
     expect(
-      pestDefaultMixSelections(CATALOG.filter((p) => p.name !== "Taurus SC"))
+      pestDefaultMixSelections(CATALOG.filter((p) => p.name !== "Navigator SC"))
         .map((s) => s.product.name),
     ).toEqual(["LESCO Crosscheck Plus", "LESCO 90/10 Nonionic Surfactant"]);
     // With the intended surfactant retired, the bare lawn/legacy surfactant
@@ -830,13 +829,13 @@ describe("default pest tank mix (owner ruling 2026-09-26, supersedes 2026-08-29)
     expect(
       pestDefaultMixSelections(CATALOG.filter((p) => p.name !== "LESCO 90/10 Nonionic Surfactant"))
         .map((s) => s.product.name),
-    ).toEqual(["Taurus SC", "LESCO Crosscheck Plus"]);
+    ).toEqual(["Navigator SC", "LESCO Crosscheck Plus"]);
     // Talstar P being in the catalog (inactive rows can still be loaded)
     // never substitutes for Crosscheck, and neither does Talak (owner 2026-11-18).
     expect(
       pestDefaultMixSelections(CATALOG.filter((p) => p.name !== "LESCO Crosscheck Plus"))
         .map((s) => s.product.name),
-    ).toEqual(["Taurus SC", "LESCO 90/10 Nonionic Surfactant"]);
+    ).toEqual(["Navigator SC", "LESCO 90/10 Nonionic Surfactant"]);
   });
 });
 

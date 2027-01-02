@@ -1,5 +1,6 @@
 const db = require('../models/db');
 const { savepointRead } = require('../utils/savepoint-read');
+const { readsTogether } = require('./reads-together');
 const { onceFor } = require('../utils/read-once');
 const { lawnProtocols, LAWN_V13_VERSION, lawnV13AnyGrassTrack, plannedLawnTrack, visitForCadence, unknownCadenceWarning, roundStepForPlan, visitForRound, visitWithSpotLines } = require('./lawn-program');
 const { lawnProhibitedProductBlock, treatedPropertyType } = require('./lawn-prohibited-products');
@@ -17,6 +18,7 @@ const { evaluateWaveGuardManagerApprovals } = require('./waveguard-approval-engi
 const { convertToOz, normalizeQuantityToOz } = require('./product-costing');
 const {
   getProtocolWindowContext,
+  getPlannedProductsByMonth,
   summarizeProtocolContext,
 } = require('./lawn-protocol-operating-layer');
 const { describeInventoryConversion } = require('./inventory-units');
@@ -773,10 +775,17 @@ async function loadV13RowsForMonth(knex, trackKey, monthName, { includeBermudaRe
     serviceDate, grassTrack: trackKey, strict: true, planning: true, ...(includeBermudaRemoval ? { includeBermudaRemoval: true } : {}),
     ...(spotMonth ? { roundStep: roundsCatchUp.roundStepFields({ month: MONTH_ABBR.indexOf(monthName) + 1, spotMonth }, catchUp) } : {}),
   }));
-  if (summary?.version !== LAWN_V13_VERSION) {
-    throw Object.assign(new Error(`GATE_LAWN_V13 is on but the staged ${LAWN_V13_VERSION} protocol is missing for ${trackKey}`), { code: 'lawn_v13_protocol_missing' });
-  }
+  if (summary?.version !== LAWN_V13_VERSION) throw v13Missing(trackKey);
   return v13ProtocolRows(summary);
+}
+
+const v13Missing = (trackKey) => Object.assign(new Error(`GATE_LAWN_V13 is on but the staged ${LAWN_V13_VERSION} protocol is missing for ${trackKey}`), { code: 'lawn_v13_protocol_missing' });
+
+/** What loadV13RowsForMonth answers for every month of the program, by month name, in one read and without the yearly caps: for a price. */
+async function loadV13Program(knex, trackKey) {
+  const months = await getPlannedProductsByMonth(knex, trackKey);
+  if (!months.size) throw v13Missing(trackKey);
+  return new Map([...months].map(([month, products]) => [MONTH_ABBR[month - 1], v13ProtocolRows(summarizeProtocolContext({ protocol: { version: LAWN_V13_VERSION }, products }))]));
 }
 
 // How a matched staged v13 protocol row sets the planned rate: its own stated
@@ -807,6 +816,7 @@ function v13SpotReference(row, product) {
   const gates = row.gates || {};
   const perThousand = (rate, unit) => (Number(rate) > 0 ? `Label rate ${[rate, unit].filter(Boolean).join(' ')} per 1,000 sq ft` : null);
   return (gates.concentration ? `Label concentration ${gates.concentration}` : null)
+    || (gates.flOzPerMound && !row.ratePer1000 ? `${gates.flOzPerMound} fl oz on each mound` : null)
     || perThousand(row.ratePer1000, row.rateUnit)
     || (gates.rateRange ? `Label rate ${gates.rateRange}` : null)
     || perThousand(product?.default_rate_per_1000, product?.rate_unit);
@@ -1718,16 +1728,18 @@ function lawnVisitsFromRecurrence(pattern, intervalDays) {
 // actually dates the visits, and what a generic "Lawn Care" booking carries), then
 // the visit's own service name. All text goes through the one resolver the plan
 // sync uses; its catch-all ("Lawn Care Program", quarterly) is not a stated plan.
-// `service` needs service_id, recurring_pattern, recurring_interval_days, service_type.
+// `service` needs service_id, recurring_pattern, recurring_interval_days, service_type. A reader of many visits hands over
+// each one's catalog service too (`catalog_service`: { service_key, name }, or null), and then nothing is read here.
 async function lawnVisitsPerYear(knex, service) {
   const { resolveLawnCareRecurringPlan } = require('./self-booking-plan-sync');
   const stated = (text) => {
     const plan = text ? resolveLawnCareRecurringPlan(text) : null;
     return plan && plan.planKey !== 'lawn_care' && Number(plan.visitsPerYear) > 0 ? Number(plan.visitsPerYear) : null;
   };
-  const catalog = service.service_id
+  const known = service.catalog_service;
+  const catalog = known === undefined && service.service_id
     ? await savepointRead(knex, (k) => k('services').where({ id: service.service_id }).first('service_key', 'name')).catch(() => null)
-    : null;
+    : known;
   return stated(catalog && `${catalog.service_key} ${catalog.name}`)
     ?? lawnVisitsFromRecurrence(service.recurring_pattern, service.recurring_interval_days)
     ?? stated(service.service_type);
@@ -1842,21 +1854,23 @@ async function loadServiceCalibrations(knex, service, options = {}, { strict = f
 // strict: a failed catalog read throws instead of reading as an empty
 // catalog (the job card treats that plan as unavailable; the Lawn plan and
 // closeout keep the lenient default).
+const PRODUCT_COLUMNS = [
+  'id', 'name', 'category', 'active_ingredient', 'moa_group',
+  'frac_group', 'irac_group', 'hrac_group',
+  'analysis_n', 'analysis_p', 'analysis_k',
+  'default_rate_per_1000', 'rate_unit',
+  'best_price', 'cost_per_unit', 'cost_unit', 'container_size', 'unit_size_oz', 'needs_pricing',
+  'mixing_order_category', 'mixing_instructions',
+  'label_verified_at', 'application_method', 'formulation',
+  'active', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold',
+];
+
 async function getProducts(knex, { strict = false } = {}) {
   const products = await savepointRead(knex, (k) => k('products_catalog')
     .where(function () {
       this.where({ active: true }).orWhereNull('active');
     })
-    .select(
-      'id', 'name', 'category', 'active_ingredient', 'moa_group',
-      'frac_group', 'irac_group', 'hrac_group',
-      'analysis_n', 'analysis_p', 'analysis_k',
-      'default_rate_per_1000', 'rate_unit',
-      'best_price', 'cost_per_unit', 'cost_unit', 'container_size', 'unit_size_oz', 'needs_pricing',
-      'mixing_order_category', 'mixing_instructions',
-      'label_verified_at', 'application_method', 'formulation',
-      'active', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold',
-    ))
+    .select(PRODUCT_COLUMNS))
     .catch((err) => { if (strict) throw err; return []; });
 
   if (!products.length) return products;
@@ -2293,22 +2307,16 @@ async function lawnProhibitedForVisit(knex, service, product) {
 
 // `place` (GATE_LAWN_TROUBLE_AREAS, lawn-trouble-areas.js) judges the SPOT application of each product at one place of the
 // lawn (application-limits checkLimits opts.place); absent, every product is judged on the whole lawn, as always.
-async function v13Limits(knex, service, serviceDate, items, { strict = false, rows = new Map(), targets = {}, place = null } = {}) {
+async function v13Limits(knex, service, serviceDate, items, { strict = false, rows = new Map(), targets = {}, place = null, lawnReads, readWidth = 1 } = {}) {
   const limits = require('./application-limits');
-  const capped = new Map();
-  const uses = new Map();
-  const warnings = [];
-  const checked = new Set();
-  for (const item of items.filter((candidate) => candidate.selected && candidate.product)) {
+  // One check per product, for its first selected line.
+  const selected = items.filter((item) => item.selected && item.product);
+  const first = selected.filter((item, i) => selected.findIndex((other) => String(other.product.id) === String(item.product.id)) === i);
+  const judge = async (item) => {
     const id = String(item.product.id);
-    if (checked.has(id)) continue;
-    checked.add(id);
     // Not for home lawns (oxadiazon / Ronstar): a hard block like any other limit, so no amount is planned.
     const prohibited = await lawnProhibitedForVisit(knex, service, item.product);
-    if (prohibited) {
-      capped.set(id, [{ ...prohibited }]);
-      continue;
-    }
+    if (prohibited) return { id, blocks: [{ ...prohibited }] };
     // Every product here is selected, i.e. about to be applied: a proposal. A product with no row in this visit's window (Arena in
     // October, a search-added product) has no stated dose here; the limit reader then counts the product's staged v13 dose.
     const row = bermudaRemoval.rowFor(rows, id, item.bermudaStep === true);
@@ -2319,21 +2327,27 @@ async function v13Limits(knex, service, serviceDate, items, { strict = false, ro
     const propertyId = item.bermudaStep
       ? await bermudaRemoval.effectivePropertyId(knex, service)
       : ((place && await require('./lawn-trouble-areas').propertyOf(knex, service)) || service.property_id || null);
-    const result = await savepointRead(knex, (k) => limits.checkLimits(service.customer_id, item.product.id, serviceDate, k, { proposed, proposal: true, excludeScheduledServiceId: service.id, propertyId, service, ...(place ? { place } : {}), ...(item.bermudaStep ? { program: 'bermuda_removal' } : {}) }))
+    const result = await savepointRead(knex, (k) => limits.checkLimits(service.customer_id, item.product.id, serviceDate, k, { proposed, proposal: true, excludeScheduledServiceId: service.id, propertyId, service, lawnReads, ...(place ? { place } : {}), ...(item.bermudaStep ? { program: 'bermuda_removal' } : {}) }))
       .catch((err) => {
         if (strict) throw err;
         return { blocks: [{ message: `${item.product.name}: application limits could not be read.` }], warnings: [] };
       });
-    uses.set(id, result.uses);
     // GATE_LAWN_TROUBLE_AREAS: a place's read keeps only what /complete would refuse there (and a read that failed); a lawn-wide limit (the
     // shared active-ingredient cap) is advisory after the fact, so it closes no place (lawn-trouble-areas blocksAtPlace).
     const blocks = place ? require('./lawn-trouble-areas').blocksAtPlace(result.blocks) : result.blocks;
-    if (blocks.length) capped.set(id, blocks.map((block) => ({ ...block, productName: item.product.name })));
-    warnings.push(...result.warnings.map((warning) => ({
-      code: 'lawn_v13_limit_warning', severity: 'warning', limitType: warning.type || null, productId: id, productName: item.product.name, message: warning.message,
-    })));
-  }
-  return { capped, warnings, uses };
+    return {
+      id, uses: result.uses, blocks: blocks.map((block) => ({ ...block, productName: item.product.name })),
+      warnings: result.warnings.map((warning) => ({
+        code: 'lawn_v13_limit_warning', severity: 'warning', limitType: warning.type || null, productId: id, productName: item.product.name, message: warning.message,
+      })),
+    };
+  };
+  const judged = await readsTogether(knex, first.map((item) => () => judge(item)), readWidth);
+  return {
+    capped: new Map(judged.filter(({ blocks }) => blocks.length).map(({ id, blocks }) => [id, blocks])),
+    warnings: judged.flatMap(({ warnings = [] }) => warnings),
+    uses: new Map(judged.filter((found) => 'uses' in found).map(({ id, uses }) => [id, uses])),
+  };
 }
 
 // The spring pre-emergent catch-up (lawn-rounds-catchup.js), settled once the limits were read: a line that cannot be applied (a yearly cap
@@ -2448,9 +2462,9 @@ function v13NorthPortReferenceWarnings(items) {
 
 // v13Limits for a reader that has a booked visit (the tank sheet), plus the plan's own
 // block notices for what it capped. Gate off or no visit (no customer): nothing is checked.
-async function v13VisitLimits(knex, service, items, rows, targets = {}, { place = null, strict = false } = {}) {
+async function v13VisitLimits(knex, service, items, rows, targets = {}, { place = null, strict = false, readWidth = 1 } = {}) {
   if (!service || featureGates.lawnV13Live?.() !== true) return { capped: new Map(), uses: new Map(), warnings: [], blocks: [] };
-  const found = await v13Limits(knex, service, toServiceDate(service.scheduled_date), items, { rows, targets, place, strict });
+  const found = await v13Limits(knex, service, toServiceDate(service.scheduled_date), items, { rows, targets, place, strict, lawnReads: new Map(), readWidth });
   return { ...found, blocks: v13LineNotices([], found.capped, new Set()).blocks };
 }
 
@@ -2488,6 +2502,9 @@ function v13UnavailableField(line) {
   return { reason, ...(line.state === 'held' ? { kind: CITY_HOLD_KIND } : {}) };
 }
 
+// What a pest takes that is not the row's own rate: Arena's on grubs, and the ounces of a fire ant mound, whatever water they go in.
+const pestDosesOf = ({ grubRatePer1000, flOzPerMound } = {}) => ({ ...(grubRatePer1000 && { grubRatePer1000 }), ...(flOzPerMound && { flOzPerMound }) });
+
 function v13SpotField(row, product) {
   return {
     note: 'Spot: enter the area treated and the amount used.',
@@ -2495,6 +2512,7 @@ function v13SpotField(row, product) {
     ratePer1000: Number(row?.ratePer1000) > 0 ? Number(row.ratePer1000) : null,
     rateUnit: Number(row?.ratePer1000) > 0 ? row.rateUnit || null : null,
     carrierGalPer1000: Number(row?.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : null,
+    ...pestDosesOf(row?.gates),
   };
 }
 
@@ -2615,19 +2633,20 @@ async function buildPlanForService(serviceId, options = {}) {
   // latest assessment, ordinance context, manager approvals. The Lawn plan
   // and closeout keep the lenient default.
   const strict = options.strict === true || completionDefaultsEnabled;
-  const completionContext = completionDefaultsEnabled ? await loadLawnCompletionContext(service, knex) : null;
-  const profile = await knex('customer_turf_profiles')
-    .where({ customer_id: service.customer_id, active: true })
-    .first();
+  // `options.readWidth`: how many of these independent look-ups may run at once (one unless the caller plans a single visit).
+  const [completionContext, profile, { products, substitutions }, activeCalibrations] = await readsTogether(knex, [
+    () => (completionDefaultsEnabled ? loadLawnCompletionContext(service, knex) : null),
+    () => knex('customer_turf_profiles').where({ customer_id: service.customer_id, active: true }).first(),
+    () => onceFor(options)(`products:${strict}`, () => getProducts(knex, { strict }))
+      .then(async (listed) => ({ products: listed, substitutions: await getAppointmentSubstitutions(knex, service.id, listed, { strict }) })),
+    () => loadServiceCalibrations(knex, service, options, { strict }),
+  ], options.readWidth || 1);
   const profileCompleteness = summarizeTurfProfileCompleteness(profile);
-  const products = await onceFor(options)(`products:${strict}`, () => getProducts(knex, { strict }));
-  const substitutions = await getAppointmentSubstitutions(knex, service.id, products, { strict });
   const latestAssessment = completionContext ? completionContext.latestAssessment : await getLatestAssessment(knex, service.customer_id, { strict });
   const stressFlags = latestAssessment?.stress_flags || {};
   const jurisdiction = resolveOrdinanceJurisdiction(service, profile);
   const resolvedOrdinanceCity = jurisdiction.city || null;
   const ordinances = await getApplicableOrdinances(knex, jurisdiction);
-  const activeCalibrations = await loadServiceCalibrations(knex, service, options, { strict });
   const { lawnSqft, propertyLawnSqft } = await planLawnArea(knex, { service, profile, options, completionContext });
   const nutrientLedger = await calculateNutrientLedger(knex, service.customer_id, products, propertyLawnSqft, serviceDate, { strict });
 
@@ -2748,12 +2767,12 @@ async function buildPlanForService(serviceId, options = {}) {
     municipality: resolvedOrdinanceCity,
     productionMode: structuredProtocol?.window?.productionMode,
   };
-  const v13Limit = v13Active ? await v13Limits(knex, service, serviceDate, candidateItems, { strict, rows: v13Rows, targets: nutrientTargets }) : { capped: new Map(), warnings: [] };
+  const lawnReads = new Map();
+  const v13Limit = v13Active ? await v13Limits(knex, service, serviceDate, candidateItems, { strict, rows: v13Rows, targets: nutrientTargets, lawnReads, readWidth: options.readWidth }) : { capped: new Map(), warnings: [] };
   // The catch-up is settled before anything reads the lines again (settleCatchUpLines).
   const catchUp = settleCatchUpLines({ items: candidateItems, v13Active, v13Rows, v13Limit, structuredProtocol });
-  candidateItems = catchUp.items;
+  ({ items: candidateItems, protocol: structuredProtocol } = catchUp);
   plannedCandidateItems = candidateItems.filter((item) => item.selected);
-  structuredProtocol = catchUp.protocol;
   const catchUpKept = candidateItems.some(roundsCatchUp.isCatchUpItem);
   const cappedProducts = v13Limit.capped;
   const v13LineOf = (item) => (v13Active && item.product ? v13LineState(item.product, v13Rows, cappedProducts, gateContext, item) : null);
@@ -2796,7 +2815,7 @@ async function buildPlanForService(serviceId, options = {}) {
   // linked, products active, no limit capped, then settled (warning or product-scoped
   // blocks) with the cultivar's test-patch note.
   const bermudaProjection = await step.project(planItems, {
-    enabled: v13Active, rows: v13Rows, probeLimits: (probe, stagedRows) => v13Limits(knex, service, serviceDate, probe, { strict, rows: stagedRows }),
+    enabled: v13Active, rows: v13Rows, probeLimits: (probe, stagedRows) => v13Limits(knex, service, serviceDate, probe, { strict, rows: stagedRows, lawnReads }),
     productOf: (id) => products.find((product) => String(product.id) === String(id)) || null,
   });
   planItems = bermudaProjection.items;
@@ -3121,6 +3140,8 @@ module.exports = {
   v13ProtocolRows,
   v13RateOptions,
   loadV13RowsForMonth,
+  loadV13Program,
+  PRODUCT_COLUMNS,
   getProducts,
   lawnV13PlanBlock,
   v13GateNotes,

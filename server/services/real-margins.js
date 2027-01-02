@@ -10,7 +10,7 @@
  *   drive        the visit's matched GPS leg, else the per-stop defaults (job-costing driveOfLeg); none when the visit was
  *                charged no drive, because another visit at that stop carried it
  *   Yours        today's technician and vehicle cost cards (tech-cost-rates.js)
- *   Buyer        what a hired technician costs: the all-in pricing rate (global_labor_rate), van included
+ *   Buyer        what a hired technician costs: the all-in hour of margin-goals.js, van included
  *
  * `fees` is what Stripe kept of each visit's payment, less the surcharge the customer paid (visit-fees.js). The ledger does not hold it, so it is
  * a part of its own. `feesUnknown` counts the visits whose fee cannot be told; they carry none, never a guess.
@@ -31,7 +31,8 @@ const { currentServiceName, legacyCatalogName } = require('../config/service-nam
 const { whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
-const { resolveConfiguredLaborRate } = require('./labor-rate');
+const { crewOf, emptyPaidTime, marginHour } = require('./margin-goals');
+const { vanCosts } = require('./vehicle-mileage');
 const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
 const { causesOf } = require('./corrects-visit');
@@ -40,8 +41,8 @@ const { MAX_GPS_MINUTES } = require('./visit-time-on-site');
 const { feesByVisit } = require('./visit-fees');
 const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
 const jobCosting = require('./job-costing');
-const { SHOWN_NAMES } = require('./planned-margins');
-const { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, productsBesidePlan } = require('./planned-costs');
+const { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, pricedLawnProgram, productsBesidePlan, readCatalog } = require('./planned-costs');
+const { readUsageRows } = require('./tech-scorecard-siteone-use');
 const featureGates = require('../config/feature-gates');
 
 const PERIODS = [3, 12]; // months, the running one included
@@ -103,17 +104,17 @@ const visitRows = (db, from, to) => ledger(db, from, to)
 
 /** Finished visits that are on no service here: no cost row, or one this screen cannot count. A visit closed by hand skips the step that writes it. */
 function visitsLeftOut(db, from, to) {
-  const visitOf = 'COALESCE(jc.scheduled_service_id, sr.scheduled_service_id)';
   // Costs dated up to the day after count: today's, on a morning run.
-  const costed = ledger(db, from, etDateString(addETDays(new Date(`${to}T17:00:00Z`), 1))).whereRaw(`${visitOf} IS NOT NULL`).select(db.raw(visitOf));
+  const costed = ledger(db, from, etDateString(addETDays(new Date(`${to}T17:00:00Z`), 1))).whereRaw(`${jobCosting.COST_VISIT} IS NOT NULL`).select(db.raw(jobCosting.COST_VISIT));
   return db('scheduled_services as ss').where('ss.status', 'completed').whereBetween('ss.scheduled_date', [from, to])
     .whereNotIn('ss.id', costed).modify(whereNotInternalTestCustomer, 'ss.customer_id');
 }
 
 /** The loaded labor rate a visit of a given day was costed at, read once per rate change. */
 async function loadedRates(db) {
-  const days = (await db('company_financials').distinct('effective_date').orderBy('effective_date')).map((row) => dateOnlyString(row.effective_date));
-  const rates = await Promise.all((days.length ? days : [null]).map(async (day) => ({ day, rate: (await jobCosting.getFinancials(db, day)).laborRate })));
+  const settings = await jobCosting.costSettings(db);
+  const days = [...new Set(settings.map((row) => dateOnlyString(row.effective_date)))].sort();
+  const rates = await Promise.all((days.length ? days : [null]).map(async (day) => ({ day, rate: (await jobCosting.getFinancials(db, day, settings)).laborRate })));
   return (day) => (rates.filter((step) => step.day && step.day <= day).at(-1) || rates[0]).rate;
 }
 
@@ -149,13 +150,12 @@ async function uncostedByRecord(db, rows) {
 }
 
 /** Today's cost card of every technician in the visits, or the owner's card for one who has none. No cards, so no Yours column, while job costing has them switched off. */
-async function cardsByTechnician(db, technicianIds, today) {
+async function cardsByTechnician(db, technicianIds, today, crew) {
   if (!featureGates.techCostRatesLive()) return new Map();
-  const { resolveOwnerTechnician } = require('./ops-buyer-metrics');
-  const owner = await resolveOwnerTechnician(db);
-  const fallback = owner.id ? await loadVisitRates(db, owner.id, today) : null;
+  const [owner, book] = [await crew.owner(), await crew.book()];
+  const fallback = owner.id ? await loadVisitRates(db, owner.id, today, book) : null;
   const cards = new Map();
-  for (const id of technicianIds) cards.set(id, (id && await loadVisitRates(db, id, today)) || fallback);
+  for (const id of technicianIds) cards.set(id, (id && await loadVisitRates(db, id, today, book)) || fallback);
   return cards;
 }
 
@@ -259,6 +259,7 @@ function priceVisit(visit, context) {
     id: visit.id,
     customerId: visit.customer_id,
     visitId: visit.scheduled_service_id,
+    technicianId: visit.technician_id,
     day: dateOnlyString(visit.service_date),
     month: dateOnlyString(visit.service_date).slice(0, 7),
     key: serviceKeyOf(visit),
@@ -377,10 +378,9 @@ async function catalogOf(db, visits, now) {
 }
 
 /** The newest closed month with stored financials: its booked office bills, without one a visit already carries, and what its visits kept. */
-async function officeLine(db, visits, from, buyerRate) {
-  const stored = await db('monthly_financial_snapshots').where('month', '>=', from).orderBy('month', 'desc').first('month');
-  if (!stored) return null;
-  const month = dateOnlyString(stored.month).slice(0, 7);
+async function officeLine(db, visits, closedMonth, buyerRate) {
+  if (!closedMonth) return null;
+  const month = dateOnlyString(closedMonth).slice(0, 7);
   const own = visits.filter((visit) => visit.month === month);
   const { startDate, endDate } = monthWindow(month);
   const booked = await officeLedgerCost(db, startDate, endDate);
@@ -408,20 +408,26 @@ const markOf = (visits) => createHash('sha256').update(['gps', ...visits.map((vi
 
 const monthsBetween = (now, count) => Array.from({ length: count }, (_, i) => etMonthStart(now, i - count + 1).slice(0, 7));
 
-/** The name today of the service each free return corrects, by visit. Only a service with visits of its own here and a row on the screen: a return is never a row alone, and its cost never leaves the screen. */
-async function causeNames(db, visits) {
+/** The visit each free return corrects and the name today of its service, as { id, name } by return visit. Only a service with visits of its own here: a return is never a row alone. */
+async function causeVisits(db, visits) {
   const named = new Set(visits.filter(({ key }) => !FREE.includes(key)).map(({ serviceType }) => serviceType));
   const ids = visits.filter(({ key, visitId }) => key === 'returns' && visitId).map(({ visitId }) => visitId);
   const causes = await causesOf(db, ids, (service) => !FREE.includes(serviceKeyOf({ service_type: service, revenue: 0 })));
-  const booked = await db('scheduled_services').whereIn('id', [...causes.values()].map(({ id }) => id).filter(Boolean)).select('id', 'service_type', 'recurring_pattern');
+  const causeIds = [...causes.values()].map(({ id }) => id).filter(Boolean);
+  const booked = causeIds.length ? await db('scheduled_services').whereIn('id', causeIds).select('id', 'service_type', 'recurring_pattern') : [];
   const byId = new Map(booked.map((row) => [row.id, row]));
-  return new Map([...causes].map(([visitId, { id, service }]) => [visitId, serviceToday(byId.get(id) || { service_type: service })]).filter(([, name]) => named.has(name) && SHOWN_NAMES.has(name)));
+  return new Map([...causes].map(([visitId, { id, service }]) => [visitId, { id, name: serviceToday(byId.get(id) || { service_type: service }) }]).filter(([, { name }]) => named.has(name)));
 }
 
-/** Whether the rows shown, and the returns inside them, add up to what PostgreSQL sums from the ledger, part by part, and to the whole on both bases. */
-async function addsUp(db, { from, to, total, shown, returned }) {
-  const booked = await ledger(db, from, to).first(db.raw(`COUNT(*) AS visits, SUM(jc.revenue) AS billed, SUM(jc.products_cost) AS products,
-    SUM(jc.total_cost - jc.labor_cost - jc.drive_cost - jc.products_cost) AS other`));
+/** What PostgreSQL itself says of the days: the sums of the ledger, the finished visits left out of it up to yesterday (today's costs can
+ * still come), and the newest closed month with stored financials. */
+const closingFigures = (db, from, to, now) => ledger(db, from, to).first(db.raw(`COUNT(*) AS visits, SUM(jc.revenue) AS billed, SUM(jc.products_cost) AS products,
+    SUM(jc.total_cost - jc.labor_cost - jc.drive_cost - jc.products_cost) AS other`),
+visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('*').as('left_out'),
+db('monthly_financial_snapshots').where('month', '>=', from).max('month').as('closed_month'));
+
+/** Whether the rows shown, and the returns inside them, add up to the ledger's own sums, part by part, and to the whole on both bases. */
+function addsUp(booked, { total, shown, returned }) {
   const parts = ['visits', 'billed', 'products', 'other'];
   const all = [...shown, returned];
   return parts.every((part) => sum(all, (row) => toCents(row[part])) === toCents(booked[part]))
@@ -429,53 +435,95 @@ async function addsUp(db, { from, to, total, shown, returned }) {
     && ['yours', 'buyer'].every((basis) => !total[basis] || sum(shown, (row) => toCents(row[basis]?.cost)) === toCents(total[basis].cost));
 }
 
+/** What the plan of any visit is read from, and the goals too (planned-margins.js): the product catalog, the lawn program and every list of amounts. */
+async function readPrograms(db) {
+  const catalog = await readCatalog(db);
+  return { catalog, lawnProgram: await pricedLawnProgram(db, catalog), usage: await readUsageRows(db) };
+}
+
+const suppliesIn = (catalog) => new Set(catalog.filter(({ category }) => /^\s*supplies\s*$/i.test(category)).map(({ id }) => id));
+
 /** What each visit should have used. A listed service always uses something, so a visit with nothing logged is left out, not read as a saving. */
-async function plansOf(db, rows) {
+async function plansOf(db, rows, { lawnProgram, usage }) {
   const recordsOf = (keep) => rows.filter((row) => row.service_record_id && keep(row, serviceKeyOf(row))).map((row) => row.service_record_id);
   return new Map([
-    ...await lawnPlans(db, recordsOf((row, key) => key === 'lawn')),
-    ...await listedPlans(db, recordsOf((row, key) => LISTED_SERVICES.includes(key) && !row.untreated && row.products_used.length > 0)),
+    ...await lawnPlans(db, recordsOf((row, key) => key === 'lawn'), lawnProgram),
+    ...await listedPlans(db, recordsOf((row, key) => LISTED_SERVICES.includes(key) && !row.untreated && row.products_used.length > 0), usage),
   ]);
 }
 
-/** Every finished visit between two days, priced on both bases. */
-async function pricedVisits(db, from, to) {
+/** Every finished visit between two days, priced on both bases. `buyerOnly`: for the buyer's margin and nothing else, so what only Yours, the plan or
+ * the product lists need is not read. `supplies`: whether `noProducts` is read too, which needs the catalog's signs and stickers.
+ * `known`: an answer of readPrograms, where the caller has read it. */
+async function pricedVisits(db, from, to, { buyerOnly = false, supplies = !buyerOnly, crew = crewOf(db), known } = {}) {
+  const programs = known || (buyerOnly ? undefined : await readPrograms(db));
   // A row typed in by hand can hold anything in its product list.
   const rows = (await visitRows(db, from, to)).map((row) => ({ ...row, products_used: Array.isArray(row.products_used) ? row.products_used.filter((used) => UUID.test(used?.product_id)) : [] }));
-  const buyerRate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
+  const buyerRate = await marginHour(db);
   const [rateOn, legs] = [await loadedRates(db), await legsOf(db, rows)];
   const context = {
     buyerRate,
     rateOn,
     drives: drivesByVisit(legs, rows),
     stops: stopsByVisit(legs, rows, rateOn),
-    uncosted: await uncostedByRecord(db, rows),
+    uncosted: buyerOnly ? new Map() : await uncostedByRecord(db, rows),
     fees: await feesByVisit(db, rows),
-    cards: await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to),
-    plans: await plansOf(db, rows),
-    supplies: new Set(await db('products_catalog').whereRaw("LOWER(TRIM(category)) = 'supplies'").pluck('id')),
+    cards: buyerOnly ? new Map() : await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to, crew),
+    plans: buyerOnly ? new Map() : await plansOf(db, rows, programs),
+    supplies: suppliesIn(programs ? programs.catalog : supplies ? await readCatalog(db) : []),
   };
-  return { buyerRate, visits: rows.map((row) => priceVisit(row, context)) };
+  return { buyerRate, programs, visits: rows.map((row) => priceVisit(row, context)) };
+}
+
+/** What some visits made, for the rows of margin-rows.js. `byName`: the visits of each service by its name today, with the returns they caused.
+ * `madeOver`: the same of some of those visits only, by id, with the returns that correct one of them. */
+function madeBy({ named, causedBy, rest, placed, causes, buyerRate }) {
+  const entryOf = (own, returned) => ({ ...figures(own, buyerRate, returned), unbilled: own.filter((visit) => !(visit.billed > 0)).length, visitIds: own.map((visit) => visit.visitId).filter(Boolean) });
+  return {
+    byName: Object.fromEntries([...named].map(([name, own]) => [name, entryOf(own, causedBy.get(name))])),
+    madeOver: (ids) => entryOf(rest.filter((visit) => ids.has(visit.visitId)), placed.filter((visit) => ids.has(causes.get(visit.visitId).id))),
+  };
+}
+
+const servicesIn = (visits) => Map.groupBy(visits.filter(({ key }) => !FREE.includes(key)), (visit) => visit.serviceType);
+
+/** What each closed month made, the oldest first, on the basis of the screen's Actual: `months` of { month, byName, madeOver }. A free return counts in
+ * the month of the visit it corrects, whose cost it is. One that corrects an older visit than these is in no month. */
+async function monthlyMargins(db, { count = 12, now = new Date() } = {}) {
+  const list = monthsBetween(now, count + 1).slice(0, -1);
+  const programs = await readPrograms(db);
+  const { buyerRate, visits } = await pricedVisits(db, `${list[0]}-01`, etDateString(now), { buyerOnly: true, known: programs });
+  const causes = await causeVisits(db, visits);
+  const monthOf = new Map(visits.map((visit) => [visit.visitId, visit.month]));
+  const [placed, rest] = [true, false].map((known) => visits.filter((visit) => causes.has(visit.visitId) === known));
+  const months = list.map((month) => {
+    const [own, returned] = [rest.filter((visit) => visit.month === month), placed.filter((visit) => monthOf.get(causes.get(visit.visitId).id) === month)];
+    const causedBy = Map.groupBy(returned, (visit) => causes.get(visit.visitId).name);
+    return { month, ...madeBy({ named: servicesIn(own), causedBy, rest: own, placed: returned, causes, buyerRate }) };
+  });
+  return { buyerRate, programs, months };
 }
 
 async function readMargins(db, months, now) {
   const list = monthsBetween(now, months);
   const [from, to] = [`${list[0]}-01`, etDateString(now)];
-  const { buyerRate, visits } = await pricedVisits(db, from, to);
+  const crew = crewOf(db);
+  const { buyerRate, programs, visits } = await pricedVisits(db, from, to, { crew });
   const catalog = await catalogOf(db, visits, now);
-  const causes = await causeNames(db, visits);
+  const causes = await causeVisits(db, visits);
+  const booked = await closingFigures(db, from, to, now);
   const [placed, rest] = [true, false].map((known) => visits.filter((visit) => causes.has(visit.visitId) === known));
-  const named = Map.groupBy(rest.filter(({ key }) => !FREE.includes(key)), (visit) => visit.serviceType);
-  const causedBy = Map.groupBy(placed, (visit) => causes.get(visit.visitId));
+  const named = servicesIn(rest);
+  const causedBy = Map.groupBy(placed, (visit) => causes.get(visit.visitId).name);
   const rowOf = (key, name) => {
     const own = rest.filter((visit) => visit.key === key);
-    const returned = placed.filter((visit) => named.get(causes.get(visit.visitId))[0].key === key);
+    const returned = placed.filter((visit) => named.get(causes.get(visit.visitId).name)[0].key === key);
     const byMonth = list.map((month) => [month, ...[own, returned].map((some) => some.filter((visit) => visit.month === month))]).filter(([, its, back]) => its.length + back.length)
       .map(([month, its, back]) => ({ month, mark: markOf([...its, ...back]), ...figures(its, buyerRate, back), productLines: productLines(its, catalog) }));
     return { key, name, ...figures(own, buyerRate, returned), months: byMonth, productLines: productLines(own, catalog) };
   };
   const services = SERVICES.map(([key, name]) => rowOf(key, name)).filter((row) => row.visits || row.key !== 'other');
-  const free = FREE.map((key) => rowOf(key, key === 'returns' ? 'Returns, cause unknown' : serviceName(key)));
+  const free = FREE.map((key) => rowOf(key, key === 'returns' ? 'Callbacks, cause unknown' : serviceName(key)));
   const total = figures(visits, buyerRate);
   return {
     from,
@@ -484,14 +532,22 @@ async function readMargins(db, months, now) {
     plannedDriveMinutes: PLANNED_DRIVE_MINUTES,
     services,
     free,
-    // The visits of each service by its name today, with the returns they caused: one row of planned-margins.js.
-    byName: Object.fromEntries([...named].map(([name, own]) => [name, { ...figures(own, buyerRate, causedBy.get(name)), unbilled: own.filter((visit) => !(visit.billed > 0)).length, visitIds: own.map((visit) => visit.visitId).filter(Boolean) }])),
+    ...madeBy({ named, causedBy, rest, placed, causes, buyerRate }),
+    programs,
     total,
-    office: await officeLine(db, visits, from, buyerRate),
+    office: await officeLine(db, visits, booked.closed_month, buyerRate),
     ads: await adLines(db, from, to),
-    leftOut: Number((await visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('* as n').first()).n), // today's costs can still come
-    reconciled: await addsUp(db, { from, to, total, shown: [...services, ...free], returned: figures(placed, buyerRate) }),
+    ...(featureGates.marginGoalsLive() && { emptyTime: await emptyPaidTime(db, { from, now, crew }), van: await vanCosts({ from, to }, await crew.book(), db) }),
+    leftOut: Number(booked.left_out),
+    reconciled: addsUp(booked, { total, shown: [...services, ...free], returned: figures(placed, buyerRate) }),
   };
+}
+
+/** The margin of some days' visits on the buyer's basis, for the Dashboard: of all of them, and by technician. */
+async function jobMargins(db, from, to) {
+  const { visits } = await pricedVisits(db, from, to, { buyerOnly: true });
+  const pctOf = (own) => basisOf(own, 'buyer')?.marginPct ?? null;
+  return { all: pctOf(visits), byTechnician: new Map([...Map.groupBy(visits, (visit) => visit.technicianId)].map(([id, own]) => [id, pctOf(own)])) };
 }
 
 /** The Margins screen. One database state for every read, so a visit finished meanwhile cannot make the totals disagree. */
@@ -499,4 +555,4 @@ function getRealMargins(db, { months = PERIODS[0], now = new Date() } = {}) {
   return db.transaction((trx) => readMargins(trx, months, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 
-module.exports = { basisOf, PERIODS, NO_PRODUCTS_EXPECTED, UNTREATED, finished, getRealMargins, pricedVisits, serviceKeyOf, serviceName, visitsLeftOut };
+module.exports = { basisOf, PERIODS, NO_PRODUCTS_EXPECTED, UNTREATED, finished, getRealMargins, jobMargins, monthlyMargins, pricedVisits, serviceKeyOf, serviceName, visitsLeftOut };

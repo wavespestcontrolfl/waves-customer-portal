@@ -65,6 +65,7 @@ import { reportProductPicture } from '../lib/reportProductPictures';
 import { adminLoginUrl, PREVIEW_SIGN_IN_CODES } from '../utils/admin-fetch';
 import createPreloadablePanel from '../components/report/createPreloadablePanel';
 import SameStopCard from '../components/report/panels/SameStopCard';
+import { StopReportLead, StopServiceTitle, inStopReport, stopParts, withFreshMaps } from '../components/report/StopReport';
 import TracedTreatmentZoneMap from '../components/report/panels/tracedMapPanel';
 import {
   API_BASE,
@@ -329,7 +330,7 @@ async function preloadReportChunks(payload, effectiveMode, { isPreview = false }
     return;
   }
   const tasks = LIVE_CHUNK_PRELOADERS
-    .filter(([matches]) => matches(payload, effectiveMode))
+    .filter(([matches]) => [payload, ...stopParts(payload).map(({ data }) => data)].some((report) => matches(report, effectiveMode)))
     .map(([, preload]) => preload());
   if (isPreview) tasks.push(PreloadablePreviewBanner.preload());
   if (tasks.length) await Promise.allSettled(tasks);
@@ -833,7 +834,8 @@ function visitSummaryCopy(data = {}, { skipPromotedBody = false } = {}) {
   // the legacy section keeps its deterministic framing line instead of
   // repeating the paragraph (codex r69 #3420).
   const cleaned = skipPromotedBody ? '' : printedVisitSummary(data);
-  if (cleaned) return cleaned;
+  // In a stop's one report the paragraph at the top already said it.
+  if (cleaned || inStopReport(data)) return cleaned;
   if (visitDeclined(data)) return 'Service was not completed at this visit.';
   // V2 reports carry the full findings below — the summary line should frame
   // the professional record, not shrug (owner 2026-07-21). Treatment wording
@@ -1534,7 +1536,7 @@ export function applicationPurpose(app = {}, serviceLine = 'pest') {
     if (/pre.?emerg|prodiamine|dithiopyr|pendimethalin/.test(hay)) return 'Weed prevention application';
     if (/herb|weed|celsius|atrazine|2,?4-?d|metsulfuron|halosulfuron|sedgehammer|sulfentrazone|dicamba/.test(hay)) return 'Targeted weed treatment';
     if (/fert|\b\d{1,2}-\d{1,2}-\d{1,2}\b|chelat|micro[\s-]?nutrient|iron|humic|kelp|potash|nitrogen|urea|sulfur/.test(hay)) return 'Lawn nutrient application';
-    if (method.includes('granular') || category.includes('fert')) return 'Lawn nutrient application';
+    if (method.includes('granular')) return 'Lawn nutrient application';
     return 'Lawn treatment application';
   }
   // A spray adjuvant (the surfactant in the tank mix) is no treatment of its
@@ -1542,6 +1544,7 @@ export function applicationPurpose(app = {}, serviceLine = 'pest') {
   // the mix it rode in (owner report review 2026-10-03). Tree & shrub's own
   // branch below gives it the same label.
   if (isSprayAdjuvant(app)) return 'Spray coverage aid';
+  if (app.weedBarrier) return 'Weed prevention application';
   if (serviceLine === 'mosquito') return 'Mosquito pressure reduction';
   if (serviceLine === 'tree_shrub') {
     // Classify from name + category + ACTIVE ingredient — blank/Uncategorized
@@ -1715,8 +1718,8 @@ export function applicationTechnicalExplanation(app = {}, serviceLine = 'pest') 
 
   if (serviceLine === 'tree_shrub') {
     const isSurfactant = /surfactant|adjuvant|wetting/i.test(`${productName} ${active}`);
-    const isHerbicide = applicationPurpose(app, serviceLine) === 'Targeted weed treatment';
-    const isSystemic = method.includes('drench') || method.includes('inject')
+    const isHerbicide = /weed/i.test(applicationPurpose(app, serviceLine));
+    const isSystemic = /drench|inject/.test(method)
       || /dinotefuran|imidacloprid|spirotetramat|systemic/i.test(active);
     if (isSurfactant) {
       details.push(`${productName} is a spray adjuvant, not a pesticide. It lowers the surface tension of the spray so the treatment spreads evenly and holds on waxy leaves, stems, and the protective coatings of pests like scale and mealybugs — improving the coverage and performance of the products it is mixed with.`);
@@ -1729,7 +1732,8 @@ export function applicationTechnicalExplanation(app = {}, serviceLine = 'pest') 
     } else {
       details.push(`${productName} was applied to the affected plants${active ? ` (active ingredient: ${active})` : ''} per its label directions, targeting the documented activity while minimizing impact on the surrounding landscape.`);
     }
-    details.push('The application is tracked against this property’s plant inventory, photo history, and prior treatments so the next visit measures response rather than starting over.');
+    // A bed weed visit (the only one here with `areaUse`) keeps no plant inventory.
+    if (!app.areaUse) details.push('The application is tracked against this property’s plant inventory, photo history, and prior treatments so the next visit measures response rather than starting over.');
     details.push(...productIdentifierDetails(app));
     return details;
   }
@@ -1767,7 +1771,7 @@ export function applicationTechnicalExplanation(app = {}, serviceLine = 'pest') 
   if (method.includes('perimeter') || method.includes('broadcast')) {
     details.push(`${productName} was used as a residual exterior perimeter application. Target pests contact treated surfaces as they move through edges, thresholds, utility penetrations, protected corners, and other entry-prone paths.`);
     details.push('The goal is to reduce entry pressure by maintaining a label-directed treatment band outside the structure. This is designed for residual control over time, not as a guarantee that every insect stops immediately at the edge of the treated zone.');
-    if (/demand|cs|lambda/i.test(`${productName} ${active}`)) {
+    if (/\bdemand cs\b/i.test(productName)) {
       details.push('Demand CS is a capsule-suspension formulation; the active ingredient is held in small capsules that remain on treated surfaces and release as pests contact the application zone.');
     }
     details.push(...productIdentifierDetails(app));
@@ -2411,9 +2415,18 @@ function polishStatusProps(data, mode, override, layout) {
 // The lawn status card, standard or on the lawn layout (the layout drops "Your documents" and a next appointment the
 // plan area prints; see lawnLayoutStatusData).
 function LawnStatusCard({ data, mode, layout }) {
+  if (inStopReport(data)) return <StopNextVisit data={layout ? lawnLayoutStatusData(data, mode) : data} mode={mode} />;
   if (layout) return <LawnLayoutStatus data={data} mode={mode} />;
   const props = polishStatusProps(data, mode, data.reportV2?.todaysResult || null, false);
   return <ServiceStatusCard data={props.data} mode={mode} resultOverride={props.override} />;
+}
+
+// A service on the stop's page has no status card of its own: its next visit, when neither its text nor a card below
+// names it.
+function StopNextVisit({ data, mode }) {
+  const said = (data.reportSections?.length && data.nextSameServiceAppointment) || data.termiteReportV2 || data.cockroachReportV2;
+  const label = said || nextVisitShownInPlanCard(data, mode, data.nextAppointment) ? null : formatNextAppointmentLabel(data.nextAppointment);
+  return label ? <p className="sr-meta" style={{ margin: 0 }}>Next visit: {label}</p> : null;
 }
 
 const termiteBondLines = (data) => (data.termiteBonds || [])
@@ -4490,7 +4503,7 @@ function PestLeadReportView({
     </div>
   );
   const nextApptFallback = nextVisitShownInPlanCard(data, mode, data.nextAppointment) ? null : formatNextAppointmentLabel(data.nextAppointment);
-  const statusCard = data.isCallback
+  const statusCard = data.isCallback || inStopReport(data)
     ? <LawnStatusCard data={data} mode={mode} layout={false} />
     : (
       <PestLeadHeaderCard
@@ -4537,9 +4550,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
   const pdfUrl = data.pdfUrl ? `${API_BASE}${data.pdfUrl.replace(/^\/api/, '')}` : null;
   const reportUrl = typeof window !== 'undefined' ? `${window.location.origin}/report/${token}` : `/report/${token}`;
   const serviceCoverage = normalizeServiceCoverage(data);
-  const hasApplications = (data.applications || []).length > 0;
   const dynamicContext = data.dynamicContext || {};
-  const premium = dynamicContext.premiumExperience || {};
   const isLawnReport = data.serviceLine === 'lawn' && data.lawnAssessment?.scores;
   // A live lawn report the lawn layout orders takes the story order (lawnStory.css).
   const lawnLayoutOn = lawnLayoutActive(data, mode);
@@ -4628,7 +4639,6 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
   const termiteReconciledTimeline = termiteV2Primary && Array.isArray(data.typedVisitTimeline?.visits)
     ? reconcileTermiteTimeline(data.typedVisitTimeline)
     : null;
-  const hasReentry = Boolean(dynamicContext.reentry);
   // Bed bug: the typed narrative owns the report's ONE summary surface even
   // without a Pest/Mosquito V2 hero (owner 2026-07-31) — Today's Result
   // carries the narrative body and the legacy Visit Summary card is
@@ -4755,24 +4765,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
     </div>
   );
   const reportTools = <ReportTools data={data} mode={mode} token={token} pdfUrl={pdfUrl} onShare={share} />;
-  return (
-    <div className={`service-report-v1${sharedTemplate ? ' customer-report-template' : ''}`} style={SERVICE_REPORT_V1_CSS_VARS}>
-      {/* Page-local .sr-top bar removed — the WavesShell top bar (App.jsx
-          route wrap, owner 2026-07-06) provides the standard chrome. */}
-      {/* div, not <main> — WavesShell supplies the main landmark. */}
-      <CustomerColumn className="sr-shell">
-        {/* Staff-only shadow reports keep the internal notice on top. */}
-        {mode === 'live' && data.internalOnly && <InternalReviewBar />}
-        {/* RULE (owner 2026-07-30, supersedes the 07-28 audit placement):
-            the report tools — Download PDF / Share / Print / Portal Login —
-            render at the TOP of EVERY service report, above the Waves AI
-            bar. Exception: a re-service lead report puts the answer first
-            and prints both at the end (owner 2026-12-24). */}
-        {!reserviceLeadActive(data, mode, lawnLayoutOn) && reportTools}
-
-        <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
-        <PendingAgreementBanner data={data} token={token} mode={mode} />
-        <SameStopCard data={data} mode={mode} />
+  const report = (<><StopServiceTitle data={data} name={serviceDisplayName(data)} />
         {/* GATE_LAWN_REPORT_LAYOUT: LawnLayoutBody prints phone-order sections on live lawn reports; otherwise children render unchanged. */}
         <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<ReserviceLeadReport data={data} mode={mode} token={token} tools={reportTools}><PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} /></ReserviceLeadReport>}>
         <LawnLayoutSwitch
@@ -5047,10 +5040,10 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             complete." dedup stub (owner 2026-08-30) — any real inner content
             (V2 dashboard, legacy assessment, mowing block) keeps it. */}
         {!data.pestReportV2 && !data.mosquitoReportV2 && !termiteV2Primary && !cockroachV2Primary && !typedNarrativeOwnsSummary
-          && !(data.isCallback && data.reserviceGateOn && todaysResultCarriesSummary
-            && data.serviceLine === 'lawn' && !data.reportV2 && !data.lawnAssessment && !data.mowingHeight && !routineFindings.length) && (
+          && !((inStopReport(data) ? ![data.summary, data.rodentReportRefresh].some(Boolean) : data.isCallback && data.reserviceGateOn && todaysResultCarriesSummary && data.serviceLine === 'lawn')
+            && !data.reportV2 && !data.lawnAssessment && !data.mowingHeight && !routineFindings.length) && (
           <section data-glass="card" className="sr-section visit-summary-section" id="visit-summary">
-            <h2>Visit Summary</h2>
+            <h2 hidden={data.plainText === true}>Visit Summary</h2>
             <ReportText
               text={visitSummaryCopy(data, { skipPromotedBody: todaysResultCarriesSummary })}
               sections={reportSections}
@@ -5311,11 +5304,26 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {/* Legacy field photos render for PDF/static and legacy assessed lawn;
             live non-lawn reports lift them into LiveServicePhotosCard above. */}
         <BottomFieldPhotosCard data={data} mode={mode} isLawnReport={isLawnReport} />
-
         {/* V2 and pest show the review ask up top — don't also render the bottom one (dup CTA + dup events). */}
         {!reviewAskOnTop && <ReviewRequestCard data={data} token={token} mode={mode} placement="bottom" />}
         </LawnLayoutSwitch>
         </PestLeadSwitch>
+    </>);
+  if (data.stopPart) return report;
+  return (
+    <div className={`service-report-v1${sharedTemplate ? ' customer-report-template' : ''}`} style={SERVICE_REPORT_V1_CSS_VARS}>
+      {/* WavesShell (App.jsx route wrap, owner 2026-07-06) supplies the top bar and the main landmark, so a div. */}
+      <CustomerColumn className="sr-shell">
+        {/* Staff-only shadow reports keep the internal notice on top. */}
+        {mode === 'live' && data.internalOnly && <InternalReviewBar />}
+        {/* RULE (owner 2026-07-30): the report tools (Download PDF / Share / Print / Portal Login) render at the TOP of
+            EVERY service report. Exception: a re-service lead report prints them at the end (owner 2026-12-24). */}
+        {!reserviceLeadActive(data, mode, lawnLayoutOn) && reportTools}
+        <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
+        {[{ data, token }, ...stopParts(data)].map((shown) => <PendingAgreementBanner key={shown.token} data={shown.data} token={shown.token} mode={mode} />)}
+        <SameStopCard data={data} mode={mode} />
+        <StopReportLead data={data} firstName={greetingFirstName(data)} serviceName={serviceDisplayName(data)} date={formatDate(data.serviceDate)} cleanText={cleanVisitSummary} bondLines={termiteBondLines} />
+        {report}{stopParts(data).map((part) => <ServiceReportV1 key={part.token} data={withoutRepeatedAppliedCard(part.data)} token={part.token} mode={mode} />)}
         {/* Questions come last on every report (owner 2026-12-26). */}
         <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />
         <ServiceReportFooter live={mode === 'live'}>
@@ -5404,6 +5412,10 @@ async function resolveReportAuthToken(preview) {
   } catch { /* degrade cleanly */ }
   return customerToken;
 }
+
+// The signed map images on the page, every service of the stop included: they expire, so the page asks for fresh ones.
+const liveMapUrls = (data) => (data && !data.error ? [data, ...stopParts(data).map((part) => part.data)] : [])
+  .map((report) => report.treatmentMap?.satellite?.live?.url || report.stationMap?.image?.url).filter(Boolean);
 
 export default function ReportViewPage({ previewServiceId = null } = {}) {
   const { token: routeToken } = useParams();
@@ -5540,8 +5552,8 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
         // Error sentinels (404/410) never carry the flag, so they decide
         // nothing either way.
         if (d && !d.error) {
-          if (d.staffViewer || isPreview) staffViewTokens.add(token);
-          else staffViewTokens.delete(token);
+          const mark = d.staffViewer || isPreview ? 'add' : 'delete';
+          [token, ...stopParts(d).map((part) => part.token)].forEach((shown) => staffViewTokens[mark](shown));
         }
         if (d?.error === 'preview_refused') setPreviewRefusal(d.message);
         mapsLoadedAt.current = Date.now();
@@ -5565,8 +5577,8 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
 
   // Silent refresh of ONLY the map fields (fresh signed links); never touches
   // the loading state or any other part of the rendered report.
-  const dataHasMaps = Boolean(data && !data.error
-    && (data.treatmentMap?.satellite?.live?.url || data.stationMap?.image?.url));
+  const [mapProbeUrl = null] = liveMapUrls(data);
+  const dataHasMaps = Boolean(mapProbeUrl);
   const refreshReportMaps = useCallback(() => {
     if (mode !== 'live' || mapsRefreshing.current) return;
     mapsRefreshing.current = true;
@@ -5581,13 +5593,7 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
       .then((fresh) => {
         if (!fresh || fresh.error || currentReportKey.current !== requestedFor) return;
         mapsLoadedAt.current = Date.now();
-        setData((prev) => (prev && !prev.error ? {
-          ...prev,
-          treatmentMap: prev.treatmentMap
-            ? { ...prev.treatmentMap, satellite: fresh.treatmentMap?.satellite ?? prev.treatmentMap.satellite }
-            : prev.treatmentMap,
-          stationMap: fresh.stationMap ?? prev.stationMap, extraStationMaps: fresh.extraStationMaps ?? prev.extraStationMaps,
-        } : prev));
+        setData((prev) => (prev && !prev.error ? withFreshMaps(prev, fresh) : prev));
       })
       .catch(() => {})
       .finally(() => { mapsRefreshing.current = false; });
@@ -5608,7 +5614,6 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
   }, [mode, dataHasMaps, refreshReportMaps]);
   // Once per page load: if the map image cannot load (an already-expired link,
   // e.g. a restored tab), fetch fresh links a single time.
-  const mapProbeUrl = data?.treatmentMap?.satellite?.live?.url || data?.stationMap?.image?.url || null;
   useEffect(() => {
     if (mode !== 'live' || !mapProbeUrl || typeof Image === 'undefined') return undefined;
     let done = false;

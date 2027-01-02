@@ -21,6 +21,10 @@ const FILES = {
   'server/routes/pay.js': "const d = require('../services/estimate-deposits');\n",
   ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`server/services/walnut-${'x'.repeat(n)}.js`, `module.exports = ${n};\n`])),
   'server/services/lonely-report.js': 'module.exports = 1;\n',
+  'ios/OdometerWidget.swift': '// The widget.\n',
+  'server/services/live-clock.js': '/** When the truck gets there: the ETA from its GPS. */\nmodule.exports = 1;\n',
+  'docs/one-home-per-fact.md': '# One home\n\n| Fact | Home | Look-up |\n| --- | --- | --- |\n| ETA of a truck | `live-clock.js` | get_truck_status |\n| Stock | `stock.js` | query_stock |\n',
+  'docs/lime.md': `# Lime\n\n${[1, 2, 3, 4].map((n) => `- Owner 2026-12-0${n}: the orange crate ${n} is blue.`).join('\n')}\n\nOwner 2026-12-09: a quince is fine.\n`,
 };
 
 let root;
@@ -52,7 +56,13 @@ async function gh([route]) {
   if (route.includes('/commits')) return [{ commit: { committer: { date: '2026-08-10T00:00:00Z' }, message: 'Retire deposits (#5)\n\nmore' } }];
   return { items: [{ number: 4, title: 'Trenching merge', closed_at: '2026-12-01T00:00:00Z' }] };
 }
-const ask = (query, options) => look(root, query, { gh, portal: async () => ({ look_ups: [{ tool: 'get_equipment', about: 'Trucks and tools.' }], screens: [{ endpoint: '/admin/vehicles' }] }), repo: 'o/r', fetched: true, today: '2026-12-29', ...options });
+const PORTAL = {
+  look_up: { look_ups: [{ tool: 'get_equipment', about: 'Trucks and tools.' }], screens: [{ endpoint: '/admin/vehicles' }] },
+  explain_switch: { switches: [{ switch: 'GATE_TRENCHING_CARD', is_on: false, what_it_does: 'Shows the card.' }] },
+  find_notes: { notes: [{ name: 'trench page', finished: false, next: 'Merge it', links: ['session_x'] }] },
+};
+const EMPTY = { gh: async () => ({ items: [], length: 0 }), portal: async () => ({}) };
+const ask = (query, options) => look(root, query, { gh, portal: async (name) => PORTAL[name], repo: 'o/r', fetched: true, today: '2026-12-29', ...options });
 
 test('words are matched by their stem, inside names too, and filler is dropped', () => {
   expect(stems('What about the estimateDeposits?')).toEqual(['estimat', 'deposit']);
@@ -72,10 +82,38 @@ test('the newest ruling comes first, and several rulings ask for one combined re
   expect(order[0]).toBeGreaterThan(0);
   expect(out).toContain('Say what they mean together');
   expect(out).not.toContain('README');
-  expect(out).toContain('- GATE_TRENCHING_CARD');
+  expect(out).toContain('- GATE_TRENCHING_CARD: OFF. Shows the card.');
+  expect(out).toContain('- trench page. Next: Merge it session_x');
   expect(out).toContain('#8 Trenching card');
   expect(out).not.toContain('#7');
   expect(out).toContain('2026-12-01 Trenching merge (#4)');
+});
+
+test('his words find ours, in what a file says about itself and on the page of fact homes', async () => {
+  for (const asked of ['how far out is the van', 'vehicle arrival', 'minutes away truck']) {
+    const out = await ask(asked);
+    expect(out).toContain('- server/services/live-clock.js');
+    expect(out).toContain('- ETA of a truck | `live-clock.js` | get_truck_status');
+    expect(out).not.toContain('query_stock');
+  }
+});
+
+test('when nothing holds every word, the rare word decides', async () => {
+  const out = await ask('blue crate orange quince walrus');
+  expect(out).toContain('No ruling holds all your words');
+  expect((await ask('crate quince')).match(/a quince is fine/g)).toHaveLength(1);
+});
+
+test('a switch set to a mode is never called off, and Swift counts as code', async () => {
+  const mode = (row) => ask('trenching card', { portal: async (name) => (name === 'explain_switch' ? { switches: [{ switch: 'GATE_TRENCHING_CARD', what_it_does: 'Card.', ...row }] } : {}) });
+  expect(await mode({ is_on: null, set_to: 'live' })).toContain('GATE_TRENCHING_CARD: set to live. Card.');
+  expect(await mode({ is_on: null })).toContain('GATE_TRENCHING_CARD: not shown as on or off. Card.');
+  expect(await ask('odometer widget')).toContain('- ios/OdometerWidget.swift');
+});
+
+test('a search that finds nothing anywhere says that it failed', async () => {
+  expect(await ask('zyzzyva', EMPTY)).toMatch(/NOTHING MATCHED ANYWHERE\. This is a failed search, not an answer[^\n]*$/);
+  expect(await ask('zyzzyva')).not.toContain('NOTHING MATCHED');
 });
 
 test('a dated heading or list item covers what stands under it', async () => {

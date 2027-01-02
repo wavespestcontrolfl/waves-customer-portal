@@ -77,8 +77,8 @@ describe('TechWalkupEstimatePage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Walkup Send' }));
     expect(screen.getByText(/Entered by technician\. Email delivery only/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Send by text' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Send by email' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Text' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Email' })).toBeInTheDocument();
   });
 
   it("shows a client's estimate the technician may not edit, and sends the version it shows", async () => {
@@ -96,8 +96,8 @@ describe('TechWalkupEstimatePage', () => {
     expect(screen.getByRole('button', { name: 'Preview' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(screen.queryByText(/Sends used/)).not.toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Send by text' })).not.toBeDisabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Send by text' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Text' })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
     await waitFor(() => expect(screen.getByText('Estimate sent.')).toBeInTheDocument());
     const [url, init] = fetchMock.mock.calls.find(([, options]) => options?.method === 'POST');
     expect(url).toContain('/intakes/estimate-est-9/send');
@@ -115,11 +115,23 @@ describe('TechWalkupEstimatePage', () => {
   });
   let CLIENT_NOW = CLIENT;
   const sentBodies = (fetchMock) => fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => JSON.parse(init.body));
-  const textButton = () => screen.getByRole('button', { name: 'Send by text' });
+  const textButton = () => screen.getByRole('button', { name: 'Text' });
   const openSend = async () => {
     renderAt('estimate-est-9');
     fireEvent.click(await screen.findByRole('button', { name: 'Open Walkup Send' }));
   };
+
+  it.each([['Text', 'sms'], ['Email', 'email'], ['Both', 'both']])('%s sends by %s', async (label, channel) => {
+    CLIENT_NOW = { ...CLIENT, email: 'route@example.com', emailAllowed: true };
+    const fetchMock = answers([200, { ok: true, sent: true, channels: {} }]);
+    vi.stubGlobal('fetch', fetchMock);
+    await openSend();
+    await waitFor(() => expect(screen.getByRole('button', { name: label })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    await waitFor(() => expect(sentBodies(fetchMock)).toHaveLength(1));
+    expect(sentBodies(fetchMock)[0].channel).toBe(channel);
+    CLIENT_NOW = CLIENT;
+  });
 
   it('shows every home that goes out together, with its price, and sends the versions it showed', async () => {
     CLIENT_NOW = { ...CLIENT, group: { versions: { a: 'v1', b: 'v2' }, homes: [
@@ -218,7 +230,7 @@ describe('TechWalkupEstimatePage', () => {
     await waitFor(() => expect(screen.getByTestId('mock-estimator')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Walkup Send' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Send by text' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
 
     await waitFor(() => {
       expect(screen.getByText(/previously opted out of SMS \(STOP\), so Waves emailed the estimate/i)).toBeInTheDocument();
@@ -287,11 +299,11 @@ describe('TechWalkupEstimatePage', () => {
     await waitFor(() => expect(screen.getByTestId('mock-estimator')).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Walkup Send' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Send by text' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
     await waitFor(() => expect(screen.getByText(/Outside texting hours/i)).toBeInTheDocument());
     expect(screen.queryByText('Estimate sent.')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Send by email' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Email' }));
     await waitFor(() => expect(screen.getByText(/Delivery outcome is uncertain/i)).toBeInTheDocument());
     expect(screen.queryByText('Estimate sent.')).not.toBeInTheDocument();
     const secondSendBody = JSON.parse(fetchMock.mock.calls[3][1].body);
@@ -331,7 +343,7 @@ describe('TechWalkupEstimatePage', () => {
     renderAt('intake-409');
     await waitFor(() => expect(screen.getByTestId('mock-estimator')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Open Walkup Send' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Send by text' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
     await waitFor(() => expect(screen.getByText(/matches an existing customer with different details/i)).toBeInTheDocument());
   });
 
@@ -417,14 +429,14 @@ describe('TechWalkupEstimatePage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Walkup Send With Warning' }));
     expect(screen.getByText(/Property data is provisional/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Send text and email' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Send by text' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Send by email' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Both' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Text' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Email' })).toBeDisabled();
 
     fireEvent.click(screen.getByLabelText(/I reviewed this pricing warning/i));
-    expect(screen.getByRole('button', { name: 'Send text and email' })).not.toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Send by text' })).not.toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Send by email' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Both' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Text' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Email' })).not.toBeDisabled();
   });
 
   it('strips prices, discounts, overrides, and office markers from walk-up calculate/save payloads', () => {

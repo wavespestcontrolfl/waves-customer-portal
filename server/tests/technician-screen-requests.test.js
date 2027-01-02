@@ -32,6 +32,8 @@ const OFFICE_COMPONENTS = [
   'schedule/RecurringAlertsBannerV2.jsx',
   'schedule/ReserviceFor.jsx',
   'schedule/TechApprovals.jsx',
+  // Only New Appointment uses it.
+  'schedule/useHomeMinutes.js',
 ];
 
 // Office requests inside a component technicians open too. Each one is behind a role check in that component, or in the
@@ -56,7 +58,7 @@ const OFFICE_REQUESTS = [
   'tech/CreateProjectModal.jsx: POST /api/admin/projects/X/send-with-invoice',
   // A page link, not a request, and only for a login that can open it.
   'tech/FastCompleteAssessmentSheet.jsx: ANY /api/admin/estimates',
-  'tech/FastCompleteAssessmentSheet.jsx: POST /api/admin/photo-assessments/X',
+  'tech/useVisitAssessment.js: POST /api/admin/photo-assessments/X',
   // The follow-up and review planner: the server offers it to admins only (previewComposerContext).
   'tech/FollowUpVisitCard.jsx: ANY /api/admin/dispatch/X/followup-visit-line',
   'tech/ReviewAiRewriteBar.jsx: POST /api/admin/reviews/compose-ai-options',

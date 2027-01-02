@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 10-29 Ads screen audit #3 and #4: a failed read or a refused action shows as
-// a failure (never as empty data or "0 bridge updates applied"), and an empty
+// a failure (never as empty data or "0 updates applied"), and an empty
 // Services period keeps the period buttons.
 // 12-24 admin audit: a failed read offers Retry; Call matching reads the queue
 // again after Apply, reports writes that failed, and applies once per tap.
@@ -60,32 +60,32 @@ const open = (tab) =>
 it("Call bridge: a refused apply shows the server's reason and keeps the preview", async () => {
   routes["GET /admin/ads/call-bridge?period=30d"] = () => json(PREVIEW);
   routes["POST /admin/ads/call-bridge/apply"] = () =>
-    json({ error: "Call bridge is currently running. Try again shortly." }, 409);
+    json({ error: "Call matching is already running. Try again in a minute." }, 409);
   open("call-bridge");
 
   fireEvent.click(await screen.findByRole("button", { name: "Apply matches" }));
 
   expect(
-    await screen.findByText("Bridge apply did not run: Call bridge is currently running. Try again shortly."),
+    await screen.findByText("Apply did not run: Call matching is already running. Try again in a minute."),
   ).toBeInTheDocument();
-  expect(screen.queryByText(/bridge updates? applied/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/updates? applied/)).not.toBeInTheDocument();
   // The loaded preview is still on screen: 2 ready matches, 3 Google calls.
-  expect(screen.getByText("Ready matches").parentElement).toHaveTextContent("2");
+  expect(screen.getByText("Ready to match").parentElement).toHaveTextContent("2");
   expect(screen.getByText("Google calls").parentElement).toHaveTextContent("3");
 });
 
 it("Call bridge: a failed preview leaves nothing to apply, shows no zero counts, and retries", async () => {
   let fail = true;
   routes["GET /admin/ads/call-bridge?period=30d"] = () =>
-    fail ? json({ error: "Bridge scan failed" }, 500) : json(PREVIEW);
+    fail ? json({ error: "Report refused" }, 500) : json(PREVIEW);
   open("call-bridge");
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("Bridge preview did not load: Bridge scan failed");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Call matching did not load: Report refused");
   expect(screen.getByRole("button", { name: "Record rescan" })).toBeDisabled();
   // Nothing is known, so no counts, no queue and no phone number are shown.
   expect(screen.queryByText("Google calls")).not.toBeInTheDocument();
-  expect(screen.queryByText("Bridge queue")).not.toBeInTheDocument();
-  expect(screen.queryByText(/Main call asset/)).not.toBeInTheDocument();
+  expect(screen.queryByText("Matches")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Main line/)).not.toBeInTheDocument();
 
   fail = false;
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -106,7 +106,7 @@ it("Call bridge: a failed Google call report is an error, never a quiet period",
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Google's call report did not load");
   expect(screen.queryByText("Google calls")).not.toBeInTheDocument();
-  expect(screen.queryByText(/No Google Ads call rows/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/No Google calls in this period/)).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Record rescan" })).toBeDisabled();
   // Calls from our own records did load, so they stay.
   expect(screen.getByText("(941) 555-0101")).toBeInTheDocument();
@@ -138,8 +138,8 @@ it("Call bridge: after Apply the queue is read again, so applied rows stop sayin
   expect(await screen.findByText("Ready · 96%")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Apply matches" }));
 
-  await waitFor(() => expect(screen.getByText("Ready matches").parentElement).toHaveTextContent("0"));
-  expect(screen.getByText("2 bridge updates applied")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText("Ready to match")).not.toBeInTheDocument());
+  expect(screen.getByText("2 updates applied")).toBeInTheDocument();
   expect(screen.queryByText("Ready · 96%")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Record rescan" })).toBeEnabled();
 });
@@ -156,7 +156,7 @@ it("Call bridge: writes the server could not save are reported", async () => {
 
   fireEvent.click(await screen.findByRole("button", { name: "Apply matches" }));
 
-  expect(await screen.findByText("1 bridge update applied. 2 could not be saved.")).toBeInTheDocument();
+  expect(await screen.findByText("1 update applied. 2 could not be saved.")).toBeInTheDocument();
 });
 
 it("Call bridge: a double tap applies once, and the period stays locked until Apply ends", async () => {

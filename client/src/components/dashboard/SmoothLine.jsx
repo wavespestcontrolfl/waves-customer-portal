@@ -2,8 +2,8 @@
 // How something went over time: one smooth line that draws itself in, with its last, highest and lowest point named. A tap
 // names any other. A point is { key, name, label, value, text, spoken, bad }: `label` is under the chart, `name` and
 // `spoken` are read aloud. Two more lines can be drawn: `bad` in red (what failed or was lost) and `soft` in pale blue
-// (what to compare with; null where it is not known). `unfinished` dashes the way to the last point, for a month still running. A card that shows the
-// tapped point itself passes `picked` and `onPick`. Colors and motion are the .waves-line rules in admin-waves.css.
+// (what to compare with). A `value` or `soft` that is null is not known: the line leaves a gap there, never joined over. `unfinished` dashes the way to the last point, for a month still running. A card that shows the
+// tapped point itself passes `picked` and `onPick`. `zeroName` names the line at zero, such as a target, and dashes it: pass it when a value is how far from it. Colors and motion are the .waves-line rules in admin-waves.css.
 import { useId, useState } from "react";
 import { cn } from "../ui";
 
@@ -27,9 +27,10 @@ export function curve(spots) {
 // a second line runs through where its number would be.
 export function named(values, { unfinished = false, crowded = false } = {}) {
   const room = Math.ceil(values.length / 7);
-  const ends = [values.length - 1, values.lastIndexOf(Math.max(...values))];
-  return [...(unfinished ? ends.reverse() : ends), ...(crowded ? [] : [values.lastIndexOf(Math.min(...values))])]
-    .reduce((kept, i) => (kept.every((k) => Math.abs(k - i) >= room) ? [...kept, i] : kept), []);
+  const known = values.filter((value) => value !== null);
+  const ends = [values.lastIndexOf(known.at(-1)), values.lastIndexOf(Math.max(...known))];
+  return [...(unfinished ? ends.reverse() : ends), ...(crowded ? [] : [values.lastIndexOf(Math.min(...known))])]
+    .reduce((kept, i) => (i >= 0 && kept.every((k) => Math.abs(k - i) >= room) ? [...kept, i] : kept), []);
 }
 
 const FLOOR = 82; // percent down the chart where the lowest value or zero sits; the room under it is for a low point's number
@@ -44,9 +45,9 @@ function parts(spots, unfinished) {
   return [[start, ...bends.slice(0, -1)].join(" C"), `M${from.x},${from.y} C${bends.at(-1)}`];
 }
 
-function Marks({ main, soft, bad, shown, zero, under, unfinished }) {
+function Marks({ main, lines, soft, bad, shown, zero, under, unfinished, zeroName }) {
   const fade = useId();
-  const [done, open] = parts(main, unfinished);
+  const alone = lines.filter((run) => run.length === 1).map(([spot]) => main.indexOf(spot));
   return (
     <div aria-hidden="true" className="waves-line absolute inset-0">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
@@ -54,14 +55,14 @@ function Marks({ main, soft, bad, shown, zero, under, unfinished }) {
           <stop offset="0" stopColor="var(--waves-bar)" stopOpacity="0.28" />
           <stop offset="1" stopColor="var(--waves-bar)" stopOpacity="0" />
         </linearGradient>
-        {under && <path d={`M0,${zero} L100,${zero}`} className="waves-line-zero" />}
-        <path d={`${curve(main)} L${main.at(-1).x},${zero} L${main[0].x},${zero} Z`} fill={`url(#${fade})`} />
+        {under && <path d={`M0,${zero} L100,${zero}`} className={zeroName ? "waves-line-target" : "waves-line-zero"} />}
+        {lines.map((run) => <path key={run[0].x} d={`${curve(run)} L${run.at(-1).x},${zero} L${run[0].x},${zero} Z`} fill={`url(#${fade})`} />)}
         {soft && soft.map((run) => <path key={run[0].x} d={curve(run)} className="waves-line-stroke waves-line-soft" />)}
-        <path d={done} className="waves-line-stroke" />
-        {open && <path d={open} className="waves-line-stroke waves-line-open" />}
+        {lines.map((run) => parts(run, unfinished && run.includes(main.at(-1))).map((d, i) => <path key={d} d={d} className={cn("waves-line-stroke", i === 1 && "waves-line-open")} />))}
         {bad && <path d={curve(bad)} className="waves-line-stroke waves-line-bad" />}
       </svg>
-      {shown.map((i) => <i key={i} className={main[i].y > zero ? "waves-line-below" : undefined} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }} />)}
+      {zeroName && <span className={cn("absolute left-0 text-14 leading-none text-ink-secondary", main[0].y < zero ? "pt-1" : "-translate-y-full pb-1")} style={{ top: `${zero}%` }}>{zeroName}</span>}
+      {[...new Set([...shown, ...alone])].map((i) => <i key={i} className={main[i].y > zero ? "waves-line-below" : undefined} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }} />)}
     </div>
   );
 }
@@ -75,34 +76,35 @@ function runs(spots, values) {
   return out.filter((run) => run.length > 0);
 }
 
-export default function SmoothLine({ points, unfinished = false, label, picked: held, onPick }) {
+export default function SmoothLine({ points, unfinished = false, label, picked: held, onPick, zeroName }) {
   const [own, setOwn] = useState(null); // the point itself: its place moves when the period changes
   const [tapped, setTapped] = onPick ? [held, onPick] : [own, setOwn];
   const at = points.findIndex((p) => p.key === tapped);
   const picked = at < 0 ? null : at;
   const values = points.map((p) => p.value);
   const [soft, bad] = [lineOf(points, "soft"), lineOf(points, "bad")];
-  const all = [...values, ...(soft || []), ...(bad || []), 0];
+  const all = [...values.filter((value) => value !== null), ...(soft || []), ...(bad || []), 0];
   const low = Math.min(...all);
   const span = Math.max(...all) - low || 1;
   const yOf = (value) => FLOOR - ((value - low) / span) * (FLOOR - TOP);
   const spots = (list) => list.map((value, i) => ({ x: ((i + 0.5) / points.length) * 100, y: yOf(value) }));
   const main = spots(values);
-  const lowest = values.lastIndexOf(Math.min(...values));
+  const lowest = values.lastIndexOf(Math.min(...values.filter((value) => value !== null)));
+  const beside = (i, step) => (values[i + step] == null ? main[i] : main[i + step]);
   // Whether a second line runs through where the number under a point would be, or over it with `side` -1.
   const crowded = (i, side = 1) => [soft, bad].some((line) => {
-    const gap = line && line[i] !== null ? (yOf(line[i]) - main[i].y) * side : -1;
+    const gap = line && line[i] != null ? (yOf(line[i]) - main[i].y) * side : -1;
     return gap >= 0 && gap < NUMBER_ROOM;
   });
   const shown = picked === null ? named(values, { unfinished, crowded: crowded(lowest) }) : [picked];
   // A number sits outside the bend, so the line never runs through it, and above its point when a second line is just below, and under it when one is just above.
-  const under = (i) => !crowded(i) && (crowded(i, -1) || main[i].y > ((main[i - 1] ?? main[i]).y + (main[i + 1] ?? main[i]).y) / 2);
+  const under = (i) => !crowded(i) && (crowded(i, -1) || main[i].y > (beside(i, -1).y + beside(i, 1).y) / 2);
   const every = points.every((p) => p.label.length <= (points.length <= 8 ? 5 : 1));
   const labels = every || points.length === 1 ? points : [points[0], points[picked], points.at(-1)].filter((p, i, all) => p && all.indexOf(p) === i);
   return (
     <div role={label && "group"} aria-label={label}>
       <div className="relative h-40">
-        <Marks main={main} soft={soft && runs(spots(soft), soft)} bad={bad && spots(bad)} shown={shown} zero={yOf(0)} under={low < 0} unfinished={unfinished} />
+        <Marks main={main} lines={runs(main, values)} soft={soft && runs(spots(soft), soft)} bad={bad && spots(bad)} shown={shown} zero={yOf(0)} under={low < 0 || Boolean(zeroName)} zeroName={zeroName} unfinished={unfinished} />
         {shown.map((i) => (
           <span key={points[i].key} aria-hidden="true" className={cn("absolute -translate-x-1/2 whitespace-nowrap text-14 font-semibold leading-none u-nums", values[i] < 0 && "text-alert-fg", under(i) ? "mt-2.5" : "-mt-2.5 -translate-y-full")} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }}>
             {points[i].text}
@@ -111,7 +113,7 @@ export default function SmoothLine({ points, unfinished = false, label, picked: 
         <ol className="absolute inset-0 m-0 flex list-none p-0">
           {points.map((p, i) => (
             <li key={p.key} className="min-w-0 flex-1">
-              <button type="button" aria-pressed={picked === i} aria-label={`${p.name}: ${p.spoken ?? p.text}`} onClick={() => setTapped(picked === i ? null : p.key)}
+              <button type="button" aria-pressed={picked === i} aria-label={`${p.name}: ${p.spoken ?? p.text}`} onClick={() => p.value !== null && setTapped(picked === i ? null : p.key)}
                 className="u-focus-ring h-full w-full cursor-pointer rounded-xs border-0 bg-transparent p-0" />
             </li>
           ))}

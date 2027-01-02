@@ -9,7 +9,7 @@ const InvoiceService = require('../services/invoice');
 const InvoiceAttachments = require('../services/invoice-attachments');
 const { sendInvoiceReceipt } = require('../services/invoice-receipt-resend');
 const db = require('../models/db');
-const { VALID_PAYMENT_METHODS, recordManualPayment, retireOpenPaymentIntentBeforeSettlement } = require('../services/invoice-manual-payment');
+const { VALID_PAYMENT_METHODS, recordManualPayment } = require('../services/invoice-manual-payment');
 const { undoManualPayment, describeManualPaymentUndo } = require('../services/invoice-manual-payment-undo');
 const { undoManualPaymentLive, partialPaymentsLive, techCardOnFileLive, checkoutTenderReceiptLive } = require('../config/feature-gates');
 const logger = require('../services/logger');
@@ -25,6 +25,7 @@ const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
 const { techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceCreate, techInvoiceEdit, techInvoiceSchedule, scheduleTheirs, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
+const { techInvoiceAction, saved, retireForCaller } = require('../services/tech-credit-plans');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
@@ -36,7 +37,7 @@ router.use(adminAuthenticate, requireTechOrAdmin);
 // the flow false-fails into recovery. (2) Card on file at the visit
 // (charge-card-quote and charge-card), only while GATE_TECH_CARD_ON_FILE is
 // on; each handler pins a technician to its own visit today. (3) Record a
-// payment, void, create, edit, send, schedule, receipt, files and reminders, for a technician who
+// payment, void, create, edit, send, schedule, receipt, files, reminders, credit, payment plans and a prepaid year, for a technician who
 // handles billing (tech-billing.js, tech-invoices.js), on an invoice of a
 // customer on their route, and that one customer's list. The other named GET
 // siblings (/stats, search, credit-context) and every other mutation
@@ -49,9 +50,9 @@ const SINGLE_INVOICE_GET_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}$`, 'i');
 const CARD_ON_FILE_POST_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/(charge-card|charge-card-quote)$`, 'i');
 const TECH_BILLING_RE = {
   GET: new RegExp(`^/(${INVOICE_ID_SEGMENT}/(recipients|followup|attachments|attachments/${INVOICE_ID_SEGMENT}/url)|service-records/${INVOICE_ID_SEGMENT})?$`, 'i'),
-  POST: new RegExp(`^/(${INVOICE_ID_SEGMENT}/(record-payment|void|send|schedule-send|send-receipt|attachments|followup/(pause|resume)))?$`, 'i'),
+  POST: new RegExp(`^/(${INVOICE_ID_SEGMENT}/(record-payment|void|send|schedule-send|send-receipt|attachments|followup/(pause|resume)|apply-credit|payment-plan|payment-plan/cancel|annual-prepay))?$`, 'i'),
   PUT: new RegExp(`^/${INVOICE_ID_SEGMENT}$`, 'i'),
-  DELETE: new RegExp(`^/${INVOICE_ID_SEGMENT}/attachments/${INVOICE_ID_SEGMENT}$`, 'i'),
+  DELETE: new RegExp(`^/${INVOICE_ID_SEGMENT}/(attachments/${INVOICE_ID_SEGMENT}|annual-prepay)$`, 'i'),
 };
 function staffInvoiceExemption(req) {
   if (req.method === 'GET' && SINGLE_INVOICE_GET_RE.test(req.path)) return true;
@@ -1032,6 +1033,8 @@ router.get('/:id', async (req, res, next) => {
   try {
     const invoice = await InvoiceService.getById(req.params.id);
     if (!invoice) return res.status(404).json({ error: 'Not found' });
+    // Coverage-service suggestion for the annual-prepay modal (real recurring service, not the invoice title).
+    if (wantsFullInvoice(req) || !isTechnicianRequest(req)) invoice.suggested_coverage = await suggestCoverageServiceType(invoice.customer_id);
     if (wantsFullInvoice(req)) return await answerFullInvoice(req, res, invoice);
     if (!(await technicianMayReadInvoice(req, invoice))) {
       return res.status(404).json({ error: 'Not found' });
@@ -1047,9 +1050,6 @@ router.get('/:id', async (req, res, next) => {
       invoice.tech_card_on_file = techCardOnFileLive() && await technicianMayChargeCardOnFile(req, invoice);
       return res.json(techSafeInvoicePayload(invoice));
     }
-    // Coverage-service suggestion for the annual-prepay modal (real recurring
-    // service, not the invoice title). Modal-only; safe to attach for admin GETs.
-    invoice.suggested_coverage = await suggestCoverageServiceType(invoice.customer_id);
     res.json(invoice);
   } catch (err) { next(err); }
 });
@@ -2335,7 +2335,6 @@ async function chargeCardHandler(req, res) {
           requireGeneralChargeConsent: true,
           requireBookedVisitLinesOnly: true,
           requireNoUnappliedVisitPrepayment: true,
-          refuseWhenActivePaymentPlan: true,
           refuseWhenAutopayOptedOut: true,
           requirePerformedVisit: true,
         }
@@ -2460,7 +2459,7 @@ router.post('/:id/unvoid', requireAdmin, invoiceUnvoidHandler);
 // are supplied, the linked term also seeds/auto-stamps that many scheduled
 // visits prepaid on payment (the same coverage behavior as the Customer 360
 // annual-prepay flow). Omitting them preserves the legacy display-only flag.
-router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
+router.post('/:id/annual-prepay', billingAccess(customerOfInvoice), techInvoiceAction('prepay'), async (req, res, next) => {
   try {
     const {
       termStart, termEnd, months, planLabel, prepayAmount, monthlyRate,
@@ -2572,7 +2571,7 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
     // a display-only flag owns no visits, so it skips the guard.
     let term;
     try {
-      term = await db.transaction(async (trx) => {
+      term = saved(req, await db.transaction(async (trx) => {
         // Codex #4971 round-20 P1 (charge.js:925): this route can edit an
         // EXISTING term's term_start/term_end/prepay_amount (the "existing"
         // branch of createTermForAnnualPrepay below), which is exactly the
@@ -2586,10 +2585,10 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
         // invoice, so it finds the term this edit is actually about even
         // though the term id itself isn't known yet at this point.
         await AnnualPrepayRenewals.acquireTermiteGateAtEntry(trx, { invoiceIds: [invoice.id] });
-        await trx.raw(
-          'SELECT pg_advisory_xact_lock(?, hashtext(?))',
-          [ANNUAL_PREPAY_LOCK_NS, String(invoice.customer_id)],
-        );
+        // Before the overlap lock, as Customer 360 takes them: what a technician's check of the other plans holds.
+        await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['property-preferences', String(invoice.customer_id)]);
+        await trx.raw('SELECT pg_advisory_xact_lock(?, hashtext(?))', [ANNUAL_PREPAY_LOCK_NS, String(invoice.customer_id)]);
+        await heldForTech(req, trx, invoice.id);
         // The term's owner comes from the LOCKED invoice row (Codex #3109
         // r26): a merge-undo can repoint this invoice while the request is
         // in flight, and a term minted with the pre-transaction owner
@@ -2719,7 +2718,7 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
           coverageCadence: resolvedCadence,
           conn: trx,
         });
-      });
+      }));
     } catch (err) {
       if (err && err.annualPrepayOverlap) return res.status(409).json(err.annualPrepayOverlap);
       if (err && err.noticedRenewalAmount) return res.status(409).json(err.noticedRenewalAmount);
@@ -2729,7 +2728,8 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
       return res.status(409).json({ error: 'Annual prepay is not available for this account' });
     }
 
-    const updated = await InvoiceService.getById(invoice.id);
+    // Saved by now: an unreadable copy is no failure.
+    const updated = await InvoiceService.getById(invoice.id).catch(() => null);
     res.json({ ok: true, term, invoice: updated });
   } catch (err) { next(err); }
 });
@@ -2748,7 +2748,7 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
 //   carrying a rodent setup fee is refused: its own flow owns collection and
 //   the charges it replaced — voiding it is the way to end it.
 // Re-marking later re-activates a term this route cancelled.
-router.delete('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
+router.delete('/:id/annual-prepay', billingAccess(customerOfInvoice), techInvoiceAction('unprepay'), async (req, res, next) => {
   const refuse = (message) => {
     const err = new Error(message);
     err.statusCode = 409;
@@ -2787,13 +2787,7 @@ router.delete('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
       // InvoiceService.update runs for a retotal (server/services/invoice.js)
       // — a card-on-file charge's payments row carries no invoice_id at all,
       // only dispute_invoice_id stamped at dispute time.
-      || await conn('payments')
-        .whereIn('status', ['paid', 'processing', 'disputed'])
-        .whereRaw(
-          "(metadata::jsonb ->> 'invoice_id' = ? OR metadata::jsonb ->> 'dispute_invoice_id' = ? OR metadata::jsonb ->> 'waves_invoice_id' = ?)",
-          [row.id, row.id, row.id],
-        )
-        .first('id');
+      || await require('../services/invoice-manual-payment').paymentRowOnInvoice(conn, row.id);
     if (paymentOnInvoice) {
       return 'This annual prepay has a payment on it, so removing the flag would leave that payment on the invoice while the covered visits are billed again. To end the coverage, refund the invoice — a refund cancels the coverage and returns the money.';
     }
@@ -2832,7 +2826,7 @@ router.delete('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
     // remove; the PI id is re-checked under the invoice lock below.
     const openPiId = invoice.stripe_payment_intent_id || null;
     if (invoice.annual_prepay_term_id) {
-      const openPi = await retireOpenPaymentIntentBeforeSettlement(invoice, { action: 'removing the annual prepay flag' });
+      const openPi = await retireForCaller(req, invoice, { action: 'removing the annual prepay flag' });
       if (openPi) return res.status(openPi.status).json({ error: openPi.error });
     }
 
@@ -2840,11 +2834,12 @@ router.delete('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
     // Settlement stopped their reminders and the reopen skips the re-arm
     // inside a transaction, so it runs after commit (below).
     let coveredInvoiceIds = [];
-    const txResult = await db.transaction(async (trx) => {
+    const txResult = saved(req, await db.transaction(async (trx) => {
       // Chokepoint B (pre-push lock order): the parent-decision gate for the
       // termite term this flag removal cancels is the FIRST lock — gate →
       // customer → invoice → term, the charge path's own order.
       await AnnualPrepayRenewals.acquireTermiteGateAtEntry(trx, { invoiceIds: [invoice.id] });
+      await heldForTech(req, trx, invoice.id);
       // Customer before invoice — the order reverse-prepaid and apply-credit
       // take, and the cancel below locks the customer too — then re-read the
       // invoice under its own lock: a payment landing on it waits for us.
@@ -2884,8 +2879,7 @@ router.delete('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
         .where({ id: invoice.id })
         .update({
           annual_prepay_term_id: null,
-          ...(termId && openPiId ? { stripe_payment_intent_id: null } : {}),
-          updated_at: new Date(),
+          ...(termId && openPiId ? { stripe_payment_intent_id: null } : {}), updated_at: new Date(),
         });
       if (termId) {
         coveredInvoiceIds = await trx('invoices')
@@ -2933,7 +2927,7 @@ router.delete('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
           .update({ dispute_suspended_at: null, updated_at: new Date() });
       }
       return null;
-    });
+    }));
 
     if (txResult?.chargeReconciliationPending) {
       return res.status(409).json({ error: txResult.chargeReconciliationPending });
@@ -2959,7 +2953,8 @@ router.delete('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
       }
     }
 
-    const updated = await InvoiceService.getById(invoice.id);
+    // Saved by now: an unreadable copy is no failure.
+    const updated = await InvoiceService.getById(invoice.id).catch(() => null);
     res.json({ ok: true, invoice: updated });
   } catch (err) { next(err); }
 });
@@ -3093,14 +3088,14 @@ router.post('/:id/send-receipt', billingAccess(customerOfInvoice), async (req, r
 const VALID_PAYMENT_PLAN_FREQUENCIES = ['weekly', 'biweekly', 'monthly'];
 
 function parsePositiveMoney(value, field) {
-  const amount = Number(value);
+  const amount = Math.round(Number(value) * 100) / 100;
   if (!Number.isFinite(amount) || amount <= 0) {
     const err = new Error(`${field} must be a positive amount`);
     err.statusCode = 400;
     err.isOperational = true;
     throw err;
   }
-  return Math.round(amount * 100) / 100;
+  return amount;
 }
 
 function parseDateOnly(value, field) {
@@ -3375,6 +3370,16 @@ async function recordCardCloseoutPin(trx, invoiceId, req) {
     .recordApprovedPaidCloseoutTarget(invoiceId, approvedTarget, { conn: trx, actorTechnicianId: req.technicianId, approvedVisit });
 }
 
+// A technician's own check, asked first on the locks of the save (tech-credit-plans.js). The office has none.
+const heldForTech = async (req, trx, id) => req.techHold?.(trx, id);
+// The same, and for the office the customer's row first, then the invoice's.
+async function lockedForCaller(req, trx, id, customerId) {
+  const held = await heldForTech(req, trx, id);
+  if (held) return held;
+  await trx('customers').where({ id: customerId }).forUpdate().first('id');
+  return trx('invoices').where({ id }).forUpdate().first();
+}
+
 async function runApplyCreditPostCommitEffects({
   id, covered, cover, balanceAfter, recordedBy, trimmedNote, technicianId, actorRole, approvedCredit,
 }) {
@@ -3429,7 +3434,7 @@ async function runApplyCreditPostCommitEffects({
   return final;
 }
 
-router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
+router.post('/:id/apply-credit', billingAccess(customerOfInvoice), mayActOnInvoice('apply credit to'), techInvoiceAction('credit'), async (req, res, next) => {
   try {
     const { id } = req.params;
     const { waiveSetupFee = false, note } = req.body || {};
@@ -3463,8 +3468,7 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
     const balance = (await CustomerCredit.getBalance(invoice.customer_id)) || 0;
     if (balance + 0.005 < amountDue) {
       return res.status(400).json({
-        error: `Insufficient account credit — balance is $${balance.toFixed(2)}, `
-          + `invoice needs $${amountDue.toFixed(2)}. Issue more credit first, or lower the invoice.`,
+        error: `Insufficient account credit — balance is $${balance.toFixed(2)}, invoice needs $${amountDue.toFixed(2)}. Issue more credit first, or lower the invoice.`,
       });
     }
 
@@ -3472,21 +3476,20 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
     // openPiId is re-checked under the row lock below (a PI stamped between
     // this triage and the lock means a concurrent /setup won the seam).
     const openPiId = invoice.stripe_payment_intent_id || null;
-    const openPi = await retireOpenPaymentIntentBeforeSettlement(invoice, { action: 'applying credit' });
+    const openPi = await retireForCaller(req, invoice, { action: 'applying credit' });
     if (openPi) return res.status(openPi.status).json({ error: openPi.error });
 
     // ── Atomic credit draw-down + prepaid transition ──
     let outcome;
     try {
-      outcome = await db.transaction(async (trx) => {
+      outcome = saved(req, await db.transaction(async (trx) => {
         // Codex pre-push P2 (round 2 of the owner's audit): lock the
         // customer row before the invoice row — postCreditMovement below
         // also locks the customer, and this route's old invoice-then-
         // customer order could deadlock against the customer-first order
         // settleZeroBalance now uses (server/services/invoice.js). The
         // pre-transaction `invoice` read above already carries customer_id.
-        await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
-        const locked = await trx('invoices').where({ id }).forUpdate().first();
+        const locked = await lockedForCaller(req, trx, id, invoice.customer_id);
         if (!locked) {
           const err = new Error('Invoice not found'); err.statusCode = 404; err.isOperational = true; throw err;
         }
@@ -3610,7 +3613,7 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
         // as income (owner decision 2026-06-17).
 
         return { invoice: locked, cover: lockedDue, balanceAfter };
-      });
+      }));
     } catch (err) {
       if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
       throw err;
@@ -3962,9 +3965,7 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     if (parseFloat(invoice.total || 0) <= 0) {
       return res.status(400).json({ error: 'Invoice has no amount to collect (total is $0)' });
     }
-    const activePlan = await db('payment_plans')
-      .where({ invoice_id: invoice.id, status: 'active' })
-      .first('id');
+    const activePlan = await db('payment_plans').where({ invoice_id: invoice.id, status: 'active' }).first('id');
     if (activePlan) {
       return res.status(409).json({ error: 'Invoice already has an active payment plan' });
     }
@@ -4000,19 +4001,19 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     let paymentPlan;
     try {
       const adminId = req.user?.id || req.technicianId || null;
-      paymentPlan = await db.transaction(async (trx) => {
+      paymentPlan = saved(req, await db.transaction(async (trx) => {
+        const held = await heldForTech(req, trx, id);
         // Re-read the invoice under a row lock so a concurrent seam auto-apply can't
         // lower amount due between the earlier read and this insert and leave a plan
         // that over-collects the now-applied credit. Re-clamp the balance to the FRESH
         // amount due and re-validate the installment against it.
-        const lockedInvoice = await trx('invoices').where({ id: invoice.id }).forUpdate().first();
+        const lockedInvoice = held || await trx('invoices').where({ id: invoice.id }).forUpdate().first();
         // The invoice can vanish between the pre-transaction read and this
         // lock (hard delete during a cleanup) — refuse rather than insert a
         // plan attributed from a stale snapshot of a row that no longer
         // exists.
         if (!lockedInvoice) {
-          const e = new Error('Invoice no longer exists');
-          e.statusCode = 409; throw e;
+          const e = new Error('Invoice no longer exists'); e.statusCode = 409; throw e;
         }
         // req.ibApprovedPlan is set only by createPaymentPlanFromBar (never an HTTP field): the invoice edit time the
         // card showed, checked on this locked row. The page's call is unchanged.
@@ -4074,7 +4075,7 @@ const paymentPlanCreateHandler = async (req, res, next) => {
         });
 
         return createdPlan;
-      });
+      }));
     } catch (err) {
       if (err?.code === '23505' && String(err.constraint || '').includes('payment_plans_one_active_per_invoice')) {
         return res.status(409).json({ error: 'Invoice already has an active payment plan' });
@@ -4101,26 +4102,26 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     // commit-to-dispatch window is the irreducible provider-boundary race
     // — the durable idempotencyKey keeps retries single, and a cancel
     // landing in that window owns its own messaging. Fail closed: an
-    // unreadable status suppresses the confirmation.
-    const planStillActive = await db.transaction(async (trx) => {
-      await trx('invoices').where({ id }).forUpdate().first();
-      const planNow = await trx('payment_plans')
-        .where({ id: paymentPlan.id })
-        .first('status');
-      return !!(planNow && planNow.status === 'active');
+    // unreadable status suppresses the confirmation. Asked again at the provider handoff.
+    const planStillActive = (sameAddress = async () => true) => db.transaction(async (trx) => {
+      const live = await lockedForCaller(req, trx, id, planCustomerId); // A technician's: still their customer.
+      assertInvoiceCollectible(live);
+      const theirs = live.customer_id === planCustomerId && !live.payer_id; // Not somebody else's bill by now.
+      const planNow = await trx('payment_plans').where({ id: paymentPlan.id }).first('status');
+      return theirs && planNow?.status === 'active' && sameAddress(trx);
     }).catch(() => false);
-    const emailResult = planStillActive
+    const emailResult = await planStillActive()
       ? await PaymentLifecycleEmail.sendPaymentPlanConfirmed({
         customerId: planCustomerId,
         paymentPlanId: paymentPlan.id,
-        paymentMethodId,
+        paymentMethodId, stillWanted: planStillActive,
         plan: paymentPlan,
         invoiceId: invoice.id,
         // The bar's card: the recipient it showed (or none). A different live recipient is sent nothing. The page passes none.
         ...(req.ibApprovedPlan ? { expectedRecipientDigest: req.ibApprovedPlan.emailRecipientDigest } : {}),
         idempotencyKey: `payment.plan_confirmed:${paymentPlan.id}:${planCustomerId}`,
       }).catch((err) => ({ ok: false, error: err.message }))
-      : { ok: false, skipped: true, error: 'Plan is no longer active — confirmation email suppressed' };
+      : { ok: false, skipped: true, error: 'the plan is no longer active, or could not be checked again just before the email' };
 
     // NOTE: no post-commit pauseSequence here (codex r9 P1). The in-trx
     // stopInvoiceFollowupsForPaymentPlan above already stopped the sequence
@@ -4150,7 +4151,7 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     next(err);
   }
 };
-router.post('/:id/payment-plan', requireAdmin, paymentPlanCreateHandler);
+router.post('/:id/payment-plan', billingAccess(customerOfInvoice), techInvoiceAction('plan'), paymentPlanCreateHandler);
 
 // POST /:id/payment-plan/cancel — cancel the invoice's active payment plan.
 // Plans are record-only (no collector yet), but an `active` row blocks invoice
@@ -4174,8 +4175,8 @@ const paymentPlanCancelHandler = async (req, res, next) => {
     const cancelledBy = req.technician?.name || req.technician?.email || req.technicianId || 'admin';
     let outcome;
     try {
-      outcome = await db.transaction(async (trx) => {
-        const invoice = await trx('invoices').where({ id }).forUpdate().first();
+      outcome = saved(req, await db.transaction(async (trx) => {
+        const invoice = await heldForTech(req, trx, id) || await trx('invoices').where({ id }).forUpdate().first();
         if (!invoice) {
           const e = new Error('Invoice not found'); e.statusCode = 404; throw e;
         }
@@ -4212,8 +4213,7 @@ const paymentPlanCancelHandler = async (req, res, next) => {
         // processing refusal.
         if (String(invoice.status || '') === 'processing') {
           const e = new Error('A payment is processing on this invoice — wait for it to settle (the plan completes) or fail (then cancel), and retry.');
-          e.statusCode = 409;
-          throw e;
+          e.statusCode = 409; throw e;
         }
         // Settlement may have won the race (codex PR r4 P2): the paid flip
         // committed, but the webhook's post-commit plan completion hasn't
@@ -4242,7 +4242,7 @@ const paymentPlanCancelHandler = async (req, res, next) => {
           const e = new Error('Payment plan changed before it could be cancelled'); e.statusCode = 409; throw e;
         }
         return { invoice, plan: cancelled, rearm: await rearmFollowupsForCancelledPlan(trx, id, cancelled.id) };
-      });
+      }));
     } catch (err) {
       if (err?.statusCode === 404 || err?.statusCode === 409) {
         return res.status(err.statusCode).json({ error: err.message, ...(err.previewChanged ? { code: 'PREVIEW_CHANGED' } : {}) });
@@ -4328,7 +4328,7 @@ const paymentPlanCancelHandler = async (req, res, next) => {
     next(err);
   }
 };
-router.post('/:id/payment-plan/cancel', requireAdmin, paymentPlanCancelHandler);
+router.post('/:id/payment-plan/cancel', billingAccess(customerOfInvoice), techInvoiceAction('cancelPlan'), paymentPlanCancelHandler);
 
 // ─────────────────────────────────────────────────────────────
 // Per-invoice follow-up sequence (Day 0/3/7/14/30 reminder chain)

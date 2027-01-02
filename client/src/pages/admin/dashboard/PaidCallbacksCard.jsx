@@ -1,7 +1,8 @@
 // admin-ui-standard: v1
 import AdminLink from "../../../components/admin/AdminLink";
-import { ActionFeedback, Badge, Card, CardBody, CardHeader, CardTitle, buttonStyles } from "../../../components/ui";
+import { ActionFeedback, Badge, buttonStyles } from "../../../components/ui";
 import { formatETDateTime } from "../../../lib/timezone";
+import { ReportCard } from "./BusinessChart";
 
 const dueFormat = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
 
@@ -27,12 +28,8 @@ export default function PaidCallbacksCard({ items, error, pending, onRetry }) {
   const failed = error || items === null;
   if (!failed && !items?.length) return null;
   return (
-    <Card className="mb-4">
-      <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-        <CardTitle>Paid lead callbacks</CardTitle>
+    <ReportCard title="Paid lead callbacks">
         {!failed && <Badge tone="alert">{items.length} overdue</Badge>}
-      </CardHeader>
-      <CardBody>
         {failed ? (
           <ActionFeedback error onRetry={pending ? undefined : onRetry}>
             {pending ? "Checking paid callbacks…" : "Couldn’t check paid callbacks. Review open promises."}
@@ -49,7 +46,6 @@ export default function PaidCallbacksCard({ items, error, pending, onRetry }) {
           </>
         )}
         <AdminLink href="/admin/communications#tab=owed" className={buttonStyles({ density: "comfortable", className: "mt-3 w-full no-underline md:w-auto" })}>Open promises</AdminLink>
-      </CardBody>
-    </Card>
+    </ReportCard>
   );
 }

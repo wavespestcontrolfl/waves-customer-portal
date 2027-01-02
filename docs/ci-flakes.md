@@ -32,6 +32,8 @@ cd server && faketime -f +35d npx jest --ci --silent --filter=./tests/helpers/un
 cd client && faketime -f +35d npx vitest run
 ```
 
+Two files fail there only because of `faketime`: `agent-fresh-check.test.js` (the files it writes keep the real date) and `patient-fetch.test.js` (its Python helper closes the port early). Both pass on the real clock.
+
 In December and January, run them at January 1 too: "60 days ago" is last year then, and a yearly total does not count it.
 
 Database suites need Postgres on the same clock: start a spare one under `faketime` with the same offset. Its time limits do not fire there, so a test that waits for one fails falsely.
@@ -53,9 +55,11 @@ Database suites need Postgres on the same clock: start a spare one under `faketi
 | The test passes by day and fails in the evening, at midnight, at a month's end, or from some date on | Hold the clock at a fixed time, or work out both sides from the same Eastern date. In CI, no suite starts in the last five minutes of the Florida day (`clear-of-midnight.js`) |
 | A speed limit fails on a busy machine | `expectCpuUnder()` in `server/tests/helpers/cpu-cost.js` measures the work, not the wait |
 | A loop that waits gives up after a second or two | Give it 10 seconds. It stops as soon as the thing happens. If the app has its own time limit that would do the same thing by then, switch that off in the test |
-| A fixed sleep is too short | Wait for the thing itself, or stop the clock and move it |
+| A fixed sleep is too short | Wait for the thing itself (a row, a call, or for a lock `pg_blocking_pids`), or stop the clock and move it |
 | A check runs one render too early | `findBy` or `waitFor`, and wait for a button to be enabled before the click |
-| All tests pass and the job is red | Work was still running when a file ended. `no-internet.js`, `finish-background-work.js` and `client/src/test-setup.js` stop most of it. Fake the service that started it |
+| All tests pass and the job is red | Work was still running when a file ended. `no-internet.js`, `finish-background-work.js` and `client/src/test-setup.js` stop most of it. A timer marked `unref` stops with its file (`stops-timers-environment.js`). A visit's cost calculation is always waited for (`finish-background-work.test.js` stops a file from switching that off), and so is an alert's phone banner. For anything else, fake the service that started it |
+| A page answers first and then writes a row or sends an alert, and the next step of the test counts or deletes too early | Keep the promise of that later work (spy on the function that does it) and wait for it; in a browser journey, wait for the row |
+| The server remembers an answer for a while and works it out again between two measurements | Ask twice in a row and count the second |
 | A row or lock from another test, or from Postgres' own cleaning, is in the way | Read only the rows the test made. Wait for the lock to be held, not for time to pass |
 
 A pull request that breaks after another one merged is not chance. Leave it out.

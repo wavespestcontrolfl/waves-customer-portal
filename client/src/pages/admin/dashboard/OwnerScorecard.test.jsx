@@ -5,10 +5,6 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import OwnerScorecard from "./OwnerScorecard";
 import { buildOwnerScorecard, heroChange, lifetimeValuePair } from "./owner-scorecard";
 
-vi.mock("../../../components/dashboard/charts", () => ({
-  TrendLine: ({ label, data }) => <div data-testid="trend">{label}: {data.map((p) => p.value).join(",")}</div>,
-}));
-
 const month = (n, fields) => ({ month: `2026-${String(n).padStart(2, "0")}-01`, ...fields });
 const capAlloc = { headline: { blendedLtv: 1417, blendedCac: 166, blendedLtvCac: 8.5 }, channels: [] };
 const feeds = {
@@ -124,18 +120,19 @@ describe("lifetimeValuePair", () => {
 describe("OwnerScorecard", () => {
   it("shows the big number, the pair and eight rows as plain numbers, with nothing to open", () => {
     render(<OwnerScorecard feeds={feeds} />);
-    expect(screen.getByText("$12,340")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Recurring revenue is up 12% since Oct ’26" })).toBeInTheDocument();
-    const pair = screen.getByRole("region", { name: "LTV and cost to win one" });
-    expect(within(pair).getByText("$1,417")).toBeInTheDocument();
-    expect(within(pair).getByText("first year")).toBeInTheDocument();
-    expect(within(pair).getByText("last 90 days")).toBeInTheDocument();
-    const items = within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem");
+    const hero = screen.getByText("Recurring revenue is up 12% since Oct ’26").closest("figure");
+    expect(hero).toHaveTextContent("$12,340 a month · 142 plan customers");
+    const line = within(hero).getByRole("group", { name: "Recurring revenue a month" });
+    expect(within(line).getAllByRole("button").map((point) => point.getAttribute("aria-label"))).toEqual(["Oct ’26: $11.0k", "Nov ’26: $11.8k", "Dec ’26: $12.3k"]);
+    const pair = screen.getByText(/\$1,417/, { selector: "strong" }).closest("figure");
+    expect(pair).toHaveTextContent("Last 90 days");
+    expect(within(pair).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["LTV, first year$1,417", "Cost to win one$166"]);
+    const items = [...document.querySelectorAll(".money-stat")];
     expect(items).toHaveLength(8);
     expect(within(items[0]).getByText("180 of 240")).toBeInTheDocument();
     expect(within(items[0]).getByText("next 4 weeks, 75% full")).toBeInTheDocument();
     // Owner 2026-12-21, "make it clean": no tap-to-open panels and no explanation sentences.
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(document.querySelector("details, [aria-expanded]")).toBeNull();
     expect(screen.queryByText(/brings back|what it means/i)).toBeNull();
   });
 
@@ -143,7 +140,7 @@ describe("OwnerScorecard", () => {
     const noHistory = { recurring: { share: null }, grossMargin: { bookPct: null }, ownerProfit: { marginPct: null } };
     render(<OwnerScorecard feeds={{ ...feeds, buyerView: noHistory, opsMetrics: routeFillFailed, capAlloc: { channels: [] } }} />);
     for (const gone of ["Gross margin", "Recurring share", "Profit after owner pay", "LTV", "No data yet", "Unavailable"]) expect(screen.queryByText(gone)).not.toBeInTheDocument();
-    expect(screen.getByText("Stops booked").closest("li")).toHaveTextContent("Stops booked—");
+    expect(screen.getByText("Stops booked").closest(".money-stat")).toHaveTextContent(/^Stops booked—$/);
     expect(screen.getByText("Some scorecard numbers could not be loaded.")).toBeInTheDocument();
   });
 

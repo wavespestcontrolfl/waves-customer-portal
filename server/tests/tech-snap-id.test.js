@@ -189,14 +189,14 @@ describe('tech-snap-id — deterministic protocols.json grounding', () => {
 
     const pest = lookupWavesProtocol('pest');
     const pestNames = pest.approvedProducts.map((p) => p.name);
-    expect(pestNames).toEqual(expect.arrayContaining(['LESCO Crosscheck Plus', 'Taurus SC', 'Atticus Antapex WSG']));
+    expect(pestNames).toEqual(expect.arrayContaining(['LESCO Crosscheck Plus', 'Navigator SC', 'Atticus Antapex WSG']));
     const crosscheck = pest.approvedProducts.find((p) => p.name === 'LESCO Crosscheck Plus');
     expect(crosscheck.rate).toBe('0.625 fl oz/gal');
     expect(crosscheck.sprayVolume).toMatch(/1,000 sq ft/i);
     expect(crosscheck.epa).toBe('10404-120');
 
-    const taurus = pest.approvedProducts.find((p) => p.name === 'Taurus SC');
-    expect(taurus.sprayVolume).toMatch(/2 qt per 160 linear ft/i);
+    const navigator = pest.approvedProducts.find((p) => p.name === 'Navigator SC');
+    expect(navigator.sprayVolume).toMatch(/2 qt per 160 linear ft/i);
 
     const mosquito = lookupWavesProtocol('mosquito');
     const polyzone = mosquito.approvedProducts.find((p) => p.name === 'Adjourn SC');

@@ -4,6 +4,8 @@ December 28, 2026. Rules: [the phone-first contract](../design/admin-ui-consiste
 
 Updated December 31: the fixes of December 28 are marked done wherever they were still listed as open, and two counts are corrected (see [Corrections](#corrections)). No screen was opened again for this update, so everything else stands as checked on December 28, and [findings expire after 14 days](../sweep-notes.md#findings-expire-after-14-days). The same day, the words on staff screens were checked against the screen-wording rule: see [Words on staff screens](#words-on-staff-screens).
 
+Updated January 1, 2027: Edit appointment is done (see [Edit appointment](#edit-appointment)). The counts in the answer below are from December 28.
+
 ## Answer
 
 1. **No menu section is still on the old look.** All 30 menu sections sit in the new frame: yellow buttons, Roboto, the shared header, text tabs, in light and dark.
@@ -44,7 +46,7 @@ Two columns are used below.
 | --- | --- | --- | --- |
 | Schedule: list, grid, tabs | Yes | Small | Month view opens with four number tiles ("4 Total Services", "1 Completed") and count chips. List caption "Reminders & Drive-Bys 30 minutes each". Amber box around "Could not load reminders." Button "Block Time". |
 | Schedule: Complete service, full form | **No** | **Needs a pass** | See [Complete service](#complete-service-full-form). |
-| Schedule: Edit appointment | **Partly** | **Needs a pass** | See [Edit appointment](#edit-appointment). |
+| Schedule: Edit appointment | Yes | Yes | Done January 1. See [Edit appointment](#edit-appointment). |
 | Schedule: New appointment | Yes, hand-built | Small | 668 hand-set styles. Its own title bar with a small × on the left and Save on the right. Tab "Reminder / Drive-By" is not one word. Long button "Schedule appointment". |
 | Schedule: appointment sheet | Yes, hand-built | Small | Long buttons: "Quick Move Appointment", "Book next appointment", "No treatment needed", "Review & checkout", "Complete service". |
 | Schedule: Checkout | Yes | Small | "Add Service" and a two-line "Add Item or Discount". Tag icon. Sentence "Applicable sales tax or estimate deposits are finalized on the invoice." |
@@ -140,14 +142,9 @@ Which Complete form staff get depends on the `GATE_FAST_COMPLETE_*` switches. Th
 
 ### Edit appointment
 
-`pages/admin/SchedulePage.jsx:2046` (`EditServiceModal`). 107 of 136 parts on screen are styled by hand.
+Done January 1, 2027. The sections, tabs and buttons are now built from the shared parts in `components/schedule/edit-appointment/`. Its state and save code stay in `pages/admin/SchedulePage.jsx` (`EditServiceModal`). The service sheet that opens from checkout (`components/schedule/MobileServiceEditModal.jsx`) got the same pass. The technician price and correction sheets already met the rules.
 
-- Rounded blue pill tabs (Services, Address, Time, Notes) where every other screen uses text tabs.
-- A "Customer location" pill, date chips, and a card inside a card.
-- A red outlined "Cancel appointment", the retired red button look.
-- Long buttons: "Save & take payment", "Find open times", "Mark prepaid", "Add discount".
-- "Routes this visit's invoice to a builder / property manager instead of the customer. Manage payers in Finance → Payers."
-- Fillers: "No cards on file", "No appointment history", "then auto-extends".
+Left as they are, because other screens share them: the tinted "From Estimate" card, and the box around an open on-site contact form.
 
 ### Fast Complete sheets
 
@@ -228,7 +225,7 @@ Not covered: customer and job applicant screens, where new wording waits for the
 
 A suggestion, in order of what staff see most.
 
-1. Complete service and Edit appointment (`SchedulePage.jsx`). Read the Fast Complete switches first: if the sheets are live for every visit kind, the old Complete form may be rarely seen.
+1. Complete service (`SchedulePage.jsx`). Edit appointment is done (January 1). Read the Fast Complete switches first: if the sheets are live for every visit kind, the old Complete form may be rarely seen.
 2. Dashboard › Business onto chart headlines.
 3. SEO and Reviews clutter. The estimate builder's captions and labels.
 
@@ -282,7 +279,6 @@ Done December 28, and off this list: the chart cards (#11774) and the Fast Compl
 | `components/schedule/CompletionPricingCard.jsx` | 77 |
 | `components/tech/LawnPreSprayPhotoCard.jsx` | 71 |
 | `components/tech/techEstimateParts.jsx` | 71 |
-| `components/schedule/MobileServiceEditModal.jsx` | 63 |
 | `components/schedule/OpenTimesBox.jsx` | 62 |
 | `components/schedule/EstimateProvenanceCard.jsx` | 61 |
 | `components/tech/TechEstimateSheet.jsx` | 57 |

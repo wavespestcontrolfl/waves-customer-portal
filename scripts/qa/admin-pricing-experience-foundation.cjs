@@ -32,6 +32,7 @@ function fixture(api, method, body) {
   ] };
   if (api === '/admin/pricing-config/margin-check') return { waveguardTier: 'gold', services: [{ service: 'pest', annual: 1200, estimatedCost: 300, materialCostSource: 'inventory_cost_per_unit', materialPerVisit: 2.5, afterDiscount: 1020, margin: 0.7 }] };
   if (api === '/admin/job-costs/margins') return realMargins;
+  if (api === '/admin/job-costs/margins/trend') return { lines: [] };
   if (api === '/admin/job-costs/margins/findings') return { findings: [] };
   if (api === '/admin/inventory/photos') return { photos: {} };
   if (api === '/admin/rate-review/batches') return { enabled: false };

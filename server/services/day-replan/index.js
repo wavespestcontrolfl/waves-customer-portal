@@ -11,7 +11,8 @@
  * the pure planner (./planner.js) and writes what it WOULD do to day_replan_plans: ids, minutes and
  * HH:MM only, never a name, address or phone number. It NEVER writes scheduled_services or
  * appointment_reminders, sends nothing and raises no notification. Drive times use the free
- * straight-line model (no Google, no AI, no paid call). 'apply' (GATE_DAY_REPLAN=true) behaves
+ * straight-line model (no Google, no paid call). In apply mode AI reads the customer's record before a new hour
+ * (./move-check.js, owner 2027-01-02). 'apply' (GATE_DAY_REPLAN=true) behaves
  * exactly like 'shadow' until a later PR writes the new hours.
  *
  * The plan written is the drive-best plan when the drive rule takes the day. When it does not, the PACK plan (the
@@ -85,6 +86,7 @@ const {
   openTime, planSims, packVerdict, hourChanges, lockedGaps, replayRecentBookings, recentGroups, serviceBlocks,
 } = require('./close-gaps');
 const { applyAcceptedDay, reconcileApplied } = require('./apply');
+const { settlePlan, withHeld, tallyLine } = require('./move-check');
 const {
   sharedArrivalWindowsMode,
   canShareHour,
@@ -147,10 +149,11 @@ const TOLD_LOCK_SELECT = [
   'scheduled_services.customer_asked_time', 'scheduled_services.customer_asked_time_at',
 ];
 
+// `dateStr`: one date, or a list of dates read together (each row carries its scheduled_date).
 async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
   const { _internals, CUSTOMER_PREMISE_ALIASES } = require('../route-reorder');
   const query = dayStopsQuery(conn, {
-    dateStr,
+    ...(Array.isArray(dateStr) ? { dates: dateStr } : { dateStr }),
     excludeStatuses: EXCLUDED_STATUSES,
     select: [
       'scheduled_services.id', 'scheduled_services.technician_id', 'scheduled_services.customer_id',
@@ -705,14 +708,15 @@ function buildPlannerStops(groups) {
 }
 
 /** Every stop that keeps its hour and why; a fixed stop that already overlapped a block as booked carries a note. */
-function fixedList(entries, grandfathered) {
+function fixedList(entries, grandfathered, held) {
   const grand = new Set(grandfathered || []);
   return entries.filter((e) => e.why).map((e) => ({
     id: e.row.id, why: e.why, ...(grand.has(e.row.id) ? { note: 'overlaps_block_as_booked' } : {}),
+    ...(held?.has(String(e.row.id)) ? { check: held.get(String(e.row.id)) } : {}),
   }));
 }
 
-function planRow({ runId, techId, dateStr, entries, result, check, verdict, mode = 'shadow', planId = null, closeGaps = null }) {
+function planRow({ runId, techId, dateStr, entries, result, check, verdict, mode = 'shadow', planId = null, closeGaps = null, held = null }) {
   // The numbers are the app's own simulation (route-reorder-window-fit simulateArrivalRoute); the planner's stand in
   // only where that simulation gave none.
   const current = check.current || result.current;
@@ -732,7 +736,7 @@ function planRow({ runId, techId, dateStr, entries, result, check, verdict, mode
     accepted: verdict.accepted,
     reason: verdict.reason,
     changes: JSON.stringify(verdict.accepted ? result.changes.map((c) => ({ id: c.id, from: minToHhmm(c.fromMin), to: minToHhmm(c.toMin) })) : []),
-    fixed: JSON.stringify(fixedList(entries, result.grandfathered)),
+    fixed: JSON.stringify(fixedList(entries, result.grandfathered, held)),
     close_gaps: closeGaps ? JSON.stringify(closeGaps) : null,
   };
 }
@@ -837,7 +841,10 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
   const blocks = await loadBlocks(conn, dateStr, techId);
   if (blocksWholeDay(blocks, env.openMin, env.closeMin)) return { skip: { reason: 'DAY_BLOCKED' } };
   const origin = homeFromMap(env.techHomes, techId);
-  const techCtx = { ...dayContext, allowSameTechSameCustomer: true, unifiedNightLocks: true };
+  const techCtx = {
+    ...dayContext, allowSameTechSameCustomer: true, unifiedNightLocks: true,
+    proofreaderHeld: withHeld(dayContext.proofreaderHeld, runEnv.moveCheck),
+  };
   const entries = rows.map((row) => ({ row, why: fixedReason(row, techCtx) || outsideShift(row, env.shift), pref: null, prefSource: null }));
   await attachPrefs(conn, entries);
   limitToldShift(entries, dayContext.toldStart, dayContext.toldCap);
@@ -1299,6 +1306,9 @@ function skipDay(summary, { dateStr, techId, reason, stops }) {
   logger.info(`[day-replan] ${dateStr} tech ${techId}: skipped (${reason}, ${stops} stops)`);
 }
 
+const overlapCapReached = (env, plan) => plan.verdict.reason === 'overlap_cleared'
+  && (env.overlapClearedApplied || 0) >= MAX_OVERLAP_CLEARED_APPLIED_PER_NIGHT;
+
 /** Apply mode: writes an accepted plan (./apply.js) and records the outcome on its plan row. Never throws. */
 async function applyPlan(conn, env, { dateStr, techId, plan, planId, summary }) {
   const { deps } = env;
@@ -1310,7 +1320,7 @@ async function applyPlan(conn, env, { dateStr, techId, plan, planId, summary }) 
     return techRows ? computeTechDay(conn, fresh, { dateStr, techId, rows: techRows[1], dayContext: ctx }) : null;
   };
   let outcome;
-  if (plan.verdict.reason === 'overlap_cleared' && (env.overlapClearedApplied || 0) >= MAX_OVERLAP_CLEARED_APPLIED_PER_NIGHT) {
+  if (overlapCapReached(env, plan)) {
     outcome = { status: 'skipped', reason: 'overlap_clear_nightly_cap', moved: 0 };
   } else {
     try {
@@ -1376,7 +1386,17 @@ async function repairStaleDayOrder(conn, env, { dateStr, techId, staleReasons, h
 
 /** Returns true when apply mode attempted writes for the day (its rows may have changed). */
 async function planTechDay(conn, env, { dateStr, techId, rows, dayContext }, summary) {
-  const plan = await computeTechDay(conn, env, { dateStr, techId, rows, dayContext });
+  const compute = () => computeTechDay(conn, env, { dateStr, techId, rows, dayContext });
+  let plan = await compute();
+  if (env.moveCheck) {
+    const tally = env.moveCheck.run.proofreader;
+    const brokeBefore = tally.broke;
+    plan = await settlePlan(conn, env.moveCheck, {
+      plan, dateStr, rows, replan: compute, worthAsking: (p) => !overlapCapReached(env, p),
+    });
+    // The AI could not answer: those visits stayed put, and the job's health says so.
+    if (tally.broke > brokeBefore) summary.failed.push({ date: dateStr, technician_id: techId, reason: 'MOVE_CHECK_FAILED' });
+  }
   if (plan.skip) {
     skipDay(summary, { dateStr, techId, reason: plan.skip.reason, stops: rows.length });
     return false;
@@ -1387,7 +1407,7 @@ async function planTechDay(conn, env, { dateStr, techId, rows, dayContext }, sum
   const planId = apply ? unfinishedId || crypto.randomUUID() : null;
   const closeGaps = await measureCloseGaps(conn, env, plan, { techId });
   await savePlan(conn, env, planRow({
-    runId: env.runId, techId, dateStr, entries, result, check, verdict, closeGaps, ...(apply ? { mode: 'apply', planId } : {}),
+    runId: env.runId, techId, dateStr, entries, result, check, verdict, closeGaps, ...(apply ? { mode: 'apply', planId, held: env.moveCheck?.held } : {}),
   }));
   summary.days += 1;
   // Which current route the saving was measured against, and the planner's own figures, stay out of the table:
@@ -1529,6 +1549,7 @@ async function buildEnv(conn, { apply, run, deps, now }) {
   // The night pass's own day bounds (candidate-slots.js DAY_OPEN / DAY_CLOSE, the after_hours rule), not a copy.
   const { DAY_OPEN, DAY_CLOSE } = require('../auto-dispatch/candidate-slots');
   const sharedWindowsMode = sharedArrivalWindowsMode();
+  const writer = apply ? (deps || applyDeps()) : null;
   return {
     runId: run.runId,
     runNow: now,
@@ -1544,7 +1565,8 @@ async function buildEnv(conn, { apply, run, deps, now }) {
     shiftOf: await require('../technician-eligibility').loadTechShifts(conn, { now }),
     run,
     overlapClearedApplied: run.overlapClearedApplied,
-    deps: apply ? (deps || applyDeps()) : null,
+    deps: writer,
+    moveCheck: writer ? writer.newMoveCheck() : null,
   };
 }
 
@@ -1575,7 +1597,7 @@ async function runDayReplanIfEnabled({ now = new Date(), conn = db, deps = null,
   if (summary.failed.length || (summary.apply || []).some((a) => a.status === 'failed')) summary.status = 'completed_with_errors';
   const baselines = summary.plans.reduce((counts, p) => ({ ...counts, [p.baseline]: (counts[p.baseline] || 0) + 1 }), {});
   const byStatus = apply ? summary.apply.reduce((counts, a) => ({ ...counts, [a.status]: (counts[a.status] || 0) + 1 }), {}) : {};
-  const applied = apply ? ` apply=${JSON.stringify(byStatus)} appliedVisits=${summary.appliedVisits}` : '';
+  const applied = apply ? ` apply=${JSON.stringify(byStatus)} appliedVisits=${summary.appliedVisits} moveCheck=${tallyLine(env.moveCheck)}` : '';
   const recovered = summary.repaired ? ` repaired=${summary.repaired}` : '';
   logger.info(`[day-replan] ${env.mode} run ${runId}: days=${summary.days} accepted=${summary.accepted} packed=${summary.packed} savedMin=${summary.savedMin} changedVisits=${summary.changedVisits} baselines=${JSON.stringify(baselines)} skipped=${summary.skipped.length} failed=${summary.failed.length}${applied}${recovered}`);
   return summary;
@@ -1601,6 +1623,8 @@ function applyDeps() {
   const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
   return {
     fixedReason,
+    newMoveCheck: () => require('./move-check').newMoveCheck(),
+    assertMovesApproved: (trx, check, input) => require('./move-check').assertMovesApproved(trx, check, input),
     // The move transaction re-reads whether the visit's 24-hour reminder went out or will go out (apply.js recheckVisit).
     loadReminder24hSent,
     loadReminder24hOffIds,

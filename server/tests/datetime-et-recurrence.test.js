@@ -3,6 +3,19 @@ const {
   addETMonthsByWeekday, etNthWeekdayOfMonth,
 } = require('../utils/datetime-et');
 
+test('etParts builds its formatter once: a long calculation that asks thousands of times must not hold up the server', () => {
+  const built = jest.spyOn(Intl, 'DateTimeFormat');
+  try {
+    // either side of midnight, and of both clock changes
+    expect(['2026-11-01T03:59:59Z', '2026-11-01T04:00:00Z', '2026-11-02T04:59:59Z', '2026-03-08T06:59:59Z', '2026-03-08T07:00:00Z'].map((t) => Object.values(etParts(new Date(t))))).toEqual([
+      [2026, 10, 31, 23, 59, 59, 6], [2026, 11, 1, 0, 0, 0, 0], [2026, 11, 1, 23, 59, 59, 0], [2026, 3, 8, 1, 59, 59, 0], [2026, 3, 8, 3, 0, 0, 0],
+    ]);
+    expect(built).not.toHaveBeenCalled();
+  } finally {
+    built.mockRestore();
+  }
+});
+
 describe('parseETDateTime across the DST seams', () => {
   const wall = (d) => { const p = etParts(d); return `${etDateString(d)}T${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`; };
   test('the fall-back Sunday: 02:30 ET exists once (EST) and resolves to it — not to 01:30 with the pre-transition offset', () => {

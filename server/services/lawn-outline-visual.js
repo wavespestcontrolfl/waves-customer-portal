@@ -96,7 +96,7 @@ const ROUND_WORDS = Object.freeze([
   },
   {
     title: "Summer color and insect watch",
-    why: "The rainy season starts, and local summer fertilizer rules limit nitrogen through September. The lawn gets label-rate iron and micronutrients for color instead. In early summer we also bait mole cricket tunnels and spot treat disease or chinch bugs.",
+    why: "The rainy season starts, and local summer fertilizer rules limit nitrogen through September. The lawn gets label-rate iron and micronutrients for color instead. In early summer we also spot treat small mole crickets, disease or chinch bugs where we find them.",
     atHome: "When the daily rains start, turn the sprinklers off or down.",
     links: []
   },
@@ -131,7 +131,7 @@ const ROUND_WORDS = Object.freeze([
   },
   {
     title: "Fall feeding and winter weed barrier",
-    why: "The summer limits end and the soil cools. The fall feeding goes down with a weed barrier where it fits the property, so it is in place before winter weeds come up. Cool, damp nights start large patch season, so mapped patch areas get a preventive treatment. Grubs or mole crickets found on an October visit get a granule, watered in the same day.",
+    why: "The summer limits end and the soil cools. The fall feeding goes down with a weed barrier where it fits the property, so it is in place before winter weeds come up. Cool, damp nights start large patch season, so mapped patch areas get a preventive treatment. Grubs found on an October visit are spot treated and watered in the same day.",
     atHome: "When the rains stop, set the sprinklers back to your dry-season run and check every head.",
     links: [
       {
@@ -249,7 +249,7 @@ const FAQ_ROWS = Object.freeze([
   },
   {
     q: "Are chinch bugs and other lawn insects included?",
-    a: "Yes. In round 4, we scout and record the target and current observations. Insect treatment is only as needed after evidence is found: live chinch bugs seen at a damaged edge, or current grub signs plus a local flight or hatch indication. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. Fire ant control is an add-on, on request.",
+    a: "Yes. In round 4, we scout and record the target and current observations. Insect treatment is only as needed, where we find live insects. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. We treat the fire ant mounds we find at your visit.",
     links: [
       {
         label: "Southern chinch bug",
@@ -262,8 +262,8 @@ const FAQ_ROWS = Object.freeze([
         source: "Waves blog"
       }
     ],
-    aMonths: "Yes. In May, we scout and record the target and current observations. Insect treatment is only as needed after evidence is found: live chinch bugs seen at a damaged edge, or current grub signs plus a local flight or hatch indication. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. Fire ant control is an add-on, on request.",
-    aUnknown: "Yes. We scout and record the target and current observations. Insect treatment is only as needed after evidence is found: live chinch bugs seen at a damaged edge, or current grub signs plus a local flight or hatch indication. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. Fire ant control is an add-on, on request."
+    aMonths: "Yes. In May, we scout and record the target and current observations. Insect treatment is only as needed, where we find live insects. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. We treat the fire ant mounds we find at your visit.",
+    aUnknown: "Yes. We scout and record the target and current observations. Insect treatment is only as needed, where we find live insects. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. We treat the fire ant mounds we find at your visit."
   },
   {
     q: "What about fungus and mushrooms?",
@@ -366,7 +366,7 @@ const TIMELINE_ITEMS = Object.freeze([
   { when: 'Within 2 weeks', icon: 'barrier', title: 'Water in a weed barrier', text: 'It needs about 1/2 inch of rain or watering within 14 days. Your regular watering day counts.' },
   { when: '1 to 3 weeks', icon: 'weeds', title: 'Sprayed weeds brown out', text: 'Leave them in place. Pulling them early stops the treatment.' },
 ].map((item) => Object.freeze(item)));
-const TIMELINE_NOTE = 'No mowing two days before or after a weed spray. Mole cricket bait needs three days with the sprinklers off that spot; your report says when a visit had one.';
+const TIMELINE_NOTE = 'No mowing two days before or after a weed spray.';
 
 const AFTER_VISIT_ITEMS = Object.freeze([
   { icon: 'report', title: 'A service report after every visit', text: 'What we found, what we applied with EPA numbers where they apply, photos, and your next step.', image: '/outline/sample-lawn-report-thumb.jpg', imageAlt: 'A sample lawn service report', href: '/outline/sample-lawn-report.jpg', linkLabel: 'See a sample report' },
@@ -450,7 +450,7 @@ function roundMainSteps(round, trackKey, kit) {
 }
 
 // The as-needed steps: the spot rows (secondary lines) of every real month the window covers, read through roundSpotMonth (the
-// St. Augustine green-up exception). The optional fire ant add-on line and the weed mix surfactant are not program steps.
+// St. Augustine green-up exception). The fire ant mounds line and the weed mix surfactant are not program steps.
 function roundAsNeededSteps(round, months, trackKey, kit) {
   const steps = [];
   for (const realMonth of months) {

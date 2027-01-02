@@ -132,7 +132,9 @@ postgres('the first review ask lock', () => {
   afterEach(() => {
     if (alreadyWas === undefined) delete process.env.GATE_REVIEW_ALREADY_REVIEWED; else process.env.GATE_REVIEW_ALREADY_REVIEWED = alreadyWas;
   });
-  afterAll(async () => { if (mockPg) await mockPg.destroy(); });
+  afterAll(async () => {
+    if (mockPg) await mockPg.destroy();
+  });
 
   // One completion. Returns how many review asks were enrolled, the saved record's notes and the customer's
   // reviewed mark. `already` turns GATE_REVIEW_ALREADY_REVIEWED on.

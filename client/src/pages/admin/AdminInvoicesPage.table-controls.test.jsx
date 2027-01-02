@@ -208,6 +208,9 @@ describe("money waiting for a person", () => {
       section(name);
       expect(screen.queryByTestId("zelle-notices-card")).not.toBeInTheDocument();
     }
+    // A plus marks the button that makes something new. Record check is words alone.
+    expect(screen.getByRole("button", { name: "Invoice" }).querySelector("svg")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Record check" }).querySelector("svg")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Record check" }));
     expect(await screen.findByRole("dialog", { name: "Record check" })).toBeInTheDocument();
   });

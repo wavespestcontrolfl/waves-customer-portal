@@ -33,6 +33,13 @@ describe("SmoothLine", () => {
     expect(open(container)).toBe(0);
   });
 
+  it("names and dashes the line at zero, also when no value is below it", () => {
+    const { container } = render(<SmoothLine points={[4, 2].map((value, i) => day(i + 1, value))} zeroName="Target" />);
+    expect(screen.getByText("Target")).toBeInTheDocument();
+    expect(container.querySelector(".waves-line-target")).not.toBeNull();
+    expect(container.querySelector(".waves-line-zero")).toBeNull();
+  });
+
   it("marks a value below zero in red, over a line at zero", () => {
     const { container } = render(<SmoothLine points={[4, -2, 5].map((value, i) => day(i + 1, value))} />);
     expect(screen.getByText("-2")).toHaveClass("text-alert-fg");
@@ -54,6 +61,17 @@ describe("SmoothLine", () => {
     expect(screen.getByText("30")).not.toHaveClass("-translate-y-full");
     rerender(<SmoothLine points={line(90)} />);
     expect(screen.getByText("30")).toHaveClass("-translate-y-full");
+  });
+
+  it("leaves a gap in the line where a value is not known, and nothing breaks when none is", () => {
+    const line = (...values) => render(<SmoothLine points={values.map((value, i) => day(i + 1, value, value === null ? { text: "no figure" } : {}))} />).container;
+    const strokes = (node) => node.querySelectorAll(".waves-line-stroke").length;
+    expect(named([4, null, 9, null])).toEqual([2, 0]);
+    expect(strokes(line(4, 5, null, 9, 3))).toBe(2);
+    expect(screen.getByRole("button", { name: "Dec 3: no figure" })).toBeInTheDocument();
+    cleanup();
+    const none = line(null, null);
+    expect([strokes(none), none.innerHTML.includes("NaN")]).toEqual([0, false]);
   });
 
   it("leaves a gap in a second line where its figure is not known, never a zero", () => {

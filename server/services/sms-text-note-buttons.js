@@ -1,7 +1,7 @@
 'use strict';
 
 // The bell's Save to profile / One visit only buttons on the SMS reader's review bell ("Comms — check <name>'s
-// text note", sms-operational-actions.js; owner 2026-11-02 "C": one tap saves the note or closes the alert;
+// text note", sms-operational-actions.js, and its email twin, email-operational-actions.js; owner 2026-11-02 "C": one tap saves the note or closes the alert;
 // docs/admin-notifications.md section 2, part 9, kind text_note). Rides with the close-only
 // buttons. Save re-reads the held-back facts of the bell's source text and writes each one through the SMS lane's
 // shared compare-and-set writer (data-hygiene/property-preferences.js), under the property-preferences lock the
@@ -47,13 +47,13 @@ function bellFacts(source, meta) {
 
 const normalized = (v) => String(v ?? '').replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '').toLowerCase();
 const sameText = (a, b) => normalized(a) === normalized(b);
-// A note already holds the text only as a whole line (its "[text <date>] " tag ignored), never as part of one:
+// A note already holds the text only as a whole line (its "[text <date>] " or "[email <date>] " tag ignored), never as part of one:
 // "Do not skip the shed" does not hold "Skip the shed".
-const DATED_LINE = /^\[text \d{4}-\d{2}-\d{2}\]\s*/;
+const DATED_LINE = /^\[(?:text|email) \d{4}-\d{2}-\d{2}\]\s*/;
 const holdsLine = (text, value) => String(text ?? '').split('\n').some((line) => sameText(line.replace(DATED_LINE, ''), value));
 
 // The value Save writes for one fact, null when the profile already says it, or a refusal code.
-function nextValue(fact, before, sourceAt) {
+function nextValue(fact, before, sourceAt, channel = 'sms') {
   const value = String(fact.value ?? '').trim();
   if (!value) return { refusal: 'nothing_to_save' };
   if (LONG_TEXT_FIELDS.has(fact.field)) {
@@ -61,11 +61,24 @@ function nextValue(fact, before, sourceAt) {
     if (holdsLine(text, value)) return { value: null };
     const { etDateString } = require('../utils/datetime-et');
     // One line per text, so the whole-line check above finds it next time.
-    const line = `[text ${etDateString(new Date(sourceAt))}] ${value.replace(/\s+/g, ' ')}`;
+    const line = `[${channel === 'email' ? 'email' : 'text'} ${etDateString(new Date(sourceAt))}] ${value.replace(/\s+/g, ' ')}`;
     return { value: text ? `${text}\n${line}` : line };
   }
   if (before == null || String(before).trim() === '') return { value };
   return sameText(before, value) ? { value: null } : { refusal: 'on_file', field: fact.field };
+}
+
+// nextValue, checked and shaped by the profile's own field rules: { value } to store (null when the profile already
+// says it) or { refusal, field }. The button and the automatic save (message-note-save.js) both write through it.
+function planNote(fact, before, { sourceAt, channel }) {
+  const next = nextValue(fact, before, sourceAt, channel);
+  if (next.refusal || next.value === null) return next;
+  const { validatePrefsBody, PREFS_FIELD_SCHEMAS, snakeToCamel, transformKeys, camelToSnake, normalizeUpdatesForStorage }
+    = require('./property-preferences-schema');
+  const key = snakeToCamel(fact.field);
+  const { value, rejected } = validatePrefsBody(PREFS_FIELD_SCHEMAS, { [key]: next.value });
+  if (rejected.length || !(key in value)) return { refusal: 'invalid', field: fact.field };
+  return { value: normalizeUpdatesForStorage(transformKeys(value, camelToSnake))[fact.field] };
 }
 
 // The profile row is the customer's, not one property's, so Save writes only for a customer with exactly one
@@ -81,7 +94,9 @@ function planSave({ meta, source, prefs, properties = [], newer = new Set() }) {
   if (!source) return { refusal: 'gone' };
   // Save writes what the reader held back, so the reader's own off switch and activation time stop it too: the tap
   // reruns this under the lock, inside the save transaction (Codex Security r1 on #7494).
-  if (!require('./sms-operational-actions').readerWritesTextFrom(source.created_at)) return { refusal: 'reader_off' };
+  const readerOn = source.channel === 'email' ? require('./email-operational-actions').readerWritesEmailFrom
+    : require('./sms-operational-actions').readerWritesTextFrom;
+  if (!readerOn(source.created_at)) return { refusal: 'reader_off' };
   const facts = bellFacts(source, meta);
   if (!facts.length) return { refusal: 'nothing_to_save' };
   if (facts.some((f) => NO_SAVE_OUTCOMES.has(f.outcome))) return { refusal: 'open_profile' };
@@ -90,33 +105,28 @@ function planSave({ meta, source, prefs, properties = [], newer = new Set() }) {
   // in the reader (Codex Security r2 on #7494).
   const superseded = facts.find((f) => newer.has(f.field));
   if (superseded) return { refusal: 'newer_text', field: superseded.field };
-  const { validatePrefsBody, PREFS_FIELD_SCHEMAS, snakeToCamel, transformKeys, camelToSnake, normalizeUpdatesForStorage }
-    = require('./property-preferences-schema');
   const writes = [];
   const current = { ...(prefs || {}) };
   for (const fact of facts) {
-    const next = nextValue(fact, current[fact.field] ?? null, source.created_at);
+    const next = planNote(fact, current[fact.field] ?? null, { sourceAt: source.created_at, channel: source.channel });
     if (next.refusal) return next;
     if (next.value === null) continue;
-    const { value, rejected } = validatePrefsBody(PREFS_FIELD_SCHEMAS, { [snakeToCamel(fact.field)]: next.value });
-    if (rejected.length || !(snakeToCamel(fact.field) in value)) return { refusal: 'invalid', field: fact.field };
-    const stored = normalizeUpdatesForStorage(transformKeys(value, camelToSnake))[fact.field];
-    writes.push({ field: fact.field, value: stored, fact });
-    current[fact.field] = stored;
+    writes.push({ field: fact.field, value: next.value, fact });
+    current[fact.field] = next.value;
   }
   return { writes };
 }
 
 const label = (field) => require('./sms-operational-actions').reviewFieldLabel(field);
 const REFUSALS = {
-  gone: () => ({ message: 'The text or the customer is no longer on file.', close: 'Text or customer no longer on file' }),
-  reader_off: () => ({ message: 'The SMS reader is off for this text, so Save is off. Open the profile to save it.' }),
-  nothing_to_save: () => ({ message: 'Nothing in this text is left to save. Open the conversation to check.' }),
-  open_profile: () => ({ message: 'This text needs a person to pick what to save. Open the profile to save it.' }),
+  gone: () => ({ message: 'The message or the customer is no longer on file.', close: 'Message or customer no longer on file' }),
+  reader_off: () => ({ message: 'The reader is off for this message, so Save is off. Open the profile to save it.' }),
+  nothing_to_save: () => ({ message: 'Nothing in this message is left to save. Open the conversation to check.' }),
+  open_profile: () => ({ message: 'This message needs a person to pick what to save. Open the profile to save it.' }),
   property: () => ({ message: 'This note is not tied to the customer\'s one property. Open the profile to save it there.' }),
   on_file: (field) => ({ message: `The profile already has a ${label(field)}. Open the profile to change it.` }),
   newer_text: (field) => ({ message: `A newer text about the ${label(field)} is waiting in Data hygiene. Review that one first.` }),
-  invalid: (field) => ({ message: `The ${label(field)} cannot take this text. Open the profile to edit it.` }),
+  invalid: (field) => ({ message: `The ${label(field)} cannot take this note. Open the profile to edit it.` }),
 };
 const refuse = ({ refusal, field }) => ({ ok: false, code: refusal, ...REFUSALS[refusal](field) });
 
@@ -130,10 +140,13 @@ const fromLaterText = (proposal, source) => proposal.source_at != null
 async function loadPlanInputs(conn, metas) {
   const { EXTRACTION_MESSAGE_SID } = require('./data-hygiene/proposal-store');
   const smsIds = [...new Set(metas.map((m) => m.sms_log_id).filter(Boolean).map(String))];
+  const emailIds = [...new Set(metas.map((m) => m.email_id).filter(Boolean).map(String))];
   const customerIds = [...new Set(metas.map((m) => m.customerId).filter(Boolean).map(String))];
-  const [sources, prefs, properties, pending] = await Promise.all([
+  const [texts, emails, prefs, properties, pending] = await Promise.all([
     smsIds.length ? excludeUnresolvedSendReservations(conn('sms_log').whereIn('id', smsIds))
       .select('id', 'customer_id', 'created_at', 'twilio_sid', 'operational_analysis') : [],
+    emailIds.length ? conn('emails').whereIn('id', emailIds)
+      .select('id', 'customer_id', 'received_at as created_at', 'operational_analysis', conn.raw("'email' AS channel")) : [],
     customerIds.length ? conn('property_preferences').whereIn('customer_id', customerIds).select('*') : [],
     customerIds.length ? conn('customer_properties').whereIn('customer_id', customerIds).where({ active: true })
       .select('id', 'customer_id') : [],
@@ -145,7 +158,7 @@ async function loadPlanInputs(conn, metas) {
   return {
     newer: (m, source) => new Set(source ? pending.filter((p) => String(p.scope_id) === String(m.customerId)
       && fromLaterText(p, source)).map((p) => p.field) : []),
-    source: (m) => sources.find((s) => String(s.id) === String(m.sms_log_id) && String(s.customer_id) === String(m.customerId)) || null,
+    source: (m) => (m.email_id ? emails : texts).find((s) => String(s.id) === String(m.email_id || m.sms_log_id) && String(s.customer_id) === String(m.customerId)) || null,
     prefs: (m) => prefs.find((p) => String(p.customer_id) === String(m.customerId)) || null,
     properties: (m) => properties.filter((p) => String(p.customer_id) === String(m.customerId)).map((p) => String(p.id)),
   };
@@ -175,7 +188,7 @@ const CHANGED = Object.freeze({ ok: false, code: 'changed' });
 async function save({ row, technicianId, claimedVersion }) {
   const meta = parseMetadata(row.metadata);
   const customerId = meta.customerId ? String(meta.customerId) : null;
-  if (!customerId || !meta.sms_log_id) return refuse({ refusal: 'gone' });
+  if (!customerId || !(meta.sms_log_id || meta.email_id)) return refuse({ refusal: 'gone' });
   const { resolvePropertyPreferencesTarget, applyPropertyPreferenceValue } = require('./data-hygiene/property-preferences');
   const { stalePendingExtractionProposals } = require('./data-hygiene/proposal-store');
   const { recordAuditEvent } = require('./audit-log');
@@ -199,8 +212,8 @@ async function save({ row, technicianId, claimedVersion }) {
         await stalePendingExtractionProposals({ trx, scope_id: customerId, field: write.field,
           notNewerThan: source.created_at, sameMessageSid: source.twilio_sid || null });
         await recordAuditEvent({ trx, critical: true, actor_type: 'technician', actor_id: String(technicianId),
-          action: 'sms.property_preference.updated', resource_type: 'property_preferences', resource_id: target.id,
-          metadata: { sms_log_id: String(meta.sms_log_id), customer_id: customerId, property_id: write.fact.property_id || null,
+          action: `${source.channel || 'sms'}.property_preference.updated`, resource_type: 'property_preferences', resource_id: target.id,
+          metadata: { ...(meta.email_id ? { email_id: String(meta.email_id) } : { sms_log_id: String(meta.sms_log_id) }), customer_id: customerId, property_id: write.fact.property_id || null,
             field: write.field, via: 'text_note_button', notification_id: String(row.id) } });
         before = { ...target, [write.field]: write.value };
       }
@@ -229,4 +242,4 @@ const buttonHandler = {
   run,
 };
 
-module.exports = { KIND, textNoteButtons, buttonHandler, _private: { planSave, nextValue, LONG_TEXT_FIELDS, NO_SAVE_OUTCOMES } };
+module.exports = { KIND, textNoteButtons, buttonHandler, planNote, _private: { planSave, nextValue, LONG_TEXT_FIELDS, NO_SAVE_OUTCOMES } };

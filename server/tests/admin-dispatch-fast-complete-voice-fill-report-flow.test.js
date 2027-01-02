@@ -132,15 +132,6 @@ describe('report flow voice fill', () => {
     jest.clearAllMocks();
   });
 
-  test('the note mic says when the transcriber masked a card number, so the pilot can drop the audio', async () => {
-    const { transcribeVisitClip } = require('../services/fast-complete-voice-fill');
-    const hear = () => transcribeVisitClip({ serviceId: 'visit-1', audio: Buffer.from('a'), mimeType: 'audio/webm', filename: 'c.webm', techRole: 'admin' });
-    transcribeWithOpenAI.mockResolvedValue({ text: 'card [card ending 1111]', panCount: 1 });
-    expect(await hear()).toMatchObject({ ok: true, panCount: 1 });
-    transcribeWithOpenAI.mockResolvedValue({ text: 'no card', panCount: 0 });
-    expect(await hear()).not.toHaveProperty('panCount');
-  });
-
   test('the note mic is told the most-used products first; equal use keeps catalog order, and a failed read changes nothing', async () => {
     const wordBank = require('../services/dictation-word-bank');
     const snapshot = jest.spyOn(wordBank, 'getDictationWordBankSnapshot').mockReturnValue({ productUsage: new Map([['p-zenith', 338]]) });

@@ -1,15 +1,14 @@
 // admin-ui-standard: v1
-import { ChartCard, fmtMoney } from "../../../../components/dashboard/chartPrimitives";
 import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
-import WorkdayOverview from "../WorkdayOverview";
+import WorkdayOverview, { leadsCard } from "../WorkdayOverview";
 import BuyerViewRow from "../BuyerViewRow";
 import OpsScoreboardCard, { hasOps } from "../OpsScoreboardCard";
 import PaidCallbacksCard from "../PaidCallbacksCard";
 import OwnerScorecard from "../OwnerScorecard";
 import PaceCard from "../PaceCard";
-import { KnownTile, KpiStrip } from "../KpiTile";
-import { opsHead } from "../section-headlines";
+import { KpiStrip, TileCharts } from "../KpiTile";
+import { todayCharts } from "../tile-charts";
 import { formatETDateOnly } from "../../../../lib/timezone";
 
 function TodayExtraReports({ buyerView, opsScoreboard, pending, onRetry }) {
@@ -19,29 +18,14 @@ function TodayExtraReports({ buyerView, opsScoreboard, pending, onRetry }) {
     <>
       <BuyerViewRow data={buyerView} pending={pending.buyerView} onRetry={onRetry} />
       {(!opsScoreboard || hasOps(opsScoreboard)) && (
-        <ChartCard {...opsHead(opsScoreboard, opsSub)} className="mb-4">
+        <section aria-label="Weekly ops scoreboard">
           <DashboardFeed value={opsScoreboard} pending={pending.opsScoreboard} label="weekly ops scoreboard" onRetry={onRetry}>
-            <OpsScoreboardCard data={opsScoreboard} />
+            {opsScoreboard && <div className="grid min-w-0 grid-cols-1 gap-3"><OpsScoreboardCard data={opsScoreboard} when={opsSub} onRetry={onRetry} /></div>}
           </DashboardFeed>
-        </ChartCard>
+        </section>
       )}
     </>
   );
-}
-
-// The callback tile's lines: the count with what a costed callback costs in labor and products, then the industry's
-// (NPMA/PCT 2023, 596 firms). A callback with no cost record is named on its own line. A feed without the cost fields
-// keeps the count alone.
-function callbackSub({ callbacks, callbackCost, callbacksCosted }) {
-  const count = `${callbacks} callback${callbacks === 1 ? "" : "s"}`;
-  const known = callbacks > 0 && callbackCost != null;
-  const notCosted = known ? callbacks - callbacksCosted : 0;
-  const lines = [
-    known && callbacksCosted > 0 ? `${count} · ${fmtMoney(callbackCost / callbacksCosted)} each` : count,
-    "industry 3% · $57 each",
-    notCosted > 0 && (callbacksCosted > 0 ? `${notCosted} not costed` : "cost not recorded"),
-  ];
-  return lines.filter(Boolean).map((line) => <span key={line} className="block">{line}</span>);
 }
 
 export default function TodaySection({
@@ -64,32 +48,9 @@ export default function TodaySection({
       <OwnerScorecard feeds={{ recurringPlansBridge, capAlloc, opsMetrics, buyerView, kpis }} errors={errors} pending={pending} onRetry={onRetry} />
       <PaceCard data={compare} pending={pending.compare} onRetry={onRetry} />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
-      <div className="mb-4">
+      <div>
         <KpiStrip section="today" loading={kpisLoading} error={kpisError} ready={!!kpis}>
-          {kpis && (
-            <>
-              <KnownTile
-                known={kpis.service.completionRate}
-                label="Service Completion"
-                metricKey="completion_rate"
-                targets={kpiTargets}
-                history={kpiHistory}
-                value={`${kpis.service.completionRate}%`}
-                sub={`${kpis.service.completed}/${kpis.service.scheduled} jobs`}
-                chart={{ kind: "gauge", value: kpis.service.completionRate, max: 100 }}
-              />
-              <KnownTile
-                known={kpis.service.callbackRate}
-                label="Callback Rate"
-                metricKey="callback_rate"
-                targets={kpiTargets}
-                history={kpiHistory}
-                value={`${kpis.service.callbackRate}%`}
-                sub={callbackSub(kpis.service)}
-                chart={{ kind: "gauge", value: kpis.service.callbackRate, max: 12 }}
-              />
-            </>
-          )}
+          {kpis && <TileCharts groups={todayCharts(kpis, { targets: kpiTargets, history: kpiHistory }, leadsCard(kpis, errors.kpis))} figures={[]} />}
         </KpiStrip>
       </div>
       <TodayExtraReports

@@ -25,7 +25,7 @@ beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'talstar', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
 ];
@@ -49,7 +49,7 @@ function makeRequest({
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options, body: options?.body ? JSON.parse(options.body) : null });
-    if (path.split('?')[0].endsWith('/pest-recap/context')) return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service, products: typeof products === 'function' ? products() : products, ...context };
+    if (path.split('?')[0].endsWith('/pest-recap/context')) return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, reportFlow: true, service, products: typeof products === 'function' ? products() : products, ...context };
     if (path.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
     if (path.endsWith('/tech-tips')) return { available: false };
     if (path.split('?')[0].endsWith('/blog-posts')) return { available: false, posts: [] };
@@ -77,7 +77,7 @@ const SERVICE = {
 
 // A one-tap visit opens on the usual mix, sized for the home.
 async function usualMixOn() {
-  await screen.findByText('¾ gal · 0.3 fl oz');
+  await screen.findByText('¾ gal · 0.6 fl oz');
 }
 async function openSheet(request, props = {}) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled {...props} />);
@@ -130,7 +130,7 @@ describe('one-tap: a product at 0 in stock', () => {
     const request = makeRequest({ products: NO_STOCK, context });
     await openSheet(request);
     writeNote();
-    expect(screen.getByText('Taurus SC shows 0 in stock. Update inventory or remove it.')).toBeTruthy();
+    expect(screen.getByText('Navigator SC shows 0 in stock. Update inventory or remove it.')).toBeTruthy();
     expect(screen.queryByText(/You can still send/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Check stock' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
@@ -333,7 +333,7 @@ describe('one-tap: the trace is optional', () => {
     writeNote();
     await openReport();
     // owner 2026-10-22: no untraced-perimeter hold on any visit, gate on or off
-    expect(screen.queryByText('Trace where you sprayed: Taurus SC is a perimeter spray.')).toBeNull();
+    expect(screen.queryByText('Trace where you sprayed: Navigator SC is a perimeter spray.')).toBeNull();
     expect(screen.queryByLabelText('Feet sprayed')).toBeNull();
     expect(completeButton().disabled).toBe(false);
     expect(screen.getByRole('button', { name: 'Trace' })).toBeTruthy();
@@ -366,7 +366,7 @@ describe('one-tap: the visit identity echoes the series', () => {
 describe('one-tap: a re-service', () => {
   const openReservice = async (request) => {
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Pest Control Re-Service' }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
-    await screen.findByText(/Taurus SC/);
+    await screen.findByText(/Navigator SC/);
     sprayBothTanks();
   };
 
@@ -398,7 +398,7 @@ describe('one-tap: not a plain recurring pest report', () => {
     const request = makeRequest({ service: CLEANOUT });
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Initial Pest Cleanout' }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
     await screen.findByRole('button', { name: 'Generate AI report' });
-    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer home?"])')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     writeNote();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));

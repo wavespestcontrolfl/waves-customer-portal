@@ -98,7 +98,7 @@ const FINDS = [
     ],
     how: [WHEN, "Soak the hole and where they land", "Leave the hole open 48 hours", "Book the comb removal"], stop: ["Use Antapex on honey bees", "Seal the hole", ...NEAR] },
   { see: "Round holes in wood", note: "Carpenter bees", tank: ["taurus"], wear: [TO_SPRAY],
-    how: ["Spray into each hole with the B&G", "Leave the holes open 48 hours, then plug them", "Ask the customer to paint the bare wood"], stop: ["Use Taurus if it was used here twice this year", WIRING, "Spray open blooms"] },
+    how: ["Spray into each hole with the B&G", "Leave the holes open 48 hours, then plug them", "Ask the customer to paint the bare wood"], stop: ["Use Navigator or Taurus if this home had two this year", WIRING, "Spray open blooms"] },
 ];
 
 const Tank = ({ products, keys, title, note }) => <RowCard title={title}>{keys.map((key) => <Product key={key} of={products[key]} measured note={note} />)}</RowCard>;

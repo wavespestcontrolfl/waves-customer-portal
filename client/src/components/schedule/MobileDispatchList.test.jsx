@@ -80,6 +80,26 @@ describe('MobileDispatchList technician workflow', () => {
     expect(screen.getByRole('button', { name: /^Brief/ })).toBeVisible();
   });
 
+  it('Resident only is on the row on the way to a gated stop: one tap reports it and the row says so', async () => {
+    const date = etDateString();
+    const visit = { ...SERVICE, scheduledDate: date, technicianId: 'tech-1', technicianName: 'Alex Tech', status: 'en_route', gateGuidance: { entryGate: null, blockedGates: [], unverifiedCount: 1 } };
+    const props = { date, compactDay: true, onOpenStopMenu: vi.fn(), onEdit: vi.fn(), onEnRoute: vi.fn(), onRefresh: vi.fn() };
+    fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
+    const { rerender } = render(<MobileDispatchList {...props} services={[{ ...visit, status: 'confirmed' }]} />);
+    expect(screen.queryByRole('button', { name: 'Resident only' })).toBeNull();
+    rerender(<MobileDispatchList {...props} services={[{ ...visit, gateGuidance: { entryGate: null, blockedGates: [], unverifiedCount: 0 } }]} />);
+    expect(screen.queryByRole('button', { name: 'Resident only' })).toBeNull();
+    rerender(<MobileDispatchList {...props} services={[visit]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Resident only' }));
+    expect(await screen.findByText(/^Office notified/)).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0]).toContain('/admin/community-gates/visits/svc-1/report');
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ outcome: 'resident_only', direction: 'report' });
+    // Map then points at the gate that is left.
+    expect(props.onRefresh).toHaveBeenCalledTimes(1);
+    expect(props.onEdit).not.toHaveBeenCalled();
+  });
+
   it('offers technician assignment for an unassigned appointment and refreshes after success', async () => {
     const onRefresh = vi.fn();
     fetch.mockResolvedValue({ ok: true, json: async () => ({}) });

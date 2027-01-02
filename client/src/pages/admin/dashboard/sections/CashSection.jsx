@@ -1,94 +1,30 @@
 // admin-ui-standard: v1
 import DashboardFeed from "../DashboardFeed";
 import {
-  ChartCard,
   fmtMoneyCompact,
   fmtMonth,
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
 import BillingHealthPanel from "../BillingHealthPanel";
-import { KnownTile, KpiStrip, KpiTile } from "../KpiTile";
+import { ReportCard } from "../BusinessChart";
+import { KpiStrip, NumbersFailed, TileCharts } from "../KpiTile";
+import { cashCharts, plural } from "../tile-charts";
 import { billingHead } from "../section-headlines";
 
-// Two separate facts: work customers already paid for, and invoices nobody sent.
-function PrepaidAndDraftTiles({ staleDrafts, buyerView }) {
-  const { value: owed, month } = buyerView?.prepaidOwed || {};
-  return (
-    <>
-      <KnownTile
-        known={buyerView ? owed : 0}
-        label="Prepaid Owed"
-        value={owed != null ? fmtMoneyCompact(owed) : "—"}
-        sub={owed == null ? "unavailable" : month ? `${fmtMonth(month)} snapshot` : "monthly snapshot"}
-      />
-      <KpiTile
-        label="Unsent Drafts"
-        value={staleDrafts ? fmtMoneyCompact(staleDrafts.total) : "—"}
-        sub={staleDrafts ? `${staleDrafts.count} invoice${staleDrafts.count === 1 ? "" : "s"}, 3+ days old` : "unavailable"}
-        alert={staleDrafts?.count > 0}
-      />
-    </>
-  );
-}
-
-// Owner only: another admin gets a 403 and no tile. The forecast itself is in Banking.
-function MonthsOfCashTile({ forecast }) {
-  if (!forecast) return null;
-  const { months_of_cash: cash } = forecast;
+// Unsent drafts first: it can turn red. Months of cash is the owner's alone; the forecast itself is in Banking.
+function cashFigures(drafts, buyerView, forecast) {
+  const owed = buyerView?.prepaidOwed;
+  const cash = forecast?.months_of_cash;
   const months = (value) => (value == null ? "—" : value.toFixed(1));
-  return <KpiTile label="Months of Cash" value={months(cash?.months)} sub={cash ? cash.with_hire != null && `${months(cash.with_hire)} with the planned hire` : "balances not fully known"} />;
+  return [
+    { label: "Unsent drafts", value: drafts ? fmtMoneyCompact(drafts.total) : "—", sub: drafts && `${plural(drafts.count, "invoice")}, 3+ days old`, alert: drafts?.count > 0 },
+    (!buyerView || owed) && { label: "Prepaid work owed", value: owed ? fmtMoneyCompact(owed.value) : "—", sub: owed && `${fmtMonth(owed.month)} snapshot` },
+    forecast && { label: "Months of cash", value: months(cash?.months), sub: cash ? cash.with_hire != null ? `${months(cash.with_hire)} with the planned hire` : null : "balances not fully known" },
+  ].filter(Boolean);
 }
 
-const AUTOPAY_UNIT = { recurring_plans: "recurring plans" };
-
-function autopaySub(billing) {
-  if (billing?.customerBase == null) return "unavailable";
-  const unit = AUTOPAY_UNIT[billing.autopayScope] || "customers";
-  return `${billing.autopayCount} of ${billing.customerBase} ${unit}`;
-}
-
-function collectionSub(billing) {
-  if (!billing || billing.collectionFailed) return "unavailable";
-  return `${fmtMoneyCompact(billing.collected)} / ${fmtMoneyCompact(billing.billed)} · ${billing.collectedCount}/${billing.issuedCount} paid`;
-}
-
-// Three tiles with a saved target (kpi_targets, by metricKey). A collection rate on few invoices fades (`n`).
-function CollectionTiles({ kpis, kpiTargets, kpiHistory }) {
-  const { billing, ar } = kpis;
-  const pct = (value) => (value != null ? `${value}%` : "—");
-  const tile = { targets: kpiTargets, history: kpiHistory };
-  return (
-    <>
-      <KnownTile
-        {...tile}
-        known={billing?.issuedCount === 0 && !billing.collectionFailed ? null : 0}
-        label="Collection Rate"
-        metricKey="collection_rate"
-        n={billing?.issuedCount || null}
-        value={pct(billing?.collectionRate)}
-        sub={collectionSub(billing)}
-        chart={{ kind: "gauge", value: billing?.collectionRate, max: 100 }}
-      />
-      <KpiTile
-        {...tile}
-        label="AR Days"
-        metricKey="ar_days"
-        value={ar.days != null ? `${ar.days}d` : "—"}
-        sub={ar.open == null ? "unavailable" : `${fmtMoneyCompact(ar.open)} open · ${ar.overdueCount} overdue`}
-        chart={{ kind: "bullet", value: ar.days }}
-      />
-      <KnownTile
-        {...tile}
-        known={billing?.customerBase === 0 ? null : 0}
-        label="Autopay Coverage"
-        metricKey="recurring_autopay_pct"
-        value={pct(billing?.autopayPct)}
-        sub={autopaySub(billing)}
-        chart={{ kind: "gauge", value: billing?.autopayPct, max: 100 }}
-      />
-    </>
-  );
-}
+// The server answered, but could not read one of the numbers in the tiles.
+const cashFailed = ({ billing, ar }) => !billing || billing.collectionFailed || billing.customerBase == null || !billing.staleDrafts || ar.open == null;
 
 // CASH: are we collecting what we earned? Collections, and the autopay machinery that turns MRR into money. Late money is in
 // Invoices, and the cash forecast is in Banking.
@@ -106,23 +42,20 @@ export default function CashSection({
 }) {
   return (
     <DashboardSection id="cash" title="Cash">
-      <div className="mb-4 md:mb-5">
+      <NumbersFailed failed={kpis && (cashFailed(kpis) || (!buyerView && !pending.buyerView))} what="cash" onRetry={onRetry} />
+      <div>
         <KpiStrip section="cash" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
-            <>
-              <CollectionTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} />
-              <PrepaidAndDraftTiles staleDrafts={kpis.billing?.staleDrafts} buyerView={buyerView} />
-              <MonthsOfCashTile forecast={cashForecast} />
-            </>
+            <TileCharts groups={cashCharts(kpis, { targets: kpiTargets, history: kpiHistory })} figures={cashFigures(kpis.billing?.staleDrafts, buyerView, cashForecast)} />
           )}
         </KpiStrip>
       </div>
 
-      <ChartCard {...billingHead(billing)}>
+      <ReportCard {...billingHead(billing)}>
         <DashboardFeed value={billing} pending={pending.billing} label="billing health" onRetry={onRetry}>
           <BillingHealthPanel summary={billing} />
         </DashboardFeed>
-      </ChartCard>
+      </ReportCard>
     </DashboardSection>
   );
 }

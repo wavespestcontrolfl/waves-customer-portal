@@ -218,7 +218,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     const base = el ? el.value : msgBodyRef.current;
     const nextBody = spliceComposerText(base, start, end, snippet);
     msgBodyRef.current = nextBody; autoTrack.syncBody(nextBody);
-    if (opts.preserveUndo) outcome.onDictationInsert(base, nextBody, snippet.length, opts.pilotClipId);
+    if (opts.preserveUndo) outcome.onDictationInsert(base, nextBody, snippet.length);
     else outcome.onMachineWrite(base, nextBody, "machine");
     const untouched = unchangedContextOf({ prevBody: base, start, end });
     const baseMoney = untouched === base ? moneyRef.current : pruneMoneyForBody(moneyRef.current, untouched);
@@ -228,7 +228,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     setMsgBody(nextBody);
   }, [autoTrack, outcome, setMsgBody, smsComposerRef]);
   const applyDictationPayload = useCallback((text, meta, snap) => {
-    if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true, start: snap?.start, end: snap?.end, pilotClipId: meta?.pilotClipId });
+    if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true, start: snap?.start, end: snap?.end });
     if (meta?.money) setMoney((prev) => mergeMoneyWarnings(prev, meta.money));
     if (meta?.suggestions?.length) setSuggestions((prev) => mergeSuggestions(prev, meta.suggestions));
   }, [insertAtCursor]);

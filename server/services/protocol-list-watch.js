@@ -11,17 +11,20 @@ const { spotSpray } = require('./planned-margins');
 const featureGates = require('../config/feature-gates');
 const logger = require('./logger');
 
-// On the pest card, but not on every visit: Gentrol is for a problem inside, Taurus for the quarterly visit.
-const [GENTROL, TAURUS] = ['Gentrol IGR', 'Taurus SC'];
+// On the pest card, but not on every visit: Gentrol is for a problem inside, Navigator for the quarterly visit.
+const [GENTROL, NAVIGATOR] = ['Gentrol IGR', 'Navigator SC'];
 /** `cards` are the visits of the protocol that the list is for. `all`: a visit uses every mix of its card, but for the `except` of a list. */
 const WATCHED = [
   { key: 'pest', name: 'pest', cards: [1], all: true, lists: ['Quarterly Pest Control', 'Bi-Monthly Pest Control', 'Monthly Pest Control'],
-    except: { 'Quarterly Pest Control': [GENTROL], 'Bi-Monthly Pest Control': [GENTROL, TAURUS], 'Monthly Pest Control': [GENTROL, TAURUS] } },
+    except: { 'Quarterly Pest Control': [GENTROL], 'Bi-Monthly Pest Control': [GENTROL, NAVIGATOR], 'Monthly Pest Control': [GENTROL, NAVIGATOR] } },
   { key: 'mosquito', name: 'mosquito', cards: [1, 6, 7], lists: ['Mosquito Treatment - Monthly Plan', 'Mosquito Treatment - Seasonal Plan'] },
   { key: 'cockroach', name: 'cockroach', cards: [1], lists: ['Cockroach Treatment', 'German Roach Cleanout'] },
   { key: 'flea', name: 'flea', cards: [1], lists: ['Flea Treatment'] },
   { key: 'rodent', name: 'rodent bait', cards: [5], lists: ['Rodent Bait'] },
 ];
+// The Quarterly cost list still holds Taurus, the brand of the same spray at about the same cost: customer pages read that row too, so
+// it moves to Navigator with their wording (owner 2027-01-01).
+const onProtocol = (name) => (name === 'Taurus SC' ? NAVIGATOR : name);
 const COMMERCIAL = /^commercial sites only/i; // a home's list never holds these
 const NOT_A_CHEMICAL = /glue board/i; // the cards name glue boards in a step, with no product
 const plain = (name) => String(name).toLowerCase().trim();
@@ -59,7 +62,7 @@ const whyOf = ({ missing, extra }) => (missing ? `The protocol uses ${missing}${
 /** Every watched service with its difference: null when they match, undefined when there was nothing to compare (Margins shows that itself). */
 async function protocolListDifferences(db) {
   const usage = await readUsageRows(db);
-  const listed = (list) => usage.filter((row) => row.service_type === list).map((row) => row.product_name);
+  const listed = (list) => usage.filter((row) => row.service_type === list).map((row) => onProtocol(row.product_name));
   return [
     ...WATCHED.map(({ key, name, cards, lists, all, except = {} }) => {
       const used = protocols[key].visits.filter(({ visit }) => cards.includes(visit));

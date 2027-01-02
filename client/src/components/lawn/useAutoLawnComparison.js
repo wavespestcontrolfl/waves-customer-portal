@@ -9,7 +9,9 @@
 // photo set or Confirm.
 import { useCallback, useEffect, useRef } from "react";
 
-export const AUTO_COMPARE_DELAY_MS = 8000;
+// Counted from the last photo (owner 2027-01-02: 2 seconds instead of 8, so the
+// reading is further along at Confirm; a late photo can cost a second reading).
+export const AUTO_COMPARE_DELAY_MS = 2000;
 
 function photoSetSignature(photos = []) {
   if (!Array.isArray(photos) || !photos.length) return "";

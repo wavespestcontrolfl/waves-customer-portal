@@ -39,6 +39,8 @@ const { travelGapEnabled, customerFacingBufferMinutes, requiredGapMinutes, effec
 const { expectedMinutesForServices } = require('../services/scheduling/expected-service-minutes');
 const { loadPackingAnchors } = require('../services/scheduling/packing-geometry');
 const { capExpectedMinutesWithRamp } = require('../services/scheduling/tech-ramp');
+const { createRouteDays } = require('../services/scheduling/route-days');
+const { listsDrivenHours } = require('../services/scheduling/picker-route-offers');
 
 // Series-creator owner-move guard (Codex #4716 r3 P1): shared by every
 // post-commit recurring-series creator in this file (the quarterly pest
@@ -1267,6 +1269,11 @@ const OPEN_DAY_WINDOWS = CUSTOMER_HOUR_GRID;
 // office-point lookup covers the whole service area without leaking
 // per-customer coordinates into a weather API call chain.
 const RAIN_OFFICE_POINT = { lat: 27.4217, lng: -82.4065 };
+// A page that must wait on another outside answer before its list (the county check) calls this first: the list then
+// joins the same forecast read instead of starting it after that wait.
+const readRainOutlook = () => require('../services/weather-forecast')
+  .getDailyRainOutlookBounded(RAIN_OFFICE_POINT.lat, RAIN_OFFICE_POINT.lng)
+  .catch(() => null);
 
 function inTimeOfDay(startTimeHHMM, timeOfDay) {
   if (!timeOfDay || timeOfDay === 'any') return true;
@@ -1822,7 +1829,7 @@ function routeCheckTargetSpec({ lat, lng, duration, excludeServiceIds, serviceId
 
 function routeCheckPlan({
   surface, lat, lng, duration, excludeServiceIds, today, floor = true, verifiedOnly = false,
-  serviceIdentity = null, serviceLabels = null, serviceKey = null, routeCheckServiceId = null,
+  serviceIdentity = null, serviceLabels = null, serviceKey = null, routeCheckServiceId = null, routeDays,
 }) {
   if (!surface) return null;
   try {
@@ -1834,7 +1841,7 @@ function routeCheckPlan({
       mode: surface === 'voice' ? 'shadow' : mode,
       durationMinutes: duration,
       target: routeCheckTargetSpec({ lat, lng, duration, excludeServiceIds, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId }),
-      floor, verifiedOnly,
+      floor, verifiedOnly, routeDays,
       verifiedFrom: surface === 'route_check' ? etDateString(addETDays(today, 1)) : null,
       ...(verifiedOnly ? { budgetMs: VERIFIED_CHECK_BUDGET_MS } : {}),
     };
@@ -1853,7 +1860,7 @@ async function certifyConfirmationGraced(candidates, targetOpts) {
     const { slots } = await routeCheck.filterOfferedSlots({
       surface: 'confirm_grace', mode: 'shadow', slots: gracedOnly,
       target: routeCheckTargetSpec(targetOpts),
-      durationMinutes: targetOpts.duration, today: targetOpts.today, floor: false,
+      durationMinutes: targetOpts.duration, today: targetOpts.today, floor: false, routeDays: targetOpts.routeDays,
     });
     const certified = new Set(Array.isArray(slots) ? slots : []);
     return candidates.filter((c) => !slotNeedsArrivalGrace(c) || certified.has(c));
@@ -2291,7 +2298,7 @@ function addedHourRules(opts, outdoorHolds) {
 function withDrivenHours(listed, routeOffers, opts) {
   return require('../services/scheduling/picker-route-offers').withPickerRouteOffers(listed, routeOffers, async () => ({
     ...addedHourRules(opts, await loadOutdoorHoldsForBookingMakeRoom(opts)),
-    conn: db, coords: { lat: opts.lat, lng: opts.lng }, durationMinutes: opts.duration, dateFrom: opts.rangeFrom, dateTo: opts.rangeTo,
+    conn: db, routeDays: opts.routeDays, coords: { lat: opts.lat, lng: opts.lng }, durationMinutes: opts.duration, dateFrom: opts.rangeFrom, dateTo: opts.rangeTo,
     excludeServiceIds: opts.excludeServiceIds, technicianId: opts.technicianId,
     toCandidate: (hour) => omitInternalSlotKeys(buildMakeRoomCandidate({ hour, duration: opts.duration, serviceKey: opts.serviceKey, offerLocationKey: opts.offerLocationKey })),
   }));
@@ -2522,9 +2529,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // caller) reads no forecast at all: the service's backup is the paid
   // Open-Meteo key.
   const rainOutlookPromise = paidLookups !== false
-    ? require('../services/weather-forecast')
-      .getDailyRainOutlookBounded(RAIN_OFFICE_POINT.lat, RAIN_OFFICE_POINT.lng)
-      .catch(() => null)
+    ? readRainOutlook()
     : null;
 
   // Rain ranking: a tier per candidate just before the sort (including online
@@ -2550,9 +2555,11 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // db call at all) with the gate off; the phone agent (selfServeNotice
   // false) never asks.
   const zoneSlug = selfServeNotice ? await resolveZoneRouteDaySlug({ lat, lng, conn: db }) : null;
+  // The route check and the driven hours below judge the same technician-days: each day is read once for this list
+  // (route-days.js), and for a page that asks for driven hours the reads start now, beside the search.
+  const routeDays = createRouteDays({ conn: db, dateFrom: rangeFrom, dateTo: rangeTo, start: listsDrivenHours(routeOffers) });
   const result = await findAvailableSlots({
-    lat,
-    lng,
+    lat, lng,
     zoneSlug,
     durationMinutes: duration,
     serviceTypes: serviceLabels,
@@ -2904,16 +2911,16 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   const stampedCandidates = (await rainRank.stamp([...candidateMap.values()])).sort(compareRankedSlots);
   // GATE_CUSTOMER_ROUTE_CHECK (customer-route-check.js): null with the gate
   // off or no surface named, and nothing below runs.
-  const routeCheck = routeCheckPlan({ surface: routeCheckSurfaceFor(surface, noCustomerReads), lat, lng, duration, excludeServiceIds, today, floor: !crew, verifiedOnly, serviceIdentity, serviceLabels, serviceKey, routeCheckServiceId });
+  const routeCheck = routeCheckPlan({ routeDays, surface: routeCheckSurfaceFor(surface, noCustomerReads), lat, lng, duration, excludeServiceIds, today, floor: !crew, verifiedOnly, serviceIdentity, serviceLabels, serviceKey, routeCheckServiceId });
   // South-zone day funnel (GATE_SOUTH_ZONE_DAY_FUNNEL), opt-in per caller with the address text
   // (the lead assessment link): the pool narrows BEFORE the customer route check, as on the estimate page.
   const funneledCandidates = await funnelOfferPool(stampedCandidates, offerFunnel, { routeDaySlug: zoneSlug, conn: db });
   // Practice line (noCustomerReads=true) must never read customers via route check: drop uncertified graced slots.
-  const { routeCandidates, effectiveFunneled } = await applyRouteCheckWithFunnelFallback({ routeCheck, offerFunnel, zoneSlug, stampedCandidates, funneledCandidates, surface, noCustomerReads, confirmArgs: { lat, lng, duration, excludeServiceIds, today, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId } });
+  const { routeCandidates, effectiveFunneled } = await applyRouteCheckWithFunnelFallback({ routeCheck, offerFunnel, zoneSlug, stampedCandidates, funneledCandidates, surface, noCustomerReads, confirmArgs: { routeDays, lat, lng, duration, excludeServiceIds, today, serviceIdentity, serviceLabels, serviceKey, surface, routeCheckServiceId } });
   const funnelSeedDate = resolveMakeRoomFunnelSeedDate(offerFunnel, effectiveFunneled);
   const addedHours = {
     allowMakeRoom, makeRoomTargetStart, surface, noCustomerReads, verifiedOnly, lat, lng, duration, rangeFrom, rangeTo, excludeServiceIds, offerFunnel, funnelSeedDate,
-    zoneSlug, serviceKey, serviceIdentity, serviceLabels, candidateExpectedMinutes, config, today, shiftOf, selfServeNotice, timeOfDay, technicianId, offerLocationKey, lineRanking,
+    routeDays, zoneSlug, serviceKey, serviceIdentity, serviceLabels, candidateExpectedMinutes, config, today, shiftOf, selfServeNotice, timeOfDay, technicianId, offerLocationKey, lineRanking,
   };
   const mrMap = await withDrivenHours(dedupeBestByStart(routeCandidates), routeOffers, addedHours);
   await maybeAddBookingMakeRoomSlot({ ...addedHours, candidateMap: mrMap });
@@ -8595,6 +8602,7 @@ router.get('/status/:code', bookingStatusLimiter, async (req, res, next) => {
 module.exports = router;
 module.exports.preferredTimePreParserGuard = preferredTimePreParserGuard;
 module.exports._internals = {
+  readRainOutlook,
   bookingPlacementSource,
   assertContactLinkedHandoffProvisional,
   suppressRecoveryIntents,
@@ -8651,6 +8659,7 @@ module.exports._internals = {
   resolveBookingDuration,
   resolveCallbackDuration,
   normalizeBookingServiceKey,
+  slotBlockedByServicePolicy,
   bookingOfferLocationKey,
   idleMinutesAgainst,
   BOOKING_FUNNEL_SERVICE_DURATIONS,

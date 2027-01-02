@@ -23,6 +23,7 @@
       "Bash(npm run gates:index)",
       "Bash(npm run worktree:status)",
       "Bash(node scripts/ask-first.js:*)",
+      "Bash(node scripts/agent-reach.js)",
       "Bash(node scripts/live-check.js:*)",
       "Bash(npx vitest run:*)",
       "Bash(npx eslint:*)",
@@ -54,6 +55,11 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-fresh-check.js\" start",
             "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-reach.js\"",
+            "timeout": 10
           }
         ]
       }
@@ -88,6 +94,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "AskUserQuestion|SendUserFile|(?:.*__)?WrapUp",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-look-first.js\"",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -113,6 +129,11 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-proof-check.js\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-room-check.js\"",
             "timeout": 10
           }
         ]

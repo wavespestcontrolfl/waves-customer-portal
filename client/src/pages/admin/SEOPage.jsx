@@ -6,22 +6,18 @@ import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { etDateString, formatETDate, formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 import { SeoKept, SeoReadState, SeoRefreshFailed, useSeoAction, useSeoKept, useSeoRead } from "./seo/seoRequests";
-import {
-  Search,
-  UploadCloud,
-  X,
-} from "lucide-react";
+import { Search } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import NamedSearchesTable from "../../components/admin/NamedSearchesTable";
-import { SourceLabel, sourceMark } from "../../components/admin/brandMarks";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { LINKS_SECTIONS, SEO_SECTIONS, resolveSeoView, seoSearch, seoUsageTab } from "./seo/seoSections";
-import { SeoLoad, SeoPaged, SeoSearchBox, useSeoPages, useSeoSearch } from "./seo/SeoLongList";
+import { SeoLoad, SeoPaged, SeoSearchBox, useSeoSearch } from "./seo/SeoLongList";
 import {
   ActionFeedback,
+  Badge,
   Button,
   Card as UiCard,
   SwitchRow,
@@ -42,9 +38,19 @@ import {
   Textarea,
   UiSurface,
 } from "../../components/ui";
-import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
-import { linkTextHeadline, linkTextRows } from "../../lib/adsHeadlines";
-import { VisitsExhibit, readVisits } from "./seo/SeoExhibits";
+import { readVisits } from "./seo/SeoExhibits";
+import { AgentProfiles, AgentQueue, AgentTiles } from "./seo/AgentLists";
+import AnalyticsPanel from "./seo/AnalyticsPanel";
+import CitationsPanel from "./seo/CitationsPanel";
+import GapsPanel from "./seo/GapsPanel";
+import HealthPanel from "./seo/HealthPanel";
+import LinksOverview from "./seo/LinksOverview";
+import { linkWord } from "./seo/linkWords";
+import MentionsPanel from "./seo/MentionsPanel";
+import { ProspectTable, ProspectTiles } from "./seo/ProspectTable";
+import RefreshPanel from "./seo/RefreshPanel";
+import { CELL, some } from "./seo/SeoParts";
+import SitesPanel from "./seo/SitesPanel";
 const SEODashboardPage = lazyPanel(() => import("./SEODashboardPage"));
 // Pillar 3 V2 — real Google-map heat map overlay. Lazy so the Maps SDK only
 // loads when a user opens the Geo-Grid tab's Map view (not on every SEO page).
@@ -100,21 +106,6 @@ function isAdminUser() {
   } catch {
     return false;
   }
-}
-function fmt(n) {
-  return Number(n || 0).toLocaleString(undefined, {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  });
-}
-function fmtMoney(n) {
-  return (
-    "$" +
-    Number(n || 0).toLocaleString(undefined, {
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    })
-  );
 }
 function KpiCard({ label, value, sub, color }) {
   return (
@@ -912,849 +903,6 @@ function RankingsMonitorTab() {
   );
 }
 
-// lost_reason is stamped by the weekly scan only after a crawl of the source page
-// confirmed the link is gone; rows without one predate verified loss tracking.
-const LOST_REASON_LABEL = {
-  page_gone: "page gone (404/410)",
-  link_removed: "link removed",
-  unreachable: "site unreachable",
-};
-// Directory-listing audit states (server/services/seo/citation-auditor.js).
-// "fetch-blocked" = the page could not be read; it never means the listing is missing.
-const CITATION_STATES = [
-  ["verified", "Verified", "var(--waves-ring-quality)"],
-  ["mismatched", "Mismatched", "var(--waves-ring-alert)"],
-  ["fetch-blocked", "Fetch blocked", "var(--waves-ring-gold)"],
-  ["unverified", "Unverified", "var(--text-secondary)"],
-  ["missing", "Missing", "var(--text-primary)"],
-];
-const CITATION_BLOCK_REASON = {
-  no_listing_url: "No listing URL recorded",
-  challenge: "Bot challenge or captcha",
-  empty_or_js_only: "Page has no readable text (JS-only)",
-  no_nap_found: "No name or phone found on the page",
-  phone_not_found: "Name found, phone not shown",
-  non_html: "Not an HTML page",
-  blocked_host: "Address not allowed to be fetched",
-  truncated: "Page too large to read fully",
-  soft_404: "Page says it was not found",
-};
-function citationDetail(c) {
-  const d = c.status_detail || {};
-  if (c.status === "mismatched" && Array.isArray(d.mismatches))
-    return d.mismatches
-      .map(
-        (m) =>
-          `${m.field}: expected ${m.expected}, saw ${[].concat(m.seen ?? "nothing").join(" / ")}`
-      )
-      .join("; ");
-  if (d.reason === "phone_unconfirmed")
-    return `Name found, but none of the phones shown is ours (saw ${[].concat(d.seen ?? "none").join(", ")})`;
-  if (d.reason === "address_unconfirmed")
-    return `Name and phone match, but the address shown could not be confirmed (saw ${d.seen})`;
-  if (c.status === "fetch-blocked" || d.reason === "no_listing_url")
-    return (
-      CITATION_BLOCK_REASON[d.reason] ||
-      (/^http_/.test(d.reason || "") ? `HTTP ${d.reason.slice(5)}` : d.reason) ||
-      ""
-    );
-  return "";
-}
-function BacklinkStatsRow({ data }) {
-  return (
-  <>
-  {/* Stats */}
-  <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:10px]">
-    {" "}
-    <KpiCard label="Total links" value={data.total || 0} />{" "}
-    <KpiCard
-      label="Critical"
-      value={data.critical || 0}
-      color={"var(--waves-ring-alert)"}
-    />{" "}
-    <KpiCard label="Warning" value={data.warning || 0} color={"var(--waves-ring-gold)"} />{" "}
-    <KpiCard label="Clean" value={data.clean || 0} color={"var(--waves-ring-quality)"} />{" "}
-    <KpiCard
-      label="Citations"
-      value={data.citationStats?.total || 0}
-      sub={{
-        text: `${data.citationStats?.verified || 0} verified`,
-      }}
-    />{" "}
-  </div>
-  {/* Velocity KPIs */}
-  {data.velocity && (
-    <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:10px] [margin-top:10px]">
-      <KpiCard
-        label="New 7d"
-        value={`+${data.velocity.new_7d}`}
-        color={"var(--waves-ring-quality)"}
-      />
-      <KpiCard
-        label="Lost 7d"
-        value={
-          data.velocity.lost_7d > 0 ? `-${data.velocity.lost_7d}` : "0"
-        }
-        color={data.velocity.lost_7d > 0 ? "var(--waves-ring-alert)" : "var(--text-secondary)"}
-      />
-      <KpiCard
-        label="Net 7d"
-        value={
-          data.velocity.net_7d >= 0
-            ? `+${data.velocity.net_7d}`
-            : `${data.velocity.net_7d}`
-        }
-        color={
-          data.velocity.net_7d > 0
-            ? "var(--waves-ring-quality)"
-            : data.velocity.net_7d < 0
-              ? "var(--waves-ring-alert)"
-              : "var(--text-secondary)"
-        }
-      />
-      <KpiCard
-        label="Trend"
-        value={
-          data.velocity.trend === "growing"
-            ? "Growing"
-            : data.velocity.trend === "shrinking"
-              ? "Shrinking"
-              : "Flat"
-        }
-        color={
-          data.velocity.net_7d > 0
-            ? "var(--waves-ring-quality)"
-            : data.velocity.net_7d < 0
-              ? "var(--waves-ring-alert)"
-              : "var(--text-secondary)"
-        }
-      />
-    </div>
-  )}
-  </>
-  );
-}
-
-const TREND_BAR_MAX = 60;
-
-// Weekly backlink totals, oldest first (the API sends newest first). On a phone 12 numbers do not fit side by
-// side, so only the first and last week are written out.
-export function BacklinkTrend({ snapshots }) {
-  const weeks = [...snapshots].reverse().map((s) => ({
-    total: Number(s.total_backlinks) || 0,
-    day: formatETDateOnly(s.snapshot_date, { month: "short", day: "numeric", year: undefined }),
-  }));
-  const tallest = Math.max(1, ...weeks.map((w) => w.total));
-  return (
-    <UiCard className="p-6">
-      <div className="mb-3 text-ui-body font-medium text-ink-primary">Backlink trend</div>
-      <div className="flex items-end gap-1 sm:gap-2">
-        {weeks.map((w, i) => (
-          <div key={i} className="min-w-0 flex-1 text-center" title={`${w.day}: ${w.total.toLocaleString()} links`}>
-            <div className="hidden text-ui-body text-ink-secondary u-nums sm:block">{w.total.toLocaleString()}</div>
-            <div data-testid="backlink-bar" className="mt-1 rounded-xs"
-              style={{ height: Math.max(4, Math.round((w.total / tallest) * TREND_BAR_MAX)), background: "var(--waves-ocean)" }} />
-            <div className="mt-1 hidden whitespace-nowrap text-ui-body text-ink-secondary sm:block">{w.day}</div>
-          </div>
-        ))}
-      </div>
-      <div className="mt-2 flex justify-between gap-4 text-ui-body text-ink-secondary sm:hidden">
-        {[weeks[0], weeks[weeks.length - 1]].map((w, i) => (
-          <div key={i} className={i ? "text-right" : undefined}>
-            <div className="font-medium text-ink-primary u-nums">{w.total.toLocaleString()}</div>
-            {w.day}
-          </div>
-        ))}
-      </div>
-    </UiCard>
-  );
-}
-
-const SEV_COLOR = {
-  critical: "var(--waves-ring-alert)",
-  warning: "var(--waves-ring-gold)",
-  watch: "var(--text-secondary)",
-  clean: "var(--waves-ring-quality)",
-};
-function BacklinkOverviewPanel({ data }) {
-  return (
-    <>
-      {data.anchorDistribution && (
-        <Exhibit headline={linkTextHeadline(data.anchorDistribution)}>
-          <BarRows rows={linkTextRows(data.anchorDistribution)} />
-        </Exhibit>
-      )}
-      {(data.recentToxic || []).length > 0 && (
-        <UiCard className="p-6">
-          {" "}
-          <div className="text-ui-body font-medium text-alert-fg [margin-bottom:12px]">
-            Toxic links
-          </div>
-          {data.recentToxic.map((l, i) => (
-            <div
-              key={i}
-              style={{
-                borderLeft: `3px solid ${SEV_COLOR[l.severity]}`,
-              }}
-              className="[padding:8px_12px] bg-zinc-100 rounded-sm [margin-bottom:4px]"
-            >
-              {" "}
-              <div className="text-ui-body text-zinc-900">
-                {l.source_domain}
-              </div>{" "}
-              <div className="text-ui-body text-ink-secondary">
-                Anchor: "{l.anchor_text}" · Toxicity: {l.toxicity_score}/100
-              </div>{" "}
-            </div>
-          ))}
-        </UiCard>
-      )}
-      {(data.snapshots || []).length > 1 && <BacklinkTrend snapshots={data.snapshots} />}
-
-      {/* Recently Lost Links */}
-      {(data.recentlyLost || []).length > 0 && (
-        <UiCard className="p-6">
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Recently lost links
-          </div>
-          <div className="overflow-x-auto">
-            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-              <THead>
-                <TR>
-                  <TH>Source domain</TH>
-                  <TH className="text-right u-nums">DR</TH>
-                  <TH>Anchor</TH>
-                  <TH>Target</TH>
-                  <TH>Reason</TH>
-                  <TH>Lost</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {data.recentlyLost.map((l, i) => (
-                  <TR
-                    key={
-                      l.id ||
-                      `${l.source_domain || "lost"}-${l.target_url || i}`
-                    }
-                  >
-                    <TD className="u-nums">{l.source_domain}</TD>
-                    <TD data-label="DR" className="text-right u-nums">
-                      {l.domain_rating || "—"}
-                    </TD>
-                    <TD data-label="Anchor" className="[max-width:160px] overflow-hidden text-ellipsis whitespace-nowrap">
-                      {l.anchor_text || "—"}
-                    </TD>
-                    <TD data-label="Target" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
-                      {l.target_url || "—"}
-                    </TD>
-                    <TD data-label="Reason" className="u-nums">
-                      {LOST_REASON_LABEL[l.lost_reason] ||
-                        (l.lost_reason
-                          ? l.lost_reason
-                          : "unverified (legacy)")}
-                    </TD>
-                    <TD data-label="Lost" className="u-nums">
-                      {l.lost_at || l.updated_at
-                        ? formatETDate(l.lost_at || l.updated_at)
-                        : "—"}
-                    </TD>
-                  </TR>
-                ))}
-              </TBody>
-            </Table>
-          </div>
-        </UiCard>
-      )}
-    </>
-  );
-}
-
-function BacklinkGapsPanel({ data }) {
-  return (
-    <UiCard className="p-6">
-      {" "}
-      <div className="text-ui-body font-medium text-zinc-700 [margin-bottom:12px]">
-        Competitor gap opportunities ({(data.competitorGaps || []).length})
-        {data.newGapsSince7d > 0 && (
-          <span className="[margin-left:8px] [padding:2px_8px] rounded-sm text-ui-body font-medium text-zinc-900 [background:var(--waves-tint-success-bg)]">
-            {data.newGapsSince7d} new this week
-            {data.newHighValueGapsSince7d > 0
-              ? ` (${data.newHighValueGapsSince7d} high-value)`
-              : ""}
-          </span>
-        )}
-      </div>{" "}
-      {(
-        (data.competitorGaps || []).map((g, i) => (
-          <div
-            key={i}
-            className="[padding:8px_12px] bg-zinc-100 rounded-sm [margin-bottom:4px]"
-          >
-            {" "}
-            <div className="flex justify-between items-center">
-              {" "}
-              <div className="flex items-center [gap:6px]">
-                <span className="text-ui-body text-zinc-900 font-medium">
-                  {g.source_domain}
-                </span>
-                {g.created_at &&
-                  new Date(g.created_at) >=
-                    new Date(Date.now() - 7 * 86400000) && (
-                    <span className="[padding:1px_6px] rounded-xs text-ui-body font-medium text-zinc-900 [background:var(--waves-tint-success-bg)]">
-                      New
-                    </span>
-                  )}
-              </div>{" "}
-              <span className="text-ui-body text-ink-secondary">
-                DR: {g.source_domain_rating || "?"}
-              </span>{" "}
-            </div>{" "}
-            <div className="text-ui-body text-ink-secondary">
-              Links to: {g.competitor_domain} · Anchor: "
-              {(g.anchor_text || "").substring(0, 40)}"
-            </div>{" "}
-          </div>
-        ))
-      )}
-    </UiCard>
-  );
-}
-
-// The day of the newest answer on the page. While scans are off, the numbers stop there.
-const lastMeasured = (grid) => {
-  const newest = (grid || []).map((row) => String(row.check_date)).sort().pop();
-  const day = formatETDateOnly(newest, { month: "short", day: "numeric", year: "numeric" });
-  return day ? ` · last measured ${day}` : "";
-};
-function LlmHeaderCard({ llmDash, llmError, llmScanning, scanError, handleLlmScan, canRunSeoActions, onRetry }) {
-  return (
-    <UiCard className="p-6">
-      <div className="flex justify-between [gap:16px] flex-wrap">
-        <div>
-          <h3 className="text-[18px] font-medium text-zinc-900 [margin:0_0_8px]">
-            AI citations and mentions
-          </h3>
-          <p className="text-ui-body text-ink-secondary [margin:0px]">
-            {llmDash
-              ? `${llmDash.summary.queriesTracked} active queries observed across ${llmDash.summary.platforms.length} engines${lastMeasured(llmDash.grid)}`
-              : llmError
-                ? "Observations could not be loaded."
-                : "Loading observations…"}
-          </p>
-        </div>
-        {canRunSeoActions && (
-          <Button
-            onClick={handleLlmScan}
-            disabled={llmScanning}
-          >
-            {llmScanning ? "Scanning…" : "Scan"}
-          </Button>
-        )}
-      </div>
-      {scanError && <ActionFeedback error>{scanError}</ActionFeedback>}
-      {llmError && (
-        <Button
-          onClick={onRetry}
-          className="[margin-top:12px]"
-        >
-          Retry
-        </Button>
-      )}
-    </UiCard>
-  );
-}
-
-function LlmBenchmarkCard({ llmDash }) {
-  if (!(llmDash?.benchmark)) return null;
-  return (
-    <UiCard className="p-6">
-      <h3 className="text-ui-body text-zinc-900 font-medium [margin-top:0px]">
-        Fixed 40-question benchmark
-      </h3>
-      <div className="flex flex-wrap [gap:24px]">
-        <div>
-          <div className="text-ui-body text-ink-secondary">
-            Linked citation rate
-          </div>
-          <div className="text-[24px] text-zinc-900">
-            {aeoRate(llmDash.benchmark.citationRate)}
-          </div>
-        </div>
-        <div>
-          <div className="text-ui-body text-ink-secondary">
-            Brand mention rate
-          </div>
-          <div className="text-[24px] text-zinc-900">
-            {aeoRate(llmDash.benchmark.mentionRate)}
-          </div>
-        </div>
-        <div>
-          <div className="text-ui-body text-ink-secondary">
-            Recommended rate
-          </div>
-          <div className="text-[24px] text-zinc-900">
-            {aeoRate(llmDash.benchmark.recommendedRate)}
-          </div>
-        </div>
-        <div>
-          <div className="text-ui-body text-ink-secondary">
-            Questions observed
-          </div>
-          <div className="text-[24px] text-zinc-900">
-            {llmDash.benchmark.observedQuestions} /{" "}
-            {llmDash.benchmark.questions}
-          </div>
-        </div>
-      </div>
-      <p className="text-ui-body text-ink-secondary [line-height:1.6] [margin-bottom:0px]">
-        {llmDash.benchmark.activeQuestions} questions active ·{" "}
-        {llmDash.benchmark.measured} measured answers ·{" "}
-        {llmDash.benchmark.coverage?.expected ?? 0} question×engine pairs:{" "}
-        {llmDash.benchmark.coverage?.measured ?? 0} measured,{" "}
-        {llmDash.benchmark.coverage?.noAnswer ?? 0} no answer,{" "}
-        {llmDash.benchmark.coverage?.unresolved ?? 0} unresolved,{" "}
-        {llmDash.benchmark.coverage?.legacy ?? 0} legacy,{" "}
-        {llmDash.benchmark.coverage?.missing ?? 0} not yet observed.
-        {(llmDash.benchmark.rankMethods || []).includes("known_list_v1")
-          ? " Older answers were ranked against a fixed competitor list, so the recommended rate mixes both until they age out."
-          : ""}
-        {(llmDash.benchmark.rankMethods || []).includes("all_named_text_v2")
-          ? " Some ranks are read from the answer text, so they are never better than the true rank."
-          : ""}
-        {llmDash.benchmark.unclassified > 0
-          ? ` ${llmDash.benchmark.unclassified} mentioned answers with no sentiment reading are left out of the recommended rate.`
-          : ""}
-      </p>
-    </UiCard>
-  );
-}
-
-function LlmCitedPagesCard({ llmDash }) {
-  const pages = useSeoPages(llmDash?.citedPageRanking?.pages);
-  if (!(llmDash?.citedPageRanking)) return null;
-  return (
-    <UiCard className="p-6">
-      <h3 className="text-ui-body text-zinc-900 font-medium [margin-top:0px]">
-        Cited pages to win
-      </h3>
-      <p className="text-ui-body text-ink-secondary [margin-bottom:8px]">
-        Since {llmDash.citedPageRanking.since}
-      </p>
-      {(
-        pages.shown.map((p) => (
-          <div
-            key={p.key}
-            className="[padding:8px_0] border-b border-hairline border-zinc-200 text-ui-body"
-          >
-            <a
-              href={p.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-zinc-900 [overflow-wrap:anywhere]"
-            >
-              {p.rank}. {p.url}
-            </a>
-            <div className="text-ink-secondary">
-              {p.currentMisses > 0
-                ? `In ${p.currentMisses} current answer${p.currentMisses === 1 ? "" : "s"} without Waves (${p.missEngines.join(", ")})`
-                : p.tier === 2
-                  ? "Cited in current answers that name Waves"
-                  : p.currentCitations > 0
-                    ? "Cited in current answers, not to a who-to-hire question"
-                    : "Cited earlier in the window"}
-              {" · "}cited {p.citations}x · {p.category}
-              {p.subtype ? ` (${p.subtype.replace(/_/g, " ")})` : ""}
-            </div>
-            <div className="text-ink-secondary">
-              {p.questions
-                .slice(0, 3)
-                .map((q) => `${q.id ? `${q.id}: ` : ""}${q.query}`)
-                .join(" · ")}
-            </div>
-          </div>
-        ))
-      )}
-      <SeoLoad pages={pages} className="[margin-top:12px]" />
-      {llmDash.citedPageRanking.placements?.length > 0 && (
-        <>
-          <h4 className="text-ui-body text-zinc-900 font-medium [margin:16px_0_4px]">
-            Placements live on a cited page
-          </h4>
-          {llmDash.citedPageRanking.placements.map((r) => (
-            <div
-              key={r.prospectId}
-              className="[padding:8px_0] border-b border-hairline border-zinc-200 text-ui-body"
-            >
-              <div className="text-zinc-900">
-                {r.host} · live since {r.liveOn} ·{" "}
-                {PLACEMENT_VERDICT_LABEL[r.verdict] || r.verdict}
-              </div>
-              <div className="text-ink-secondary">
-                Waves named in {r.before.named}/{r.before.answers}{" "}
-                answers before, {r.after.named}/{r.after.answers} since
-                {r.after.citingPage > 0
-                  ? ` (${r.after.namedWhenCiting}/${r.after.citingPage} that cite the page)`
-                  : ""}
-              </div>
-            </div>
-          ))}
-        </>
-      )}
-    </UiCard>
-  );
-}
-
-function LlmCitedUrlHealthCard({ llmDash }) {
-  if (!(llmDash?.citedUrlHealth)) return null;
-  return (
-    <UiCard className="p-6">
-      <h3 className="text-ui-body text-zinc-900 font-medium [margin-top:0px]">
-        Owned page health
-      </h3>
-      <p className="text-ui-body text-ink-secondary [line-height:1.6] [margin-bottom:8px]">
-        {llmDash.citedUrlHealth.checked} of{" "}
-        {llmDash.citedUrlHealth.candidates ??
-          llmDash.citedUrlHealth.checked}{" "}
-        cited URLs checked
-        {llmDash.citedUrlHealth.lastCheckedOn
-          ? ` (last: ${llmDash.citedUrlHealth.lastCheckedOn})`
-          : ""}
-        , {llmDash.citedUrlHealth.bad} broken
-        {llmDash.citedUrlHealth.unchecked > 0
-          ? `, ${llmDash.citedUrlHealth.unchecked} not checked yet`
-          : ""}
-        .
-      </p>
-      {(
-        llmDash.citedUrlHealth.badUrls.map((b) => (
-          <div
-            key={b.url}
-            className="[padding:8px_0] border-b border-hairline border-zinc-200 text-ui-body"
-          >
-            <a
-              href={b.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-zinc-900 [overflow-wrap:anywhere]"
-            >
-              {b.url}
-            </a>
-            <div className="text-ink-secondary">
-              {b.verdict}
-              {b.finalUrl && b.finalUrl !== b.url
-                ? ` · final: ${b.finalUrl}`
-                : ""}{" "}
-              · cited {b.citationCount}x · checked{" "}
-              {b.lastCheckedOn}
-            </div>
-          </div>
-        ))
-      )}
-    </UiCard>
-  );
-}
-
-function LlmEntityCard({ llmDash }) {
-  if (!(llmDash?.entity)) return null;
-  return (
-    <UiCard className="p-6">
-      <h3 className="text-ui-body text-zinc-900 font-medium [margin-top:0px]">
-        Entity accuracy
-      </h3>
-      <div className="flex flex-wrap [gap:24px]">
-        <div>
-          <div className="text-ui-body text-ink-secondary">
-            Facts stated correctly
-          </div>
-          <div className="text-[24px] text-zinc-900">
-            {aeoRate(llmDash.entity.factAccuracy)}
-          </div>
-        </div>
-        <div>
-          <div className="text-ui-body text-ink-secondary">
-            Answers with a wrong claim
-          </div>
-          <div className="text-[24px] text-zinc-900">
-            {aeoRate(llmDash.entity.wrongClaimRate)}
-          </div>
-        </div>
-        <div>
-          <div className="text-ui-body text-ink-secondary">
-            Questions observed
-          </div>
-          <div className="text-[24px] text-zinc-900">
-            {llmDash.entity.observedQuestions} /{" "}
-            {llmDash.entity.questions}
-          </div>
-        </div>
-      </div>
-      <p className="text-ui-body text-ink-secondary [line-height:1.6] [margin-bottom:0px]">
-        {llmDash.entity.activeQuestions} questions active ·{" "}
-        {llmDash.entity.observed} answers scored against cohort{" "}
-        {llmDash.entity.version}.
-        {llmDash.entity.missingMostOften?.length > 0 && (
-          <>
-            {" "}
-            Missing most often:{" "}
-            {llmDash.entity.missingMostOften
-              .map((f) => `${f.label} (${f.count})`)
-              .join(", ")}
-            .
-          </>
-        )}
-        {llmDash.entity.wrongMostOften?.length > 0 && (
-          <>
-            {" "}
-            Wrong most often:{" "}
-            {llmDash.entity.wrongMostOften
-              .map((f) => `${f.label} (${f.count})`)
-              .join(", ")}
-            .
-          </>
-        )}
-      </p>
-    </UiCard>
-  );
-}
-
-function LlmPlatformRow({ llmDash, data }) {
-  const rivals = useSeoPages(llmDash?.competitors);
-  return (
-    <div className="flex [gap:12px] flex-wrap">
-      <UiCard className="p-6 [flex:1] [min-width:240px]">
-        <h3 className="text-ui-body font-medium text-zinc-900 [margin-top:0px]">
-          Linked Waves pages
-        </h3>
-        {(llmDash?.citedPages || []).map((c) => (
-          <div
-            key={c.url}
-            className="flex [gap:12px] justify-between [padding:6px_0] text-ui-body"
-          >
-            <a
-              href={c.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-zinc-900 [overflow-wrap:anywhere] [min-width:0px]"
-            >
-              {c.url}
-            </a>
-            <span className="text-ink-secondary">{c.count}</span>
-          </div>
-        ))}
-      </UiCard>
-      <UiCard className="p-6 [flex:1] [min-width:240px]">
-        <h3 className="text-ui-body font-medium text-zinc-900 [margin-top:0px]">
-          Competitors mentioned
-        </h3>
-        {rivals.shown.map((c) => (
-          <div
-            key={c.name}
-            className="flex [gap:12px] justify-between [padding:6px_0] text-ui-body text-zinc-900"
-          >
-            <span>{c.name}</span>
-            <span>{c.count}</span>
-          </div>
-        ))}
-        <SeoLoad pages={rivals} className="[margin-top:8px]" />
-      </UiCard>
-    </div>
-  );
-}
-
-function LlmRecentAnswersCard({ llmDash, data }) {
-  const answers = useSeoPages(llmDash?.grid);
-  return (
-    <UiCard className="p-6">
-      <h3 className="text-ui-body font-medium text-zinc-900 [margin-top:0px]">
-        Latest answer evidence
-      </h3>
-      {answers.shown.map((m) => (
-        <details
-          key={`${m.query}::${m.llm_platform}::${m.model_version}`}
-          className="[padding:12px_0] text-ui-body text-zinc-900 border-b border-hairline border-zinc-200"
-        >
-          <summary className="cursor-pointer [line-height:1.6]">
-            {m.benchmark_id && `${m.benchmark_id} · `}
-            {m.query}
-            <span className="block text-ink-secondary">
-              <SourceLabel kind={m.llm_platform}>
-                {aeoStatus(m)} · {m.llm_platform} · {m.model_version} ·{" "}
-                {String(m.check_date).slice(0, 10)}
-              </SourceLabel>
-            </span>
-          </summary>
-          <p className="whitespace-pre-wrap break-words [line-height:1.6]">
-            {m.response_raw || "No answer text returned."}
-          </p>
-          {m.waves_cited_urls.map((url) => (
-            <p key={url}>
-              <a
-                href={url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-zinc-900 [overflow-wrap:anywhere]"
-              >
-                {url}
-              </a>
-            </p>
-          ))}
-          {m.target_cited && (
-            <p className="text-ink-secondary">
-              The guide mapped to this benchmark question was linked.
-            </p>
-          )}
-        </details>
-      ))}
-      <SeoLoad pages={answers} className="[margin-top:12px]" />
-    </UiCard>
-  );
-}
-
-function LlmMentionsPanel({ data, llmDash, ...header }) {
-  return (
-    <div className="flex flex-col [gap:12px] [min-width:0px]">
-      <LlmHeaderCard llmDash={llmDash} {...header} />
-      <LlmBenchmarkCard llmDash={llmDash} />
-      <LlmCitedUrlHealthCard llmDash={llmDash} />
-      <LlmCitedPagesCard llmDash={llmDash} />
-      <AeoRateTable
-        label="Benchmark by engine and model"
-        rows={llmDash?.benchmark?.byPlatform || []}
-      />
-      <div className="grid [grid-template-columns:repeat(auto-fit,_minmax(min(100%,_320px),_1fr))] [gap:12px] [min-width:0px]">
-        <AeoRateTable
-          label="Benchmark by question type"
-          rows={llmDash?.benchmark?.byIntent || []}
-        />
-        <AeoRateTable
-          label="Benchmark by city"
-          rows={llmDash?.benchmark?.byCity || []}
-        />
-      </div>
-      <LlmEntityCard llmDash={llmDash} />
-      <EntityFactsTable
-        label="Entity accuracy by engine and model"
-        rows={llmDash?.entity?.byPlatform || []}
-      />
-      <EntityFactsTable
-        label="Entity accuracy by question"
-        rows={llmDash?.entity?.byQuestion || []}
-        first="Question"
-      />
-      <LlmPlatformRow llmDash={llmDash} data={data} />
-      <LlmRecentAnswersCard llmDash={llmDash} data={data} />
-      {/* History last and open: nothing waits behind a closed section. */}
-      <AeoRateTable label="All managed queries by engine" rows={llmDash?.byPlatform || []} />
-      <AeoRateTable label="Daily benchmark observations by engine and model" rows={llmDash?.trend || []} />
-    </div>
-  );
-}
-
-const CITATION_STATUS_COLOR = Object.fromEntries(
-  CITATION_STATES.map(([key, , color]) => [key, color])
-);
-const CITATION_STATUS_LABEL = Object.fromEntries(
-  CITATION_STATES.map(([key, label]) => [key, label])
-);
-
-// One citation row is edited at a time. The editor reads and writes only the existing
-// PUT /admin/seo/citations/:id; the list is reloaded from /admin/seo/backlinks after a save.
-function CitationEditor({ c, edit, setEdit, locations, saving, error, onSave }) {
-  return (
-    <div className="flex flex-col [gap:10px] [padding:0_0_12px]">
-      <div className="flex [gap:10px] items-center flex-wrap">
-        <Input
-          value={edit.listing_url}
-          onChange={(e) => setEdit({ ...edit, listing_url: e.target.value })}
-          placeholder="Listing URL"
-          aria-label="Listing URL"
-          className="[flex:1] [min-width:280px]"
-        />
-        <Select
-          className="!w-auto"
-          value={edit.location_id}
-          onChange={(e) => setEdit({ ...edit, location_id: e.target.value })}
-          title="Which office this listing should show"
-        >
-          <option value="">Any office</option>
-          {locations.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.name}
-            </option>
-          ))}
-        </Select>
-        <Button
-          disabled={saving}
-          onClick={() =>
-            onSave(c.id, {
-              listing_url: edit.listing_url,
-              location_id: edit.location_id,
-            })
-          }
-        >
-          {saving ? "Saving…" : "Save"}
-        </Button>
-      </div>
-      <div className="flex [gap:10px] items-center flex-wrap">
-        <Button
-          disabled={saving || c.status === "missing"}
-          onClick={() => onSave(c.id, { status: "missing" })}
-        >
-          Missing
-        </Button>
-        <Button
-          variant="ghost"
-          disabled={saving || c.status === "unverified"}
-          onClick={() => onSave(c.id, { status: "unverified" })}
-        >
-          Unverified
-        </Button>
-      </div>
-      {error && <div className="text-ui-body text-zinc-900">{error}</div>}
-    </div>
-  );
-}
-
-function CitationRow({ c, canEdit, editing, onToggle }) {
-  const color = CITATION_STATUS_COLOR[c.status] || "var(--text-secondary)";
-  const detail = citationDetail(c);
-  return (
-    <div className="flex flex-wrap justify-end items-center [gap:10px] [padding:8px_0]">
-      <div
-        style={{ background: color }}
-        className="[width:8px] [height:8px] rounded-sm shrink-0"
-      />
-      <div className="[flex:1] max-sm:[flex-basis:calc(100%-18px)] min-w-0 [overflow-wrap:anywhere] text-ui-body text-zinc-900">
-        {c.directory_name}
-        {detail && (
-          <div className="text-ui-body text-ink-secondary">{detail}</div>
-        )}
-      </div>
-      {c.listing_url && (
-        <a
-          href={c.listing_url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-ui-body text-zinc-900 [text-decoration:none]"
-        >
-          View
-        </a>
-      )}
-      <span
-        style={{ background: `color-mix(in srgb, ${color} 18%, transparent)`, color: "var(--text-primary)" }}
-        className="text-ui-body [padding:2px_8px] rounded-sm font-medium"
-      >
-        {CITATION_STATUS_LABEL[c.status] || c.status}
-      </span>
-      {canEdit && (
-        <Button variant={editing ? "ghost" : "primary"} onClick={onToggle}>
-          {editing ? <X size={20} role="img" aria-label="Close" /> : "Edit"}
-        </Button>
-      )}
-    </div>
-  );
-}
-
 // The citation editor's draft, pending save and error live in BacklinksTab (via this hook),
 // so switching sub-tabs mid-edit or mid-save loses none of them.
 function useCitationEditor(reload) {
@@ -1785,55 +933,6 @@ function useCitationEditor(reload) {
   return { edit, setEdit, saving, error, save, toggle };
 }
 
-// What the citation search reads: the directory, its audit state in words, and the listing address.
-const citationText = (c) => `${c.directory_name} ${CITATION_STATUS_LABEL[c.status] || c.status} ${c.listing_url || ""}`;
-function CitationsPanel({ data, canRunSeoActions, editor }) {
-  const { edit, setEdit, saving, error, save, toggle } = editor;
-  const stats = data.citationStats || {};
-  const search = useSeoSearch(data.citations, citationText);
-  return (
-    <UiCard className="p-6">
-      <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-        Directory citations ({stats.total || 0})
-      </div>
-      <div className="flex flex-wrap [gap:8px] [margin-bottom:12px]">
-        {CITATION_STATES.map(([key, label, color]) => (
-          <span
-            key={key}
-            style={{ background: `color-mix(in srgb, ${color} 18%, transparent)`, color: "var(--text-primary)" }}
-            className="text-ui-body [padding:2px_8px] rounded-sm font-medium"
-          >
-            {label} {stats[key] || 0}
-          </span>
-        ))}
-      </div>
-      <SeoSearchBox search={search} label="Search citations" none="No matching citations." className="[margin-bottom:8px]" />
-      {search.pages.shown.map((c, i) => (
-        <div key={c.id || i} className="border-b border-hairline border-zinc-200">
-          <CitationRow
-            c={c}
-            canEdit={canRunSeoActions}
-            editing={edit?.id === c.id}
-            onToggle={() => toggle(c)}
-          />
-          {edit?.id === c.id && (
-            <CitationEditor
-              c={c}
-              edit={edit}
-              setEdit={setEdit}
-              locations={data.citationLocations || []}
-              saving={saving}
-              error={error}
-              onSave={save}
-            />
-          )}
-        </div>
-      ))}
-      <SeoLoad pages={search.pages} className="[margin-top:12px]" />
-    </UiCard>
-  );
-}
-
 // The link scan answers these statuses on purpose (admin-seo-v2.js, POST /backlinks/scan).
 const SCAN_WORDS = {
   409: "A link scan is already running.",
@@ -1847,7 +946,6 @@ const readBacklinks = () =>
   });
 function BacklinksTab({ subTab }) {
   const read = useSeoKept("links", readBacklinks);
-  const { data } = read;
   const scan = useSeoAction(SCAN_WORDS);
   // Read the first time the LLM Mentions sub-tab is opened, and kept while the others are.
   const [askedMentions, setAskedMentions] = useState(false);
@@ -1870,185 +968,32 @@ function BacklinksTab({ subTab }) {
   // Outreach and Agent read their own lists.
   if (subTab === "prospects") return <LinkBuildingBoard canRun={canRunSeoActions} />;
   if (subTab === "agent") return <BacklinkAgentPanel />;
+  const onMentions = subTab === "llm";
+  const [press, job] = onMentions ? [handleLlmScan, llmScan] : [handleScan, scan];
   return (
-    <div className="flex flex-col [gap:16px]">
-      {subTab === "overview" && canRunSeoActions && (
-        <Button onClick={handleScan} disabled={scan.busy} className="self-end">
-          {scan.busy ? "Scanning..." : "Scan"}
+    <div className="flex flex-col gap-4">
+      {(onMentions || subTab === "overview") && canRunSeoActions && (
+        <Button onClick={press} disabled={job.busy} className="self-end">
+          {job.busy ? "Scanning…" : "Scan"}
         </Button>
       )}
-      {scan.error && <ActionFeedback error>{scan.error}</ActionFeedback>}
-      {data ? (
-        <SeoKept read={read} what="Backlinks">
-          {subTab === "overview" && <LinksOverview data={data} />}
-          {subTab === "citations" && (
-            <CitationsPanel
-              data={data}
-              canRunSeoActions={canRunSeoActions}
-              editor={citationEditor}
-            />
-          )}
-          {subTab === "gaps" && <BacklinkGapsPanel data={data} />}
-          {subTab === "llm" && (
-            <LlmMentionsPanel
-              data={data}
-              llmDash={mentions.data}
-              llmError={Boolean(mentions.error)}
-              llmScanning={llmScan.busy}
-              scanError={llmScan.error}
-              handleLlmScan={handleLlmScan}
-              canRunSeoActions={canRunSeoActions}
-              onRetry={mentions.reload}
-            />
-          )}
+      {job.error && <ActionFeedback error>{job.error}</ActionFeedback>}
+      {onMentions ? (
+        <SeoKept read={mentions} what="Mentions">
+          <MentionsPanel dash={mentions.data} onRetry={mentions.reload} />
         </SeoKept>
       ) : (
-        <SeoReadState read={read} what="Backlinks" />
+        <SeoKept read={read} what="Backlinks">
+          {subTab === "overview" && <LinksOverview data={read.data} />}
+          {subTab === "citations" && (
+            <CitationsPanel data={read.data} canRunSeoActions={canRunSeoActions} editor={citationEditor} />
+          )}
+          {subTab === "gaps" && <GapsPanel data={read.data} />}
+        </SeoKept>
       )}
     </div>
   );
 }
-// A scan that found nothing still leaves a snapshot.
-function LinksOverview({ data }) {
-  if (![data.total, data.snapshots].flat().some(Boolean))
-    return <UiCard className="p-8 text-center text-ink-secondary">No links scanned yet</UiCard>;
-  return (
-    <>
-      <BacklinkStatsRow data={data} />
-      <BacklinkOverviewPanel data={data} />
-    </>
-  );
-}
-function aeoRate(value) {
-  return typeof value === "number" ? `${value}%` : "Not measured";
-}
-function aeoStatus(row) {
-  if (row.measurement_version !== 2) return "Historical observation";
-  if (!row.answer_available) return "No answer";
-  if (!row.citations_complete) return "Unresolved source link";
-  if (row.waves_cited_urls.length) return "Linked citation";
-  return row.waves_mentioned ? "Mention only" : "No Waves mention or citation";
-}
-// Group rows read "engine · model" (daily rows put the date first); other groups have no logo.
-function EngineLabel({ children }) {
-  const kind = String(children).split(" · ").find((part) => sourceMark({ kind: part }));
-  return <SourceLabel kind={kind}>{children}</SourceLabel>;
-}
-
-function EntityFactsTable({ label, rows, first = "Group" }) {
-  const scored = rows.filter((row) => row.observed > 0);
-  return (
-    <UiCard className="p-6 [flex:1] [min-width:0px]">
-      <h3 className="text-ui-body font-medium text-zinc-900 [margin-top:0px]">
-        {label}
-      </h3>
-      {scored.length > 0 && (
-        <div className="overflow-x-auto">
-          <Table layout="records"
-            aria-label={label}
-            className="[width:100%] [min-width:520px] [border-collapse:collapse] text-ui-body text-zinc-900"
-          >
-            <THead>
-              <TR>
-                {[
-                  first,
-                  "Facts right",
-                  "Wrong claims",
-                  "Answers",
-                  "Missing most often",
-                ].map((title) => (
-                  <TH
-                    key={title}
-                    className="text-left font-medium [padding:8px] border-b border-hairline border-zinc-200"
-                  >
-                    {title}
-                  </TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {scored.map((row) => (
-                <TR key={row.key}>
-                  <TD className="[padding:8px] break-words"><EngineLabel>{row.key}</EngineLabel></TD>
-                  <TD data-label="Facts right" className="[padding:8px] whitespace-nowrap">
-                    {aeoRate(row.factAccuracy)}
-                  </TD>
-                  <TD data-label="Wrong claims" className="[padding:8px] whitespace-nowrap">
-                    {row.wrongClaims} of {row.observed}
-                  </TD>
-                  <TD data-label="Answers" className="[padding:8px]">{row.observed}</TD>
-                  <TD data-label="Missing most often" className="[padding:8px] text-ink-secondary">
-                    {(row.missingMostOften || [])
-                      .map((f) => f.label)
-                      .join(", ") || "None"}
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        </div>
-      )}
-    </UiCard>
-  );
-}
-// cited-pages.js recheckPlacements verdicts
-const PLACEMENT_VERDICT_LABEL = {
-  too_early: "too early to tell",
-  named_when_cited: "Waves now named where the page is cited",
-  page_not_cited_now: "engines no longer cite the page",
-  not_named_yet: "not named yet",
-};
-
-function AeoRateTable({ label, rows }) {
-  const pages = useSeoPages(rows);
-  return (
-    <UiCard className="p-6 [flex:1] [min-width:0px]">
-      <h3 className="text-ui-body font-medium text-zinc-900 [margin-top:0px]">
-        {label}
-      </h3>
-      {rows.length > 0 && (
-        <div className="overflow-x-auto">
-          <Table layout="records"
-            aria-label={label}
-            className="[width:100%] [min-width:440px] [border-collapse:collapse] text-ui-body text-zinc-900"
-          >
-            <THead>
-              <TR>
-                {["Group", "Linked", "Mentioned", "Answers", "Excluded"].map(
-                  (title) => (
-                    <TH
-                      key={title}
-                      className="text-left font-medium [padding:8px] border-b border-hairline border-zinc-200"
-                    >
-                      {title}
-                    </TH>
-                  ),
-                )}
-              </TR>
-            </THead>
-            <TBody>
-              {pages.shown.map((row) => (
-                <TR key={row.key}>
-                  <TD className="[padding:8px] break-words"><EngineLabel>{row.key}</EngineLabel></TD>
-                  <TD data-label="Linked" className="[padding:8px] whitespace-nowrap">
-                    {aeoRate(row.citationRate)}
-                  </TD>
-                  <TD data-label="Mentioned" className="[padding:8px] whitespace-nowrap">
-                    {aeoRate(row.mentionRate)}
-                  </TD>
-                  <TD data-label="Answers" className="[padding:8px]">{row.measured}</TD>
-                  <TD data-label="Excluded" className="[padding:8px]">{row.total - row.measured}</TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        </div>
-      )}
-      <SeoLoad pages={pages} className="[margin-top:12px]" />
-    </UiCard>
-  );
-}
-
 // =========================================================================
 // LINK BUILDING BOARD — outbound prospect pipeline (Backlink Manager M1)
 // =========================================================================
@@ -2096,20 +1041,6 @@ const PROSPECT_VIEWS = [
   }, // v2: owner decision / unactionable today
 ];
 
-// Outreach (M3b): link types whose prospects can be drafted + sent as one-to-one email.
-const OUTREACH_TYPES_UI = ["editorial", "resource", "guest_post", "haro"];
-const PROSPECT_STATUS_COLOR = {
-  prospect: "var(--text-secondary)",
-  contacted: "var(--waves-ring-gold)",
-  negotiating: "var(--waves-ring-gold)",
-  placed: "var(--text-primary)",
-  live: "var(--waves-ring-quality)",
-  indexed: "var(--waves-ring-quality)",
-  lost: "var(--waves-ring-alert)",
-  rejected: "var(--waves-ring-alert)",
-  awaiting_owner: "var(--waves-ring-gold)",
-  watching: "var(--text-secondary)",
-};
 // What the prospect search reads: the site, our page, the anchor, the link type and the stage.
 const prospectText = (p) =>
   `${p.target_domain} ${p.target_page || ""} ${p.anchor_text || p.anchor_planned || ""} ${p.link_type || ""} ${p.status}`;
@@ -2150,30 +1081,9 @@ function LinkBuildingBoard({ canRun }) {
     });
   };
   const items = search.pages.shown;
-  const inStage = (status) => stats.byStatus?.[status] || 0;
   return (
     <div className="flex flex-col [gap:14px]">
-      {/* KPIs */}
-      {stats && (
-        <div className="flex [gap:10px] flex-wrap">
-          {[
-            ["Prospects", stats.total],
-            ["Placed", inStage("placed")],
-            ["Live", inStage("live")],
-            ["Indexed", inStage("indexed")],
-            ["Lost", inStage("lost")],
-            ["Indexing rate", `${stats.indexingRate || 0}%`],
-          ].map(([label, val]) => (
-            <UiCard
-              key={label}
-              className="bg-white rounded-md [padding:10px_14px] [min-width:96px] border-hairline border-zinc-200"
-            >
-              <div className="text-[18px] font-medium text-zinc-900">{val}</div>
-              <div className="text-ui-body text-ink-secondary">{label}</div>
-            </UiCard>
-          ))}
-        </div>
-      )}
+      <ProspectTiles stats={stats} />
 
       {/* View filters + actions */}
       <div className="flex justify-between items-center flex-wrap [gap:8px]">
@@ -2231,7 +1141,7 @@ function LinkBuildingBoard({ canRun }) {
             className="[flex:1_1_220px]"
           />
           <Input
-            placeholder="Our target page (money page URL)" aria-label="Target page"
+            placeholder="Our page URL" aria-label="Target page"
             value={form.target_page}
             onChange={(e) =>
               setForm({
@@ -2272,7 +1182,7 @@ function LinkBuildingBoard({ canRun }) {
               "social",
             ].map((t) => (
               <option key={t} value={t}>
-                {t}
+                {linkWord(t)}
               </option>
             ))}
           </Select>
@@ -2288,7 +1198,7 @@ function LinkBuildingBoard({ canRun }) {
           >
             {["high", "medium", "low"].map((p) => (
               <option key={p} value={p}>
-                {p}
+                {linkWord(p)}
               </option>
             ))}
           </Select>
@@ -2309,127 +1219,7 @@ function LinkBuildingBoard({ canRun }) {
         ) : (
           <>
           <SeoSearchBox search={search} label="Search prospects" none="No matching prospects." />
-          <div className="overflow-x-auto">
-            <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
-              <THead>
-                <TR className="text-left text-ink-secondary border-b border-hairline border-zinc-200">
-                  {[
-                    "Target",
-                    "Our page",
-                    "Anchor",
-                    "Type",
-                    "Follow",
-                    "Indexed",
-                    "Status",
-                    "DR",
-                    "",
-                  ].map((h) => (
-                    <TH
-                      key={h}
-                      className="[padding:8px_10px] font-medium whitespace-nowrap"
-                    >
-                      {h}
-                    </TH>
-                  ))}
-                </TR>
-              </THead>
-              <TBody>
-                {items.map((p) => (
-                  <TR
-                    key={p.id}
-                    className="text-zinc-900 border-b border-hairline border-zinc-200"
-                  >
-                    <TD className="[padding:8px_10px] [max-width:200px] overflow-hidden text-ellipsis">
-                      {p.live_url ? (
-                        <a
-                          href={p.live_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-zinc-900"
-                        >
-                          {p.target_domain}
-                        </a>
-                      ) : (
-                        p.target_domain
-                      )}
-                    </TD>
-                    <TD data-label="Our page" className="[padding:8px_10px] [max-width:180px] overflow-hidden text-ellipsis text-ink-secondary">
-                      {(p.target_page || "").replace(/^https?:\/\/[^/]+/, "")}
-                    </TD>
-                    <TD data-label="Anchor" className="[padding:8px_10px]">
-                      {p.anchor_text || (
-                        <span className="text-ink-secondary">
-                          {p.anchor_planned || "—"}
-                        </span>
-                      )}
-                    </TD>
-                    <TD data-label="Type" className="[padding:8px_10px] text-ink-secondary">
-                      {p.link_type || "—"}
-                    </TD>
-                    <TD data-label="Follow" className="[padding:8px_10px]">
-                      {p.is_dofollow == null ? (
-                        "—"
-                      ) : p.is_dofollow ? (
-                        <span className="text-zinc-900">dofollow</span>
-                      ) : (
-                        <span className="text-zinc-700">nofollow</span>
-                      )}
-                    </TD>
-                    <TD data-label="Indexed" className="[padding:8px_10px]">
-                      <span
-                        style={{
-                          color:
-                            p.indexing_status === "indexed"
-                              ? "var(--waves-ring-quality)"
-                              : p.indexing_status === "not_checked"
-                                ? "var(--text-secondary)"
-                                : "var(--waves-ring-gold)",
-                        }}
-                      >
-                        {p.indexing_status === "not_checked"
-                          ? "—"
-                          : p.indexing_status}
-                      </span>
-                    </TD>
-                    <TD data-label="Status" className="[padding:8px_10px]">
-                      <span
-                        style={{
-                          color: PROSPECT_STATUS_COLOR[p.status] || "var(--text-secondary)",
-                        }}
-                        className="font-medium"
-                      >
-                        {p.status}
-                      </span>
-                    </TD>
-                    <TD data-label="DR" className="[padding:8px_10px] text-ink-secondary">
-                      {p.domain_rating ?? "—"}
-                    </TD>
-                    <TD className="[padding:8px_10px] whitespace-nowrap">
-                      {p.status === "prospect" &&
-                        OUTREACH_TYPES_UI.includes(p.link_type) && (
-                          <Button
-                            onClick={() => setDrafting(p)}
-                            className="[margin-right:6px]"
-                          >
-                            {p.outreach_status === "drafted"
-                              ? "Edit"
-                              : "Draft"}
-                          </Button>
-                        )}
-                      {p.live_url && (
-                        <Button
-                          onClick={() => recheck(p.id)}
-                          disabled={busy}
-                        >
-                          Recheck
-                        </Button>
-                      )}
-                    </TD>
-                  </TR>
-                ))}
-              </TBody>
-            </Table>
-          </div>
+          <ProspectTable rows={items} busy={busy} onDraft={setDrafting} onRecheck={recheck} />
           <SeoLoad pages={search.pages} />
           </>
         ))}
@@ -2667,19 +1457,11 @@ function OutreachApprovals({ canRun, onChange }) {
   return (
     <div className="flex flex-col [gap:14px]">
       <div className="flex [gap:12px] flex-wrap items-center">
-        <span
-          style={{
-            background: data.gateOn
-              ? "var(--waves-tint-success-bg)"
-              : "transparent",
-            color: data.gateOn ? "var(--waves-ring-quality)" : "var(--text-secondary)",
-          }}
-          className="text-ui-body [padding:4px_10px] rounded-sm"
-        >
+        <Badge tone={data.gateOn ? "strong" : "neutral"}>
           {data.gateOn
             ? "Outreach is on"
             : "Outreach is off: nothing sends"}
-        </span>
+        </Badge>
         {cap != null && (
           <span className="text-ui-body text-ink-secondary">
             Sent today (ET): {sentToday}/{cap}
@@ -2702,7 +1484,7 @@ function OutreachApprovals({ canRun, onChange }) {
 
       <div>
         <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:8px]">
-          Drafts awaiting approval ({drafts.length})
+          Drafts awaiting approval{drafts.length > 0 && ` (${drafts.length})`}
         </div>
         {(
           drafts.map((p) => (
@@ -2715,7 +1497,7 @@ function OutreachApprovals({ canRun, onChange }) {
                   <div className="text-ui-body text-zinc-900 font-medium">
                     {p.target_domain}{" "}
                     <span className="text-ink-secondary font-normal">
-                      · {p.link_type}
+                      · {linkWord(p.link_type)}
                     </span>
                   </div>
                   <div className="text-ui-body text-ink-secondary">
@@ -2918,6 +1700,18 @@ const REGISTRY_STATES = [
 ];
 const LANE_OWNED_STATES = ["ready_to_acquire", "acquiring", "acquired"];
 
+// What the last press above the registry did.
+function investigatorText(r) {
+  if (r.error) return r.error;
+  if (r.acquireAnyway) return r.text;
+  if (r.gated) return `The investigator is switched off (${r.selected} selected, nothing fetched)`;
+  if (r.dryRun) return `Preview: ${r.selected} selected, up to ${r.wouldFetch ?? 0} fetches and ${r.wouldCall ?? 0} model calls`;
+  if (r.skipped === "lease_held") return "Another investigator run already holds the lease, nothing new was started.";
+  if (r.skipped === "probe_failed") return "Could not check the investigator lease (database busy), nothing was started; try again.";
+  if (r.started) return "Investigator started in the background. Runs are serialized; refresh the table to see results.";
+  return `Investigated ${r.investigated}/${r.selected}: ${r.qualified} qualified, ${r.watching} watching, ${r.notReproducible} not reproducible, ${r.pathsWritten} paths written${r.failed?.length ? `, ${r.failed.length} failed` : ""}${r.skipped ? " (skipped: run already in progress)" : ""}`;
+}
+
 // refreshKey / onMutated: the registry card and the owner queue below it read the same domains — a mutation in
 // either (Acquire anyway parks cards; Reject / Watch hide them) bumps the shared key and both reload.
 function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
@@ -3080,7 +1874,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
     }
   };
   const bestPathLabel = (d) => {
-    if (!d.best_path) return "—";
+    if (!d.best_path) return null;
     const p = d.best_path;
     const cost =
       p.payment_required && p.estimated_cost_cents != null
@@ -3088,49 +1882,24 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
         : p.payment_required
           ? ` · paid (${p.currency})`
           : "";
-    return `${p.acquisition_type}${cost} · ${p.expected_rel}`;
+    return `${linkWord(p.acquisition_type)}${cost} · ${p.expected_rel}`;
   };
   return (
     <UiCard className="p-6">
       <div className="flex justify-between items-center [gap:8px] flex-wrap [margin-bottom:4px]">
         <div className="text-ui-body font-medium text-zinc-900">Registry</div>
         <div className="flex [gap:8px]">
-          <Button onClick={() => runInvestigator(true)} disabled={runBusy}>
-            Preview investigator
+          <Button onClick={() => runInvestigator(true)} disabled={runBusy} aria-label="Preview investigator">
+            Preview
           </Button>
           <Button onClick={() => runInvestigator(false)} disabled={runBusy}>
-            {runBusy ? "Working…" : "Run investigator"}
+            {runBusy ? "Working…" : "Investigate"}
           </Button>
         </div>
       </div>
       {runResult && (
-        <div
-          style={{
-            color: runResult.error
-              ? "var(--waves-ring-alert)"
-              : runResult.acquireAnyway
-                ? "var(--text-primary)"
-                : runResult.gated
-                  ? "var(--waves-ring-gold)"
-                  : "var(--waves-ring-quality)",
-          }}
-          className="[margin-bottom:8px] text-ui-body"
-        >
-          {runResult.error
-            ? runResult.error
-            : runResult.acquireAnyway
-              ? runResult.text
-              : runResult.gated
-                ? `The investigator is switched off (${runResult.selected} selected, nothing fetched)`
-                : runResult.dryRun
-                  ? `Preview: ${runResult.selected} selected, up to ${runResult.wouldFetch ?? 0} fetches and ${runResult.wouldCall ?? 0} model calls`
-                  : runResult.skipped === "lease_held"
-                    ? "Another investigator run already holds the lease, nothing new was started."
-                    : runResult.skipped === "probe_failed"
-                      ? "Could not check the investigator lease (database busy), nothing was started; try again."
-                      : runResult.started
-                        ? "Investigator started in the background. Runs are serialized; refresh the table to see results."
-                        : `Investigated ${runResult.investigated}/${runResult.selected}: ${runResult.qualified} qualified, ${runResult.watching} watching, ${runResult.notReproducible} not reproducible, ${runResult.pathsWritten} paths written${runResult.failed?.length ? `, ${runResult.failed.length} failed` : ""}${runResult.skipped ? " (skipped: run already in progress)" : ""}`}
+        <div className={`[margin-bottom:8px] text-ui-body ${runResult.error ? "text-alert-fg" : "text-zinc-900"}`}>
+          {investigatorText(runResult)}
         </div>
       )}
       <div className="flex [gap:8px] [margin-bottom:10px] flex-wrap">
@@ -3154,7 +1923,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
           <option value="">All states</option>
           {REGISTRY_STATES.map((s) => (
             <option key={s} value={s}>
-              {s.replace(/_/g, " ")}
+              {linkWord(s)}
             </option>
           ))}
         </Select>
@@ -3172,7 +1941,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
               <TH className="text-right u-nums">DR</TH>
               <TH className="text-right u-nums">Traffic</TH>
               <TH className="text-right u-nums">Spam</TH>
-              <TH className="text-right u-nums">Comp.</TH>
+              <TH className="text-right u-nums">Competitors</TH>
               <TH>Best path</TH>
               <TH className="text-right u-nums">Score</TH>
               <TH>State</TH>
@@ -3181,10 +1950,10 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
             </TR>
           </THead>
           <TBody>
-            {rows.length === 0 && (
+            {rows.length === 0 && !error && (
               <TR>
                 <TD colSpan={10} className="text-ink-secondary">
-                  {loading ? "Loading…" : "No registry rows match."}
+                  {loading ? "Loading…" : "No domains found"}
                 </TD>
               </TR>
             )}
@@ -3195,25 +1964,25 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
                   className="cursor-pointer"
                 >
                   <TD className="u-nums">{d.domain}</TD>
-                  <TD data-label="DR" className="text-right u-nums">
-                    {d.domain_rating ?? "—"}
+                  <TD data-label="DR" className={`text-right u-nums ${CELL}`}>
+                    {d.domain_rating}
                   </TD>
-                  <TD data-label="Traffic" className="text-right u-nums">
+                  <TD data-label="Traffic" className={`text-right u-nums ${CELL}`}>
                     {d.organic_traffic != null
                       ? Number(d.organic_traffic).toLocaleString()
-                      : "—"}
+                      : null}
                   </TD>
-                  <TD data-label="Spam" className="text-right u-nums">{d.spam_score ?? "—"}</TD>
-                  <TD data-label="Comp." className="text-right u-nums">
-                    {d.competitors_linked ?? 0}
+                  <TD data-label="Spam" className={`text-right u-nums ${CELL}`}>{d.spam_score}</TD>
+                  <TD data-label="Competitors" className={`text-right u-nums ${CELL}`}>
+                    {d.competitors_linked || null}
                   </TD>
-                  <TD data-label="Best path">{bestPathLabel(d)}</TD>
-                  <TD data-label="Score" className="text-right u-nums">{d.score ?? "—"}</TD>
+                  <TD data-label="Best path" className={CELL}>{bestPathLabel(d)}</TD>
+                  <TD data-label="Score" className={`text-right u-nums ${CELL}`}>{d.score}</TD>
                   <TD data-label="State">
-                    {d.agent_state.replace(/_/g, " ")}
-                    {d.discovery_priority === "owner_seed" ? " ★" : ""}
+                    {linkWord(d.agent_state)}
+                    {d.discovery_priority === "owner_seed" ? ", investigate first" : ""}
                   </TD>
-                  <TD data-label="Source">{d.source}</TD>
+                  <TD data-label="Source" className={CELL}>{linkWord(d.source)}</TD>
                   <TD className="whitespace-nowrap">
                     {!LANE_OWNED_STATES.includes(d.agent_state) && (
                       <span
@@ -3728,7 +2497,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
       <div className="flex items-center justify-between flex-wrap [gap:8px] [margin-bottom:6px]">
         <div className="text-ui-body font-medium text-zinc-900">
           Owner queue
-          {data
+          {cards.length > 0
             ? ` · ${cards.length} card${cards.length === 1 ? "" : "s"}`
             : ""}
         </div>
@@ -4495,15 +3264,6 @@ function useAgentLists() {
   const held = (list) => !read.known || !last.current.confirmed.includes(list);
   return { ...last.current, read, known: read.known, held, loadError, loadData, setPressError };
 }
-const QUEUE_STATUS_COLOR = {
-  pending: "var(--text-secondary)",
-  processing: "var(--text-primary)",
-  signup_complete: "var(--waves-ring-gold)",
-  verified: "var(--waves-ring-quality)",
-  failed: "var(--waves-ring-alert)",
-  skipped: "var(--text-secondary)",
-};
-
 function BacklinkAgentPanel() {
   const { stats, queue, profiles, targets, read, known, held, loadError, loadData, setPressError } = useAgentLists();
   const { ask, dialog } = useAdminDialogs();
@@ -4603,31 +3363,7 @@ function BacklinkAgentPanel() {
   return (
     <div className="flex flex-col [gap:16px]">
       {dialog}
-      {/* Stats */}
-      {stats?.total > 0 && <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:10px]">
-        {" "}
-        <KpiCard label="Total queued" value={stats.total} />{" "}
-        <KpiCard
-          label="Pending"
-          value={stats.pending}
-          color={"var(--text-secondary)"}
-        />{" "}
-        <KpiCard
-          label="Completed"
-          value={stats.completed}
-          color={"var(--waves-ring-gold)"}
-        />{" "}
-        <KpiCard
-          label="Verified"
-          value={stats.verified}
-          color={"var(--waves-ring-quality)"}
-        />{" "}
-        <KpiCard
-          label="Success rate"
-          value={`${stats.successRate}%`}
-          color={stats.successRate >= 50 ? "var(--waves-ring-quality)" : "var(--text-secondary)"}
-        />{" "}
-      </div>}
+      <AgentTiles stats={stats} />
       {/* Controls */}
       <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1">
         {" "}
@@ -4637,13 +3373,13 @@ function BacklinkAgentPanel() {
         >
           {processing
             ? "Processing..."
-            : `Process queue (${stats?.pending || 0})`}
+            : "Process queue"}
         </Button>{" "}
         <Button onClick={handlePoll}>
-          Check X targets
+          Check X
         </Button>{" "}
         <Button onClick={handleVerifyEmails}>
-          Verify emails
+          Check email
         </Button>{" "}
       </div>{" "}
       <div className="flex flex-col [gap:16px]">
@@ -4667,7 +3403,7 @@ function BacklinkAgentPanel() {
               placeholder="@username" aria-label="X username"
               className="[flex:1]"
             />{" "}
-            <Button onClick={handleAddTarget}>Add target</Button>{" "}
+            <Button onClick={handleAddTarget} aria-label="Add target">Add</Button>{" "}
           </div>
           <HoldUntilFresh noted held={held("targets")}>
           {targets.length > 0 && (
@@ -4683,12 +3419,7 @@ function BacklinkAgentPanel() {
                     <div className="text-ui-body text-zinc-900 font-medium overflow-hidden text-ellipsis whitespace-nowrap">
                       @{target.x_username}
                     </div>{" "}
-                    <div
-                      style={{
-                        color: target.is_active ? "var(--waves-ring-quality)" : "var(--text-secondary)",
-                      }}
-                      className="text-ui-body"
-                    >
+                    <div className="text-ui-body text-ink-secondary">
                       {[!target.is_active && "Off", target.last_polled_at && String(target.last_polled_at).slice(0, 10)].filter(Boolean).join(", ")}
                     </div>{" "}
                   </div>{" "}
@@ -4709,7 +3440,7 @@ function BacklinkAgentPanel() {
         <UiCard className="p-6">
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:4px]">
-            Add opportunities to the registry
+            Add to registry
           </div>{" "}
           <Textarea
             value={intakeText}
@@ -4732,10 +3463,10 @@ function BacklinkAgentPanel() {
                 Preview
               </Button>{" "}
               <Button
-                onClick={() => runIntake(false)}
+                onClick={() => runIntake(false)} aria-label="Add to registry"
                 disabled={intakeBusy || !intakeText.trim()}
               >
-                {intakeBusy ? "Working…" : "Add to registry"}
+                {intakeBusy ? "Working…" : "Add"}
               </Button>{" "}
             </div>
           </div>
@@ -4767,7 +3498,7 @@ function BacklinkAgentPanel() {
         <UiCard className="p-6">
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Add URLs
+            Add to queue
           </div>{" "}
           <Textarea
             value={urlInput}
@@ -4779,191 +3510,40 @@ function BacklinkAgentPanel() {
           <div className="flex justify-between items-center">
             {" "}
             <span className="text-ui-body text-ink-secondary">
-              {urlInput.split("\n").filter((u) => u.trim()).length} URLs
-              detected
+              {some(urlInput.split("\n").filter((u) => u.trim()).length, "URL")}
             </span>{" "}
-            <Button onClick={handleAddUrls}>Add to queue</Button>{" "}
+            <Button onClick={handleAddUrls} aria-label="Add to queue">Add</Button>{" "}
           </div>
           {addResult && (
             <div className="[margin-top:8px] text-ui-body text-zinc-900">
               Added {addResult.added}, skipped {addResult.skipped}
               {addResult.duplicates?.length > 0
-                ? ` (dupes: ${addResult.duplicates.join(", ")})`
+                ? ` (duplicates: ${addResult.duplicates.join(", ")})`
                 : ""}
             </div>
           )}
         </UiCard>
-        {/* Queue Table */}
-        <UiCard className="p-6">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Queue{read.data && ` (${queue.length})`}
-          </div>{" "}
-          {/* overflowX spelled explicitly (overflow-y alone computes x to auto
-              but never serializes "overflow-x: auto", so the index.css
-              scroll-shadow affordance selector would miss this wrapper). */}
-          <HoldUntilFresh held={held("queue")}>
-          {!read.data && <SeoReadState read={read} what="Queue" />}
-          <div className="[max-height:400px] overflow-y-auto overflow-x-auto">
-            {queue.length > 0 && (
-              <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
-                <THead>
-                  <TR className="border-b border-hairline border-zinc-200">
-                    <TH className="[padding:8px_10px] text-left text-ink-secondary text-ui-body">
-                      Domain
-                    </TH>
-                    <TH className="[padding:8px_10px] text-left text-ink-secondary text-ui-body">
-                      Source
-                    </TH>
-                    <TH className="[padding:8px_10px] text-left text-ink-secondary text-ui-body">
-                      Status
-                    </TH>
-                    <TH className="[padding:8px_10px] text-right text-ink-secondary text-ui-body">
-                      Actions
-                    </TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {queue.map((item) => (
-                    <TR
-                      key={item.id}
-                      className="border-b border-hairline border-zinc-200"
-                    >
-                      <TD className="[padding:8px_10px] text-zinc-900">
-                        <a
-                          href={item.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-zinc-900 [text-decoration:none]"
-                        >
-                          {item.domain}
-                        </a>
-                      </TD>
-                      <TD data-label="Source" className="[padding:8px_10px] text-ink-secondary">
-                        {item.source}
-                      </TD>
-                      <TD data-label="Status" className="[padding:8px_10px]">
-                        {" "}
-                        <span
-                          style={{
-                            background:
-                              `color-mix(in srgb, ${QUEUE_STATUS_COLOR[item.status] || "var(--text-secondary)"} 18%, transparent)`,
-                            color: "var(--text-primary)",
-                          }}
-                          className="text-ui-body font-medium [padding:2px_8px] rounded-sm"
-                        >
-                          {item.status}
-                        </span>
-                        {item.error_message && (
-                          <div className="text-ui-body text-alert-fg [margin-top:2px]">
-                            {item.error_message.substring(0, 60)}
-                          </div>
-                        )}
-                      </TD>
-                      <TD className="[padding:8px_10px] text-right">
-                        {(item.status === "failed" ||
-                          item.status === "skipped") && (
-                          <Button
-                            onClick={() => handleRetry(item.id)}
-                            className="[margin-right:4px]"
-                          >
-                            Retry
-                          </Button>
-                        )}
-                        {(item.status === "pending" ||
-                          item.status === "failed") && (
-                          <Button
-                            onClick={() => handleSkip(item.id)}
-                            variant="ghost"
-                          >
-                            Skip
-                          </Button>
-                        )}
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
-            )}
-          </div>{" "}
-          </HoldUntilFresh>
-        </UiCard>
-        {/* Profiles */}
-        {profiles.length > 0 && (
-          <UiCard className="p-6">
-            {" "}
-            <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-              Completed profiles ({profiles.length})
-            </div>{" "}
-            <div className="[max-height:300px] overflow-y-auto">
-              {profiles.map((p) => (
-                <div
-                  key={p.id}
-                  className="[padding:8px_0] flex justify-between items-center border-b border-hairline border-zinc-200"
-                >
-                  {" "}
-                  <div>
-                    {" "}
-                    <div className="text-ui-body text-zinc-900">
-                      {p.domain || p.site_url}
-                    </div>
-                    {p.profile_url && (
-                      <a
-                        href={p.profile_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-ui-body text-zinc-900 [text-decoration:none]"
-                      >
-                        View profile
-                      </a>
-                    )}
-                  </div>{" "}
-                  <span
-                    style={{
-                      background:
-                        p.queue_status === "verified"
-                          ? "var(--waves-tint-success-bg)"
-                          : "transparent",
-                      color:
-                        p.queue_status === "verified" ? "var(--waves-ring-quality)" : "var(--text-secondary)",
-                    }}
-                    className="text-ui-body font-medium [padding:2px_8px] rounded-sm"
-                  >
-                    {p.queue_status === "verified"
-                      ? "Verified"
-                      : "Unverified"}
-                  </span>{" "}
-                </div>
-              ))}
-            </div>{" "}
-          </UiCard>
-        )}
+        <AgentQueue queue={queue} read={read} held={held("queue")} onRetry={handleRetry} onSkip={handleSkip} />
+        <AgentProfiles profiles={profiles} />
       </div>{" "}
     </div>
   );
 }
-// Pillar 4 — Refresh Audit. Ranks published pages by refresh priority (age + QA
-// gap + decay) and queues a chosen page into the existing autonomous refresh
-// engine (opportunity_queue). Reuses content-qa + content-decay signals.
-function priorityColor(p) {
-  if (p >= 60) return "var(--waves-ring-alert)";
-  if (p >= 40) return "var(--waves-ring-gold)";
-  if (p >= 20) return "var(--text-primary)";
-  return "var(--text-secondary)";
+// Refresh ranks published pages by how much they need an update (age, quality score, falling traffic)
+// and queues a chosen page into the existing refresh engine (opportunity_queue).
+// What the server says about a page that already has a place in the queue, in staff words.
+const ALREADY = { pending: "Already queued", claimed: "Running", done: "Already done", pending_review: "In review" };
+// A lasting block (no search numbers, no matching service, not published) differs from a failure worth a Retry.
+function refusal(message) {
+  if (/search console|gsc/i.test(message)) return "no_gsc";
+  return /could not (map|determine)|not published|no resolvable url/i.test(message) ? "blocked" : "error";
 }
-const QUEUE_LABEL = { queued: "Queued ✓", queuing: "Queuing…", no_gsc: "No GSC data", blocked: "Can't queue", error: "Retry" };
-// A page that was not queued says why under its button: a phone has no hover for a tooltip.
-const QUEUE_REFUSED = ["no_gsc", "blocked", "error"];
-// What the Refresh search reads: the page's title and address, and why it is on the list.
-const refreshText = (c) => `${c.title || ""} ${c.url || c.slug || ""} ${(c.reasons || []).join(" ")}`;
 function RefreshAuditTab() {
   const load = () => adminFetch("/admin/seo/refresh-audit?limit=200");
   const read = useSeoRead(load);
   const data = read.data;
-  const search = useSeoSearch(data?.candidates, refreshText);
   const qa = useSeoAction();
-  const [enq, setEnq] = useState({}); // blogPostId -> 'queuing'|'queued'|'error'|'no_gsc'
-  const [enqErr, setEnqErr] = useState({}); // blogPostId -> why the page was not queued (shown under its button)
+  const [marks, setMarks] = useState({}); // blogPostId -> { state, why }: what became of a press of Queue
   // Queue and Score POST to requireAdmin routes — non-admins (tech/
   // CSR) can VIEW the ranking but would only get a 403, so hide the actions.
   const isAdmin = isAdminUser();
@@ -4972,195 +3552,32 @@ function RefreshAuditTab() {
   const runQaBatch = () =>
     qa.run(() => adminFetch("/admin/seo/qa/batch", { method: "POST", body: { limit: 100, publishedOnly: true } }).then(read.reload));
   const queueRefresh = async (c) => {
-    setEnq((s) => ({
-      ...s,
-      [c.blogPostId]: "queuing",
-    }));
+    const mark = (state, why) => setMarks((m) => ({ ...m, [c.blogPostId]: { state, why } }));
+    mark("queuing");
     try {
       const r = await adminFetch("/admin/seo/refresh-audit/enqueue", {
         method: "POST",
         body: { blogPostId: c.blogPostId },
       });
-      if (r && r.queued === false) {
-        // Page already has a claimed/done/in-review opportunity — the upsert
-        // preserved it, so this wasn't (re)queued. Show the real state.
-        const label =
-          {
-            pending: "Already queued",
-            claimed: "Running",
-            done: "Already done",
-            pending_review: "In review",
-          }[r.status] || `Already ${r.status}`;
-        setEnq((s) => ({
-          ...s,
-          [c.blogPostId]: "already",
-        }));
-        setEnqErr((s) => ({
-          ...s,
-          [c.blogPostId]: label,
-        }));
-      } else {
-        setEnq((s) => ({
-          ...s,
-          [c.blogPostId]: "queued",
-        }));
-      }
+      // queued: false = the page already has a claimed, done or in-review place, which the server kept.
+      if (r && r.queued === false) mark("already", ALREADY[r.status] || `Already ${r.status}`);
+      else mark("queued");
     } catch (e) {
-      // Distinguish permanent blocks (no GSC signal, unmappable service, not
-      // published) from a transient failure (which offers Retry).
-      const msg = e?.message || "Enqueue failed";
-      const noGsc = /search console|gsc/i.test(msg);
-      const blocked =
-        /could not (map|determine)|not published|no resolvable url/i.test(msg);
-      setEnq((s) => ({
-        ...s,
-        [c.blogPostId]: noGsc ? "no_gsc" : blocked ? "blocked" : "error",
-      }));
-      setEnqErr((s) => ({
-        ...s,
-        [c.blogPostId]: msg,
-      }));
+      const why = e?.message || "Enqueue failed";
+      mark(refusal(why), why);
     }
   };
   if (!data?.summary) return <SeoReadState read={read} what="Refresh audit" />;
-  const s = data.summary;
-  const candidates = data.candidates || [];
-  const gradeColor = {
-    A: "var(--waves-ring-quality)",
-    B: "var(--text-primary)",
-    C: "var(--waves-ring-gold)",
-    D: "var(--text-primary)",
-    F: "var(--waves-ring-alert)",
-  };
   return (
-    <div className="flex flex-col [gap:16px]">
-      <div className="flex justify-end empty:hidden">
-        {isAdmin && (
-          <Button
-            onClick={runQaBatch}
-            disabled={qa.busy}
-            title="Score up to 100 unscored pages with the Content QA gate, then re-rank"
-            className="whitespace-nowrap max-sm:w-full"
-          >
-            {qa.busy ? "Scoring…" : "Score"}
-          </Button>
-        )}
-      </div>
+    <div className="flex flex-col gap-4">
+      {isAdmin && (
+        <Button onClick={runQaBatch} disabled={qa.busy} title="Score up to 100 pages that have no quality score, then sort the list again" className="self-end max-sm:w-full">
+          {qa.busy ? "Scoring…" : "Score"}
+        </Button>
+      )}
       {qa.error && <ActionFeedback error>{qa.error}</ActionFeedback>}
       <SeoRefreshFailed read={read} what="Refresh audit" />
-
-      {s.totalPublished > 0 ? <><div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:12px]">
-        <KpiCard label="Published" value={fmt(s.totalPublished)} />
-        <KpiCard
-          label="High priority"
-          value={fmt(s.highPriority)}
-          color={s.highPriority ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
-        />
-        <KpiCard
-          label="Stale 180d+"
-          value={fmt(s.stale)}
-          color={s.stale ? "var(--waves-ring-gold)" : "var(--waves-ring-quality)"}
-        />
-        <KpiCard
-          label="Falling traffic"
-          value={fmt(s.withDecay)}
-          color={s.withDecay ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
-        />
-        <KpiCard
-          label="Not scored"
-          value={fmt(s.unscored)}
-          color={s.unscored ? "var(--waves-ring-gold)" : "var(--waves-ring-quality)"}
-        />
-      </div>
-
-      <UiCard className="p-6">
-        <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-          Refresh candidates
-        </div>
-        <SeoSearchBox search={search} label="Search pages" none="No matching pages." className="[margin-bottom:12px]" />
-        {candidates.length > 0 && (
-          <div className="overflow-x-auto">
-            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-              <THead>
-                <TR>
-                  <TH className="text-right u-nums">Priority</TH>
-                  <TH>Page</TH>
-                  <TH className="text-right u-nums">Age</TH>
-                  <TH>QA</TH>
-                  <TH className="text-right u-nums">Decay</TH>
-                  <TH>Why</TH>
-                  {isAdmin && <TH>Action</TH>}
-                </TR>
-              </THead>
-              <TBody>
-                {search.pages.shown.map((c) => {
-                  const st = enq[c.blogPostId];
-                  return (
-                    <TR key={c.blogPostId}>
-                      <TD data-label="Priority"
-                        style={{
-                          color: priorityColor(c.priority),
-                        }}
-                        className="text-right u-nums font-medium"
-                      >
-                        {c.priority}
-                      </TD>
-                      <TD data-label="Page"
-                        title={c.url || c.title}
-                        className="[max-width:360px] overflow-hidden text-ellipsis whitespace-nowrap"
-                      >
-                        {c.title || c.url || c.slug}
-                      </TD>
-                      <TD data-label="Age" className="text-right u-nums">
-                        {c.ageDays != null ? `${c.ageDays}d` : "—"}
-                      </TD>
-                      <TD data-label="QA"
-                        style={{
-                          color: gradeColor[c.qaGrade] || "var(--text-secondary)",
-                        }}
-                      >
-                        {c.qaGrade ? `${c.qaGrade} (${c.qaScore})` : "—"}
-                      </TD>
-                      <TD data-label="Decay"
-                        style={{
-                          color: c.decayPct != null ? "var(--waves-ring-alert)" : "var(--text-secondary)",
-                        }}
-                        className="text-right u-nums"
-                      >
-                        {c.decayPct != null ? `${c.decayPct}%` : "—"}
-                      </TD>
-                      <TD data-label="Why" className="text-ui-body text-ink-secondary [max-width:240px]">
-                        {(c.reasons || []).join(" · ") || "—"}
-                      </TD>
-                      {isAdmin && (
-                        <TD data-label="Action" className="u-nums">
-                          <Button
-                            onClick={() => queueRefresh(c)}
-                            disabled={[
-                              "queuing",
-                              "queued",
-                              "no_gsc",
-                              "blocked",
-                              "already",
-                            ].includes(st)}
-                            className="whitespace-nowrap"
-                          >
-                            {st === "already" ? enqErr[c.blogPostId] : QUEUE_LABEL[st] || "Queue"}
-                          </Button>
-                          {QUEUE_REFUSED.includes(st) && (
-                            <div className="text-ui-body text-ink-secondary [white-space:normal]">{enqErr[c.blogPostId]}</div>
-                          )}
-                        </TD>
-                      )}
-                    </TR>
-                  );
-                })}
-              </TBody>
-            </Table>
-          </div>
-        )}
-        <SeoLoad pages={search.pages} className="[margin-top:12px]" />
-      </UiCard></> : <UiCard className="p-8 text-center text-ink-secondary">No published pages yet</UiCard>}
+      <RefreshPanel data={data} marks={marks} onQueue={isAdmin ? queueRefresh : undefined} />
     </div>
   );
 }
@@ -5179,197 +3596,10 @@ function SeoPeriods({ choices, days, onPick }) {
 function BySiteTab() {
   const [days, setDays] = useState(30);
   const read = useSeoKept("sites", () => adminFetch(`/admin/seo/site-rollup?days=${days}`), days);
-  const { data } = read;
-  const periods = <SeoPeriods choices={[7, 30, 90]} days={days} onPick={setDays} />;
-  if (!data)
-    return (
-      <div className="flex flex-col [gap:16px]">
-        {periods}
-        <SeoReadState read={read} what="Site rollup" />
-      </div>
-    );
-  const t = data.totals || {};
-  const sites = data.sites || [];
-  const nonSite = data.nonSiteLines || [];
-  const other = data.otherSources || [];
-  const un = data.unattributed || {};
-  const num = (v) => Number(v || 0).toLocaleString();
-  const cell = (v) => (v ? num(v) : "—");
-  const hubChip = (
-    <span
-      style={{
-        background: "var(--surface-hover)",
-      }}
-      className="text-ui-body [padding:1px_5px] rounded-xs text-zinc-900 [margin-left:6px]"
-    >
-      Hub
-    </span>
-  );
   return (
-    <div className="flex flex-col [gap:16px]">
-      {periods}
-      <SeoKept read={read} what="Site rollup">
-      <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:12px]">
-        <KpiCard
-          label="Inbound calls"
-          value={num(t.calls)}
-          sub={{
-            text: `${num(t.missedCalls)} missed`,
-            color: t.missedCalls > 0 ? "var(--waves-ring-gold)" : undefined,
-          }}
-        />
-        <KpiCard
-          label="Leads"
-          value={num(t.leads)}
-          sub={{
-            text: `${num(t.won)} won`,
-            color: "var(--waves-ring-quality)",
-          }}
-        />
-        <KpiCard label="Calls from sites" value={num(t.siteCalls)} />
-        <KpiCard label="Leads from sites" value={num(t.siteLeads)} />
-      </div>
-      <UiCard className="p-6">
-        <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-          Calls + leads by site
-        </div>
-        <div className="overflow-x-auto">
-          <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-            <THead>
-              <TR>
-                <TH>Site</TH>
-                <TH>Service</TH>
-                <TH className="text-right u-nums">Calls</TH>
-                <TH className="text-right u-nums">Missed</TH>
-                <TH className="text-right u-nums">Form leads</TH>
-                <TH className="text-right u-nums">Call leads</TH>
-                <TH className="text-right u-nums">Leads</TH>
-                <TH className="text-right u-nums">Won</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {sites.map((s) => (
-                <TR key={s.domain}>
-                  <TD>
-                    {s.domain}
-                    {s.kind === "hub" && hubChip}
-                  </TD>
-                  <TD data-label="Service" className="text-ink-secondary">{s.lane}</TD>
-                  <TD data-label="Calls" className="text-right u-nums">{cell(s.calls)}</TD>
-                  <TD data-label="Missed"
-                    style={{
-                      color: s.missedCalls ? "var(--waves-ring-gold)" : "var(--text-primary)",
-                    }}
-                    className="text-right u-nums"
-                  >
-                    {cell(s.missedCalls)}
-                  </TD>
-                  <TD data-label="Form leads" className="text-right u-nums">{cell(s.formLeads)}</TD>
-                  <TD data-label="Call leads" className="text-right u-nums">{cell(s.callLeads)}</TD>
-                  <TD data-label="Leads" className="text-right u-nums">{cell(s.leads)}</TD>
-                  <TD data-label="Won"
-                    style={{
-                      color: s.won ? "var(--waves-ring-quality)" : "var(--text-primary)",
-                    }}
-                    className="text-right u-nums"
-                  >
-                    {cell(s.won)}
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        </div>
-      </UiCard>
-      {(nonSite.length > 0 || other.length > 0 || un.leads > 0) && (
-        <div className="seo-kpi-grid-3 grid max-sm:!grid-cols-1 [grid-template-columns:1fr_1fr] [gap:12px] [align-items:start]">
-          {nonSite.length > 0 && (
-            <UiCard className="p-6">
-              <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-                Other lines
-              </div>
-              <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse]">
-                  <THead>
-                    <TR>
-                      <TH>Line</TH>
-                      <TH className="text-right u-nums">Calls</TH>
-                      <TH className="text-right u-nums">Missed</TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {nonSite.map((l) => (
-                      <TR key={l.label}>
-                        <TD>{l.label}</TD>
-                        <TD className="text-right u-nums">{cell(l.calls)}</TD>
-                        <TD
-                          style={{
-                            color: l.missedCalls ? "var(--waves-ring-gold)" : "var(--text-primary)",
-                          }}
-                          className="text-right u-nums"
-                        >
-                          {cell(l.missedCalls)}
-                        </TD>
-                      </TR>
-                    ))}
-                  </TBody>
-                </Table>
-              </div>
-            </UiCard>
-          )}
-          {(other.length > 0 || un.leads > 0) && (
-            <UiCard className="p-6">
-              <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-                Other lead sources
-              </div>
-              <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse]">
-                  <THead>
-                    <TR>
-                      <TH>Source</TH>
-                      <TH className="text-right u-nums">Leads</TH>
-                      <TH className="text-right u-nums">Won</TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {other.map((s) => (
-                      <TR key={s.name}>
-                        <TD>{s.name}</TD>
-                        <TD className="text-right u-nums">{cell(s.leads)}</TD>
-                        <TD
-                          style={{
-                            color: s.won ? "var(--waves-ring-quality)" : "var(--text-primary)",
-                          }}
-                          className="text-right u-nums"
-                        >
-                          {cell(s.won)}
-                        </TD>
-                      </TR>
-                    ))}
-                    {un.leads > 0 && (
-                      <TR>
-                        <TD className="text-ink-secondary">
-                          No source attributed
-                        </TD>
-                        <TD className="text-right u-nums">{cell(un.leads)}</TD>
-                        <TD
-                          style={{
-                            color: un.won ? "var(--waves-ring-quality)" : "var(--text-primary)",
-                          }}
-                          className="text-right u-nums"
-                        >
-                          {cell(un.won)}
-                        </TD>
-                      </TR>
-                    )}
-                  </TBody>
-                </Table>
-              </div>
-            </UiCard>
-          )}
-        </div>
-      )}
-      </SeoKept>
+    <div className="flex flex-col gap-4">
+      <SeoPeriods choices={[7, 30, 90]} days={days} onPick={setDays} />
+      <SeoKept read={read} what="Sites">{read.data && <SitesPanel data={read.data} />}</SeoKept>
     </div>
   );
 }
@@ -5388,930 +3618,41 @@ async function readAnalytics(days) {
   return { overview, traffic, pages, localPerformance, dataManager, visits };
 }
 function AnalyticsTab() {
-  const [dataManagerBusy, setDataManagerBusy] = useState(null);
-  const [dataManagerResult, setDataManagerResult] = useState(null);
+  const [upload, setUpload] = useState({ busy: null, result: null }); // the conversion type being tested, and what the last test said
   const [days, setDays] = useState(30);
   const read = useSeoKept("analytics", () => readAnalytics(days), days);
-  const periods = <SeoPeriods choices={[7, 14, 28, 30, 90]} days={days} onPick={setDays} />;
-  if (!read.data)
-    return (
-      <div className="flex flex-col [gap:16px]">
-        {periods}
-        <SeoReadState read={read} what="Analytics" />
-      </div>
-    );
-  const { overview, traffic, pages, localPerformance, dataManager, visits } = read.data;
-  const totals = overview?.totals || overview?.data || {};
-  const data = {
-    sessions: totals.sessions,
-    users: totals.users,
-    newUsers: totals.newUsers,
-    bounceRate: totals.bounceRate,
-    avgSessionDuration: totals.avgSessionDuration,
-    pageviewsPerSession:
-      totals.pageviewsPerSession ||
-      (totals.sessions ? totals.pageviews / totals.sessions : null),
-  };
-  const sources = traffic?.data || [];
-  const topPages = pages?.data || [];
-  const local = localPerformance || {};
-  const blended = local.blended || {};
-  const localGbp = blended.gbp || {};
-  const localGa4 = blended.ga4Website || {};
-  const localCrm = blended.crm || {};
-  const readiness = blended.dataManagerReadiness || {};
-  const dm = dataManager || {};
-  const dmConversions = dm.conversions || {};
-  const dmQualified = dmConversions.qualified_lead || {};
-  const dmCompleted = dmConversions.completed_job_revenue || {};
-  const profiles = Array.isArray(local.profiles) ? local.profiles : [];
-  const setupLinks = Array.isArray(local.setup?.utmWebsiteLinks)
-    ? local.setup.utmWebsiteLinks
-    : [];
-  const localWarnings = Array.isArray(local.warnings) ? local.warnings : [];
-  const dataManagerWarnings = Array.isArray(dm.warnings) ? dm.warnings : [];
-  const analyticsNotices = [
-    ...(overview?.configured === false
-      ? [
-          {
-            title: "Google Analytics access",
-            message:
-              "Google Analytics is not connected.",
-          },
-        ]
-      : []),
-    ...(overview?.configured !== false && overview?.error
-      ? [
-          {
-            title: "Google Analytics access",
-            message: overview.error,
-          },
-        ]
-      : []),
-    ...localWarnings.map((warning) => ({
-      title: "Local performance data",
-      message: `${warning?.source || "source"}: ${warning?.message || "Unavailable"}`,
-    })),
-    ...(dm.error
-      ? [
-          {
-            title: "Google Ads Data Manager",
-            message: dm.error,
-          },
-        ]
-      : []),
-    ...dataManagerWarnings.map((warning) => ({
-      title: "Google Ads Data Manager",
-      message: `${warning?.source || "source"}: ${warning?.message || "Unavailable"}`,
-    })),
-  ];
-  const fmt = (v) => (v != null ? Number(v).toLocaleString() : "—");
-  const money = (v) => (v != null ? fmtMoney(v) : "—");
-  const pct = (v) => (v != null ? `${(Number(v) * 100).toFixed(1)}%` : "—");
-  const dur = (v) => {
-    if (!v) return "—";
-    const s = Math.round(Number(v));
-    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-  };
   const validateDataManager = (conversionType) => {
-    setDataManagerBusy(conversionType);
-    setDataManagerResult(null);
+    setUpload({ busy: conversionType, result: null });
     adminPost("/admin/analytics/data-manager/upload", {
       conversionType,
       period: days,
       limit: 100,
       validateOnly: true,
     })
-      .then((result) => setDataManagerResult(result))
-      .catch((e) =>
-        setDataManagerResult({
-          synced: false,
-          conversionType,
-          error: e.message,
-        }),
-      )
-      .finally(() => setDataManagerBusy(null));
+      .catch((e) => ({ synced: false, error: e.message }))
+      .then((result) => setUpload({ busy: null, result: { ...result, conversionType } }));
   };
-  const dmStatus = (config) => {
-    if (config?.configured)
-      return dm.liveUploadsAllowed ? "Live-ready" : "Validate-only";
-    if (config?.missing?.length) return "Needs setup";
-    return "Checking";
-  };
-  const dmTone = (config) => (config?.configured ? "var(--waves-ring-quality)" : "var(--text-secondary)");
-  const dmMetric = (config, key) => fmt(config?.candidates?.[key] || 0);
-  const dmResultText = dataManagerResult
-    ? `${dataManagerResult.conversionType === "qualified_lead" ? "Qualified lead" : "Completed revenue"}: ${dataManagerResult.synced ? `${fmt(dataManagerResult.sent || 0)} event${Number(dataManagerResult.sent || 0) === 1 ? "" : "s"} validated` : dataManagerResult.error || "Validation failed"}`
-    : null;
   return (
-    <div className="flex flex-col [gap:16px]">
-      {periods}
+    <div className="flex flex-col gap-4">
+      <SeoPeriods choices={[7, 14, 28, 30, 90]} days={days} onPick={setDays} />
       <SeoKept read={read} what="Analytics">
-      {analyticsNotices.length > 0 && (
-        <UiCard className="[padding:16px] text-zinc-700">
-          <div className="text-ui-body font-medium text-zinc-900">
-            Analytics data notices
-          </div>
-          <div className="flex flex-col [gap:6px] [margin-top:8px]">
-            {analyticsNotices.map((notice, idx) => (
-              <div
-                key={`${notice.title}-${idx}`}
-                className="text-ui-body text-ink-secondary [line-height:1.5]"
-              >
-                <strong className="text-zinc-900">{notice.title}:</strong>{" "}
-                {notice.message}
-              </div>
-            ))}
-          </div>
-        </UiCard>
-      )}
-      {profiles.length > 0 && (
-        <>
-          <div className="seo-kpi-grid-3 grid max-sm:!grid-cols-1 [grid-template-columns:repeat(4,_1fr)] [gap:12px]">
-            <KpiCard
-              label="GBP interactions"
-              value={fmt(localGbp.interactions)}
-              sub={{
-                text: `${fmt(localGbp.calls)} calls · ${fmt(localGbp.directionRequests)} directions`,
-              }}
-            />
-            <KpiCard
-              label="GBP website clicks"
-              value={fmt(localGbp.websiteClicks)}
-              sub={{
-                text: "4-profile blended total",
-              }}
-            />
-            <KpiCard
-              label="GBP UTM sessions"
-              value={fmt(localGa4.sessions)}
-              sub={{
-                text: `${fmt(localGa4.conversions)} GA4 key events`,
-              }}
-            />
-            <KpiCard
-              label="GBP CRM revenue"
-              value={money(localCrm.acceptedEstimateRevenue)}
-              sub={{
-                text: `${fmt(localCrm.leads)} leads · ${fmt(localCrm.bookedJobs)} booked`,
-              }}
-            />
-          </div>
-          <UiCard className="p-6">
-            <div className="flex justify-between [gap:16px] items-start [margin-bottom:12px]">
-              <div className="text-ui-body font-medium text-zinc-900">
-                Local performance by profile
-              </div>
-              <div className="text-ui-body text-ink-secondary">
-                {fmt(readiness.eligible)}/{fmt(readiness.leads)} upload-ready
-                leads
-              </div>
-            </div>
-            <div className="overflow-x-auto">
-              <Table layout="records" className="[width:100%] [border-collapse:collapse] [min-width:860px]">
-                <THead>
-                  <TR>
-                    <TH>Profile</TH>
-                    <TH className="text-right u-nums">GBP clicks</TH>
-                    <TH className="text-right u-nums">GA4 sessions</TH>
-                    <TH className="text-right u-nums">Leads</TH>
-                    <TH className="text-right u-nums">Booked</TH>
-                    <TH className="text-right u-nums">Revenue</TH>
-                    <TH className="text-right u-nums">Upload ready</TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {profiles.map((profile) => (
-                    <TR key={profile.id}>
-                      <TD>
-                        <div className="font-medium text-zinc-900">
-                          {profile.name}
-                        </div>
-                        <a
-                          href={profile.trackingUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="block [margin-top:4px] text-ui-body text-ink-secondary [text-decoration:none] [max-width:min(320px,100%)] overflow-hidden text-ellipsis whitespace-nowrap"
-                        >
-                          {profile.trackingUrl}
-                        </a>
-                      </TD>
-                      <TD data-label="GBP clicks" className="text-right u-nums">
-                        {fmt(profile.gbp?.websiteClicks)}
-                      </TD>
-                      <TD data-label="GA4 sessions" className="text-right u-nums">
-                        {fmt(profile.ga4?.sessions)}
-                      </TD>
-                      <TD data-label="Leads" className="text-right u-nums">
-                        {fmt(profile.crm?.leads)}
-                      </TD>
-                      <TD data-label="Booked" className="text-right u-nums">
-                        {fmt(profile.crm?.bookedJobs)}
-                      </TD>
-                      <TD data-label="Revenue" className="text-right u-nums">
-                        {money(profile.crm?.acceptedEstimateRevenue)}
-                      </TD>
-                      <TD data-label="Upload ready" className="text-right u-nums">
-                        {fmt(profile.crm?.dataManagerEligible)}
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
-            </div>
-          </UiCard>
-          <UiCard className="[padding:16px]">
-            <div className="text-ui-body font-medium text-zinc-900">
-              GA4 and Google Ads setup
-            </div>
-            <div className="grid max-sm:!grid-cols-1 [grid-template-columns:repeat(2,_1fr)] [gap:12px] [margin-top:12px]">
-              <div className="text-ui-body text-zinc-900 [line-height:1.5]">
-                <strong>GBP website URLs</strong>
-                <br />
-                <span className="text-ink-secondary">{setupLinks.length} tagged links</span>
-              </div>
-              <div className="text-ui-body text-zinc-900 [line-height:1.5]">
-                <strong>Ads feedback loop</strong>
-                <br />
-                <span className="text-ink-secondary">
-                  {dmStatus(dmCompleted)} · {dmMetric(dmCompleted, "eligible")}{" "}
-                  completed-revenue events ready
-                </span>
-                <div className="flex [gap:8px] flex-wrap [margin-top:10px]">
-                  <Button
-                    type="button"
-                    onClick={() => validateDataManager("qualified_lead")}
-                    disabled={!!dataManagerBusy || !dmQualified?.configured}
-                    className="inline-flex items-center [gap:6px]"
-                  >
-                    <UploadCloud size={14} />
-                    {dataManagerBusy === "qualified_lead"
-                      ? "Validating"
-                      : "Validate leads"}
-                  </Button>
-                  <Button
-                    type="button"
-                    onClick={() => validateDataManager("completed_job_revenue")}
-                    disabled={!!dataManagerBusy || !dmCompleted?.configured}
-                    className="inline-flex items-center [gap:6px]"
-                  >
-                    <UploadCloud size={14} />
-                    {dataManagerBusy === "completed_job_revenue"
-                      ? "Validating"
-                      : "Validate revenue"}
-                  </Button>
-                </div>
-              </div>
-            </div>
-            <div className="grid max-sm:!grid-cols-1 [grid-template-columns:repeat(2,_1fr)] [gap:12px] [margin-top:14px] [padding-top:12px] border-t border-hairline border-zinc-200">
-              {[
-                ["Qualified lead", dmQualified],
-                ["Completed revenue", dmCompleted],
-              ].map(([label, config]) => (
-                <div
-                  key={label}
-                  className="text-ui-body text-zinc-900 [line-height:1.5]"
-                >
-                  <div className="flex items-center justify-between [gap:8px]">
-                    <strong>{label}</strong>
-                    <span
-                      style={{
-                        color: dmTone(config),
-                      }}
-                      className="text-ui-body font-medium"
-                    >
-                      {dmStatus(config)}
-                    </span>
-                  </div>
-                  <div className="text-ink-secondary [margin-top:4px]">
-                    {dmMetric(config, "eligible")} ready ·{" "}
-                    {dmMetric(config, "alreadySent")} sent ·{" "}
-                    {dmMetric(config, "missingMatchKeys")} missing match keys
-                  </div>
-                </div>
-              ))}
-            </div>
-            {dmResultText && (
-              <div
-                style={{
-                  color: dataManagerResult?.synced ? "var(--waves-ring-quality)" : "var(--waves-ring-alert)",
-                }}
-                className="[margin-top:12px] text-ui-body font-medium"
-              >
-                {dmResultText}
-              </div>
-            )}
-          </UiCard>
-        </>
-      )}
-      <VisitsExhibit windows={visits} days={days} onRetry={read.reload} />
-      {/* KPI Row */}
-      <div className="seo-kpi-grid-3 grid max-sm:!grid-cols-1 [grid-template-columns:repeat(3,_1fr)] [gap:12px]">
-        {[
-          { label: "Sessions", value: fmt(data.sessions) },
-          {
-            label: "Users",
-            value: fmt(data.users),
-          },
-          {
-            label: "New users",
-            value: fmt(data.newUsers),
-          },
-          {
-            label: "Bounce rate",
-            value: pct(data.bounceRate),
-            color:
-              data.bounceRate > 0.6
-                ? "var(--waves-ring-alert)"
-                : data.bounceRate > 0.4
-                  ? "var(--waves-ring-gold)"
-                  : "var(--waves-ring-quality)",
-          },
-          {
-            label: "Avg session",
-            value: dur(data.avgSessionDuration),
-          },
-          {
-            label: "Pages / session",
-            value: data.pageviewsPerSession
-              ? Number(data.pageviewsPerSession).toFixed(1)
-              : "—",
-          },
-        ].filter((k) => visits?.now == null || k.label !== "Sessions").map((k) => (
-          <KpiCard
-            key={k.label}
-            label={k.label}
-            value={k.value}
-            color={k.color}
-          />
-        ))}
-      </div>
-      {/* Traffic Sources */}
-      {sources.length > 0 && (
-        <UiCard className="p-6">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Traffic sources
-          </div>{" "}
-          <div className="flex flex-col [gap:6px]">
-            <SeoPaged rows={sources}>{(shown) => shown.map((s, i) => {
-              const totalSessions = sources.reduce(
-                (sum, x) => sum + (parseInt(x.sessions) || 0),
-                0,
-              );
-              const pctOfTotal = totalSessions
-                ? (((parseInt(s.sessions) || 0) / totalSessions) * 100).toFixed(
-                    1,
-                  )
-                : 0;
-              const srcColor =
-                {
-                  organic: "var(--waves-ring-quality)",
-                  paid: "var(--waves-ring-gold)",
-                  direct: "var(--text-primary)",
-                  referral: "var(--text-primary)",
-                  social: "var(--waves-ocean)",
-                }[s.source?.toLowerCase()] || "var(--text-secondary)";
-              return (
-                <div
-                  key={i}
-                  className="flex items-center [gap:10px] [padding:8px_12px] bg-zinc-100 rounded-md"
-                >
-                  {" "}
-                  <span
-                    style={{
-                      background: srcColor,
-                    }}
-                    className="[width:8px] [height:8px] rounded-xs shrink-0"
-                  />{" "}
-                  <div className="[flex:1] [min-width:0px]">
-                    {" "}
-                    <div className="text-ui-body text-zinc-900 font-medium">
-                      {s.source || "unknown"}
-                      {s.medium ? ` / ${s.medium}` : ""}
-                    </div>{" "}
-                  </div>{" "}
-                  <div className="text-ui-body font-medium text-zinc-900">
-                    {fmt(s.sessions)}
-                  </div>{" "}
-                  <div className="text-ui-body text-ink-secondary [width:50px] text-right">
-                    {pctOfTotal}%
-                  </div>{" "}
-                </div>
-              );
-            })}</SeoPaged>
-          </div>{" "}
-        </UiCard>
-      )}
-      {/* Top Pages */}
-      {topPages.length > 0 && (
-        <UiCard className="p-6">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Top landing pages
-          </div>{" "}
-          <div className="flex flex-col [gap:4px]">
-            {" "}
-            <div className="seo-top-pages-header flex max-sm:hidden [padding:0_12px_8px] text-ui-body text-ink-secondary">
-              {" "}
-              <div className="[flex:1]">Page</div>{" "}
-              <div className="[width:70px] text-right">Sessions</div>{" "}
-              <div className="[width:70px] text-right">Bounce</div>{" "}
-            </div>
-            {topPages.slice(0, 20).map((p, i) => (
-              <div
-                key={i}
-                className="seo-top-pages-row flex max-sm:flex-wrap max-sm:gap-x-4 max-sm:gap-y-1 max-sm:[&>div:first-child]:w-full max-sm:[&>div:first-child]:flex-none items-center [padding:8px_12px] rounded-sm"
-                style={{
-                  background: i % 2 === 0 ? "var(--surface-hover)" : "transparent",
-                }}
-              >
-                {" "}
-                <div className="[flex:1] text-ui-body text-zinc-900 overflow-hidden text-ellipsis whitespace-nowrap max-sm:whitespace-normal break-all">
-                  {p.landingPage || p.page || p.pagePath}
-                </div>{" "}
-                <div className="sm:[width:70px] sm:text-right text-ui-body font-medium text-zinc-900 shrink-0">
-                  {fmt(p.sessions || p.pageviews)}<span className="sm:hidden font-normal text-ink-secondary"> sessions</span>
-                </div>{" "}
-                <div
-                  style={{
-                    color: p.bounceRate > 0.6 ? "var(--waves-ring-alert)" : "var(--text-secondary)",
-                  }}
-                  className="sm:[width:70px] sm:text-right text-ui-body shrink-0"
-                >
-                  {pct(p.bounceRate)}<span className="sm:hidden text-ink-secondary"> bounce</span>
-                </div>{" "}
-              </div>
-            ))}
-          </div>{" "}
-        </UiCard>
-      )}
+        {read.data && <AnalyticsPanel data={read.data} days={days} onRetry={read.reload} upload={{ ...upload, test: validateDataManager }} />}
       </SeoKept>
     </div>
   );
 }
-// A page's state is its worst issue: the three counts over the list use the same rule.
-const auditPageState = (p) => (p.issue_count_critical > 0 ? "critical" : p.issue_count_warning > 0 ? "warning" : "healthy");
-// What the page search reads: the address and that state, so "critical" lists the pages the Critical count counts.
-const auditPageText = (p) => `${p.url} ${auditPageState(p)}`;
 function SiteAuditTab() {
   const read = useSeoRead(() => adminFetch("/admin/seo/audit"));
-  const data = read.data;
-  const search = useSeoSearch(data?.pages, auditPageText);
   const audit = useSeoAction();
-  const running = audit.busy;
-  const [expandedPage, setExpandedPage] = useState(null); // the open page's address
-  const canRunSeoActions = isAdminUser();
   // A failed run keeps the last audit on screen and says why it failed.
   const runAudit = () => audit.run(() => adminPost("/admin/seo/audit/run", {}).then(read.reload));
-  if (!data) return <SeoReadState read={read} what="Site audit" />;
-  if (!data.hasData)
-    return (
-      <UiCard className="text-center [padding:60px]">
-        <div className="text-[18px] font-medium text-zinc-900 [margin-bottom:8px]">Site audit</div>{" "}
-        {canRunSeoActions && (
-          <Button onClick={runAudit} disabled={running}>
-            {running ? "Auditing..." : "Audit"}
-          </Button>
-        )}{" "}
-        {audit.error && <ActionFeedback error>{audit.error}</ActionFeedback>}
-        <SeoRefreshFailed read={read} what="Site audit" />
-      </UiCard>
-    );
-  const { latestRun: run, issues, history } = data;
-  const filteredPages = search.found;
-  const scoreColor = (s) =>
-    s >= 80 ? "var(--waves-ring-quality)" : s >= 50 ? "var(--waves-ring-gold)" : "var(--waves-ring-alert)";
-  const severityColor = {
-    critical: "var(--waves-ring-alert)",
-    warning: "var(--waves-ring-gold)",
-    info: "var(--text-secondary)",
-    healthy: "var(--waves-ring-quality)",
-  };
-  const parseAuditIssues = (value) => {
-    if (Array.isArray(value)) return value;
-    if (!value) return [];
-    try {
-      const parsed = JSON.parse(value);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  };
-  const shortUrl = (url) => {
-    try {
-      return new URL(url).pathname || "/";
-    } catch {
-      return url;
-    }
-  };
+  if (!read.data) return <SeoReadState read={read} what="Site audit" />;
   return (
-    <div className="flex flex-col [gap:16px]">
-      {/* KPI Row */}
-      <div className="seo-audit-kpi-grid grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:12px]">
-        {" "}
-        <UiCard className="[padding:16px] text-center">
-          {" "}
-          <div className="text-ui-body text-ink-secondary">
-            Site health score
-          </div>{" "}
-          <div
-            style={{
-              color: scoreColor(parseFloat(run.avg_health_score || 0)),
-            }}
-            className="text-[36px] font-medium"
-          >
-            {Math.round(run.avg_health_score || 0)}
-          </div>{" "}
-          <div className="text-ui-body text-ink-secondary">
-            {run.pages_crawled || 0} pages crawled
-          </div>{" "}
-        </UiCard>
-        {[
-          {
-            label: "Healthy",
-            key: "healthy",
-            count: run.pages_healthy || 0,
-            color: "var(--waves-ring-quality)",
-          },
-          {
-            label: "Warning",
-            key: "warning",
-            count: run.pages_warning || 0,
-            color: "var(--waves-ring-gold)",
-          },
-          {
-            label: "Critical",
-            key: "critical",
-            count: run.pages_critical || 0,
-            color: "var(--waves-ring-alert)",
-          },
-        ].map((s) => (
-          <UiCard key={s.key} className="[padding:16px] text-center">
-            {" "}
-            <div className="text-ui-body text-ink-secondary">
-              {s.label}
-            </div>{" "}
-            <div
-              style={{
-                color: s.color,
-              }}
-              className="text-[28px] font-medium"
-            >
-              {s.count}
-            </div>{" "}
-          </UiCard>
-        ))}
-      </div>
-      {/* Re-run + last run info */}
-      <div className="flex justify-between items-center">
-        {" "}
-        <div className="text-ui-body text-ink-secondary">
-          Last audit:{" "}
-          {run.run_date ? formatETDateTime(run.run_date, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "N/A"}
-        </div>{" "}
-        {canRunSeoActions && (
-          <Button onClick={runAudit} disabled={running}>
-            {running ? "Auditing..." : "Audit"}
-          </Button>
-        )}{" "}
-      </div>
-      {audit.error && <ActionFeedback error>{audit.error}</ActionFeedback>}
-      <SeoRefreshFailed read={read} what="Site audit" />
-      {/* Top Issues Summary */}
-      {issues.length > 0 && (
-        <UiCard className="p-6">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Top issues
-          </div>{" "}
-          <div className="flex flex-col [gap:8px]">
-            {issues.slice(0, 15).map((iss, i) => (
-              <div
-                key={i}
-                className="flex items-center [gap:10px] [padding:8px_12px] bg-zinc-100 rounded-md border-hairline border-zinc-200"
-              >
-                {" "}
-                <span
-                  style={{
-                    background: severityColor[iss.severity] || "var(--text-secondary)",
-                  }}
-                  className="[width:8px] [height:8px] rounded-xs shrink-0"
-                />{" "}
-                <div className="[flex:1] [min-width:0px]">
-                  {" "}
-                  <div className="text-ui-body text-zinc-900 font-medium">
-                    {iss.issue_type?.replace(/_/g, " ")}
-                  </div>
-                  {iss.recommendation && (
-                    <div className="text-ui-body text-ink-secondary [margin-top:2px]">
-                      {iss.recommendation}
-                    </div>
-                  )}
-                </div>{" "}
-                <div
-                  style={{
-                    color: severityColor[iss.severity] || "var(--text-secondary)",
-                  }}
-                  className="text-ui-body font-medium shrink-0"
-                >
-                  {iss.affected_count} page{iss.affected_count !== 1 ? "s" : ""}
-                </div>{" "}
-              </div>
-            ))}
-          </div>{" "}
-        </UiCard>
-      )}
-
-      {/* Page-by-Page Breakdown */}
-      <UiCard className="p-6">
-        {" "}
-        <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-          Pages ({filteredPages.length})
-        </div>
-        <SeoSearchBox search={search} label="Search pages" none="No matching pages." className="[margin-bottom:12px]" />
-        <div className="flex flex-col [gap:6px]">
-          {filteredPages.slice(0, 50).map((p) => {
-            const status = auditPageState(p);
-            const pageIssues = parseAuditIssues(p.issues);
-            const isExpanded = expandedPage === p.url;
-            return (
-              <div key={p.url}>
-                {" "}
-                <div
-                  onClick={() => setExpandedPage(isExpanded ? null : p.url)}
-                  className="flex items-center max-sm:flex-wrap [gap:10px] [padding:10px_12px] bg-zinc-100 rounded-md cursor-pointer border-hairline border-zinc-200"
-                >
-                  {/* Score circle */}
-                  <div
-                    style={{
-                      border: `3px solid ${scoreColor(p.technical_health_score || 0)}`,
-                      color: scoreColor(p.technical_health_score || 0),
-                    }}
-                    className="[width:36px] [height:36px] rounded-xs shrink-0 flex items-center justify-center text-ui-body font-medium"
-                  >
-                    {Math.round(p.technical_health_score || 0)}
-                  </div>
-                  {/* URL + meta */}
-                  <div className="[flex:1] [min-width:0px]">
-                    {" "}
-                    <div className="text-ui-body text-zinc-900 font-medium overflow-hidden text-ellipsis whitespace-nowrap">
-                      {shortUrl(p.url)}
-                    </div>{" "}
-                    <div className="text-ui-body text-ink-secondary [margin-top:2px]">
-                      {p.status_code && (
-                        <span className="[margin-right:8px]">
-                          {p.status_code}
-                        </span>
-                      )}
-                      {p.response_time_ms != null && (
-                        <span className="[margin-right:8px]">
-                          {p.response_time_ms}ms
-                        </span>
-                      )}
-                      {p.word_count != null && (
-                        <span>{p.word_count} words</span>
-                      )}
-                    </div>{" "}
-                  </div>
-                  {/* Issue counts: their own line on a phone */}
-                  <div className="flex [gap:6px] shrink-0 empty:hidden max-sm:order-last max-sm:w-full max-sm:pl-[46px]">
-                    {p.issue_count_critical > 0 && (
-                      <span
-                        style={{
-                          background: "var(--waves-tint-alert-bg)",
-                        }}
-                        className="text-ui-body font-medium text-alert-fg [padding:2px_6px] rounded-sm"
-                      >
-                        {p.issue_count_critical} critical
-                      </span>
-                    )}
-                    {p.issue_count_warning > 0 && (
-                      <span
-                        style={{
-                          background: "transparent",
-                        }}
-                        className="text-ui-body font-medium text-zinc-700 [padding:2px_6px] rounded-sm"
-                      >
-                        {p.issue_count_warning} warning
-                      </span>
-                    )}
-                    {status === "healthy" && (
-                      <span
-                        style={{
-                          background: "var(--waves-tint-success-bg)",
-                        }}
-                        className="text-ui-body font-medium text-zinc-900 [padding:2px_6px] rounded-sm"
-                      >
-                        healthy
-                      </span>
-                    )}
-                  </div>{" "}
-                  <span className="text-ui-body text-ink-secondary shrink-0">
-                    {isExpanded ? "▲" : "▼"}
-                  </span>{" "}
-                </div>
-                {/* Expanded details */}
-                {isExpanded && (
-                  <div
-                    style={{
-                      marginTop: -2,
-                    }}
-                    className="[padding:12px_16px] bg-zinc-100 rounded-xs border-t border-hairline border-zinc-200 [border-top-color:transparent] border-hairline border-zinc-200"
-                  >
-                    {/* Meta info */}
-                    <div className="seo-audit-expanded-grid grid max-sm:!grid-cols-1 [grid-template-columns:1fr_1fr] [gap:8px] [margin-bottom:12px]">
-                      {p.meta_title && (
-                        <div>
-                          <div className="text-ui-body text-ink-secondary">
-                            Title ({p.meta_title_length} chars)
-                          </div>
-                          <div className="text-ui-body text-zinc-900 [margin-top:2px]">
-                            {p.meta_title}
-                          </div>
-                        </div>
-                      )}
-                      {p.meta_description && (
-                        <div>
-                          <div className="text-ui-body text-ink-secondary">
-                            Description ({p.meta_description_length} chars)
-                          </div>
-                          <div className="text-ui-body text-zinc-900 [margin-top:2px]">
-                            {p.meta_description?.substring(0, 160)}
-                          </div>
-                        </div>
-                      )}
-                      {p.h1_text && (
-                        <div>
-                          <div className="text-ui-body text-ink-secondary">
-                            H1 (count: {p.h1_count})
-                          </div>
-                          <div className="text-ui-body text-zinc-900 [margin-top:2px]">
-                            {p.h1_text}
-                          </div>
-                        </div>
-                      )}
-                      <div>
-                        {" "}
-                        <div className="text-ui-body text-ink-secondary">
-                          Structure
-                        </div>{" "}
-                        <div className="text-ui-body text-zinc-900 [margin-top:2px]">
-                          H2s: {p.h2_count || 0} | Links:{" "}
-                          {p.internal_links_count || 0} int /{" "}
-                          {p.external_links_count || 0} ext | Images:{" "}
-                          {p.total_images || 0} ({p.images_missing_alt || 0} no
-                          alt)
-                        </div>{" "}
-                      </div>{" "}
-                      <div>
-                        {" "}
-                        <div className="text-ui-body text-ink-secondary">
-                          Schema
-                        </div>{" "}
-                        <div className="text-ui-body text-zinc-900 [margin-top:2px]">
-                          {(() => {
-                            try {
-                              const s = JSON.parse(
-                                p.schema_types_found || "[]",
-                              );
-                              return s.length ? s.join(", ") : "None found";
-                            } catch {
-                              return "None";
-                            }
-                          })()}
-                          {p.has_faq_schema && (
-                            <span className="text-zinc-900 [margin-left:6px]">
-                              FAQ
-                            </span>
-                          )}
-                          {p.has_local_business_schema && (
-                            <span className="text-zinc-900 [margin-left:6px]">
-                              LocalBusiness
-                            </span>
-                          )}
-                        </div>{" "}
-                      </div>
-                      {p.canonical_url && (
-                        <div>
-                          <div className="text-ui-body text-ink-secondary">
-                            Canonical
-                          </div>
-                          <div
-                            style={{
-                              color: p.canonical_mismatch
-                                ? "var(--waves-ring-alert)"
-                                : "var(--waves-ring-quality)",
-                            }}
-                            className="text-ui-body [margin-top:2px]"
-                          >
-                            {p.canonical_self_referencing
-                              ? "Self-referencing"
-                              : p.canonical_url}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                    {/* Issue list */}
-                    {pageIssues.length > 0 && (
-                      <div>
-                        {" "}
-                        <div className="text-ui-body font-medium text-ink-secondary [margin-bottom:6px]">
-                          Issues
-                        </div>
-                        {pageIssues.map((iss, j) => (
-                          <div
-                            key={j}
-                            style={{
-                              borderBottom:
-                                j < pageIssues.length - 1
-                                  ? "1px solid var(--border-default)"
-                                  : "none",
-                            }}
-                            className="flex items-start [gap:8px] [padding:6px_0]"
-                          >
-                            {" "}
-                            <span
-                              style={{
-                                background:
-                                  severityColor[iss.severity] || "var(--text-secondary)",
-                              }}
-                              className="[width:6px] [height:6px] rounded-xs [margin-top:5px] shrink-0"
-                            />{" "}
-                            <div>
-                              {" "}
-                              <div className="text-ui-body text-zinc-900">
-                                {iss.type?.replace(/_/g, " ")}
-                              </div>
-                              {iss.recommendation && (
-                                <div className="text-ui-body text-ink-secondary [margin-top:1px]">
-                                  {iss.recommendation}
-                                </div>
-                              )}
-                            </div>{" "}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>{" "}
-        {filteredPages.length > 50 && (
-          <p className="m-0 [margin-top:12px] text-ui-body text-ink-secondary">
-            The first 50 of {filteredPages.length}. Search finds the rest.
-          </p>
-        )}
-      </UiCard>
-      {/* Audit History */}
-      {history.length > 1 && (
-        <UiCard className="p-6">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Audit history
-          </div>{" "}
-          <div
-            className="seo-audit-history-grid grid max-sm:!grid-cols-3 [gap:8px]"
-            style={{
-              gridTemplateColumns: `repeat(${Math.min(history.length, 6)}, 1fr)`,
-            }}
-          >
-            {history.slice(0, 6).map((h, i) => (
-              <div
-                key={i}
-                style={{
-                  border: i === 0 ? "2px solid var(--text-primary)" : "1px solid var(--border-default)",
-                }}
-                className="text-center [padding:12px] bg-zinc-100 rounded-md"
-              >
-                {" "}
-                <div className="text-ui-body text-ink-secondary">
-                  {formatETDate(h.date, { month: "short", day: "numeric" })}
-                </div>{" "}
-                <div
-                  style={{
-                    color: scoreColor(h.score),
-                  }}
-                  className="text-[22px] font-medium"
-                >
-                  {Math.round(h.score)}
-                </div>{" "}
-                <div className="text-ui-body text-ink-secondary">
-                  {h.pages} pages
-                </div>
-                {h.critical > 0 && (
-                  <div className="text-ui-body text-alert-fg">
-                    {h.critical} critical
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>{" "}
-        </UiCard>
-      )}
-    </div>
+    <HealthPanel
+      data={read.data}
+      audit={{ start: isAdminUser() ? runAudit : undefined, busy: audit.busy, error: audit.error }}
+      stale={<SeoRefreshFailed read={read} what="Site audit" />}
+    />
   );
 }
 

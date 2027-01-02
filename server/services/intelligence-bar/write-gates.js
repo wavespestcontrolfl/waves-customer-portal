@@ -157,6 +157,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   // quick_move (owner 2026-12-21, build 3): the Quick Move sheet's own commit (POST /admin/dispatch/:id/rain-out), run in
   // process behind a card; one of today's visits, no text unless the operator asked (the card says which).
   'quick_move',
+  // change_linked_visits (owner 2026-12-30): the screens' own Move both and Cancel both, run in process behind a card.
+  'change_linked_visits',
   // add_visit_service (owner 2026-12-30): the Schedule visit edit's own save, one more priced line on one booked visit; it raises that visit's bill.
   'add_visit_service',
   // send_estimate (owner ruling 2026-11-24): one unsent draft, through the estimate page's own Send handler.

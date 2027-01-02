@@ -9,7 +9,6 @@ import {
   completionPreferencesNeedDraft,
   pestRatingScaleCaptionText,
   completionResumeOwedError,
-  completionReconcilePrompt,
   completionSideEffectsRetryPlan,
   completionStatusPlan,
   restoredBackfillChoices,
@@ -19,6 +18,7 @@ import {
   completionTimeOnSiteBody,
   completionWillReview,
 } from "../../lib/completion-review-timing";
+import { completionReconcilePrompt } from "../../lib/completionQuestionLabels";
 import { shouldResetCompletionIdempotencyKey } from "../../lib/completion-idempotency";
 
 // Pre-submit report reconciliation: the server 409s with code

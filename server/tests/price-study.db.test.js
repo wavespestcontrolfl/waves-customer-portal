@@ -117,6 +117,60 @@ postgres('the price check (live Postgres)', () => {
     expect(await study()).toMatchObject({ services: [], bundles: 2 });
   });
 
+  test('reads only the priced part of each saved estimate, and the answer is the one the whole estimate gives', async () => {
+    const { PRICED_DATA, currentData, oneServiceOf } = require('../services/estimate-one-service');
+    const { dimensionsFrom } = require('../services/estimate-pricing-audit');
+    const unread = { sendSnapshot: { pricingBundle: { text: 'frozen copy' } } };
+    const pest = { recurring: { services: [{ name: 'Pest Control', mo: 40 }] }, property: { homeSqFt: 2100 } };
+    const lawn = { lineItems: [{ service: 'lawn_care', monthly: 60, annual: 720, bedArea: 400 }] };
+    const profile = { homeSqFt: 1400, lotSqFt: 9000, measuredTurfSf: 3000, bedArea: 700, _aiAnalysis: { text: 'property look-up' } };
+    const saved = [
+      [{ ...unread, result: pest, engineResult: lawn, engineRequest: { profile } }, 'SERVER'],
+      [{ ...unread, result: pest, engineResult: lawn, engineRequest: { profile: {} } }, null],
+      [{ ...unread, result: { notes: 'prices nothing' }, engineResult: lawn, inputs: { homeSqFt: 1800 } }, null],
+      [{ ...unread, result: { notes: 'prices nothing' }, engineResult: lawn, pricingAuthorityAtLock: 'SERVER', inputs: { svcMosquito: true, lotSqFt: 9000 } }, null],
+      [{ ...unread, engineResult: lawn, engineInput: { homeSqFt: 2400 } }, 'SERVER'],
+      [{ ...unread, result: { notes: 'nothing priced' }, engineRequest: { options: { areaAddOns: ['fire_ant_yard'] } }, automation: { draftEstimateAutomation: { engineInput: { homeSqFt: 1300 } } } }, null],
+      [{ ...unread, result: pest, proposal: { enabled: true } }, null],
+      [{ ...unread, result: {}, manualQuoteLines: [{ service: 'commercial_pest', quoteRequired: true }] }, null],
+      [{ ...unread, result: {}, engineInputs: { svcTs: true, bedArea: 1500 } }, null],
+      [{ oneTime: { items: [{ service: 'pre_slab_termidor', name: 'Pre-Slab', price: 500 }] } }, null], // no saved result: an old one
+      ['not an object', null], [['a list'], null], [null, null],
+    ];
+    for (const [data, pricing_authority] of saved) {
+      const id = await estimate(0, 'accepted', { estimate_data: JSON.stringify(data), pricing_authority });
+      const whole = await trx('estimates').where({ id }).first();
+      const read = await trx('estimates').where({ id }).first('id', 'monthly_total', 'pricing_authority', 'service_interest', 'notes', trx.raw(PRICED_DATA));
+      const seen = (row) => [oneServiceOf(row), dimensionsFrom(currentData(row))];
+      expect({ data, seen: seen(read) }).toEqual({ data, seen: seen(whole) });
+      expect(JSON.stringify(read.estimate_data)).not.toMatch(/frozen copy|property look-up/);
+      if (pricing_authority === 'SERVER' && data.result) expect(read.estimate_data.engineResult).toBeNull();
+    }
+  });
+
+  test('sends no whole estimate from the database, and no read that only Margins shows', async () => {
+    const own = await customer();
+    const id = await estimate(40, 'accepted', { customer_id: own });
+    await trx('estimates').where({ id }).update({ estimate_data: trx.raw("estimate_data || '{\"sendSnapshot\":{\"text\":\"frozen copy\"}}'") });
+    await visit(own);
+    const reads = [];
+    const onRead = (rows, { sql }) => reads.push({ sql, rows });
+    database.client.on('query-response', onRead);
+    await study();
+    database.client.off('query-response', onRead);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(JSON.stringify(reads.map(({ rows }) => rows.rows || rows))).not.toContain('frozen copy');
+    expect(reads.filter(({ sql }) => /service_product_usage|property_application_history|lawn_protocol/.test(sql)).map(({ sql }) => sql)).toEqual([]);
+  });
+
+  test('a visit with only a yard sign on file still counts as having no products', async () => {
+    const own = await customer();
+    await estimate(40, 'accepted', { customer_id: own });
+    const [{ id: sign }] = await trx('products_catalog').insert({ name: 'Sample Yard Sign', category: 'Supplies' }).returning('id');
+    for (let i = 0; i < 10; i += 1) await visit(own, { products_cost: 2, total_cost: 2, products_used: JSON.stringify([{ product_id: sign, qty: 1, unit: 'each', line: 2 }]) });
+    expect((await study()).services[0].marginPct).toBeNull();
+  });
+
   const job = (name, onetime_total, { data, ...fields } = {}) => estimate(0, 'accepted', { onetime_total, estimate_data: { inputs: { homeSqFt: 2000 }, result: { oneTime: { items: [{ name, price: onetime_total }] } }, ...data }, ...fields });
 
   test('compares a one-time job only with the same job, beside the margin of the visits it sold', async () => {
@@ -128,17 +182,17 @@ postgres('the price check (live Postgres)', () => {
     for (let i = 0; i < 10; i += 1) await visit(own, {}, { service_type: 'WDO Inspection', is_recurring: false, source_estimate_id: sold });
     const { services, rareJobs } = await study();
     const byName = new Map(services.map((one) => [one.name, one]));
-    expect([...byName.keys()].sort()).toEqual(['Termite Trenching', 'WDO Inspection']);
-    expect(byName.get('WDO Inspection')).toMatchObject({ decided: 4, price: 200 });
-    expect(byName.get('WDO Inspection').marginPct).toBeGreaterThan(0);
-    expect(byName.get('Termite Trenching').marginPct).toBeNull();
+    expect([...byName.keys()].sort()).toEqual(['Termite trenching', 'WDO inspection']);
+    expect(byName.get('WDO inspection')).toMatchObject({ decided: 4, price: 200 });
+    expect(byName.get('WDO inspection').marginPct).toBeGreaterThan(0);
+    expect(byName.get('Termite trenching').marginPct).toBeNull();
     expect(rareJobs).toBe(1);
   });
 
   test('reads a revised estimate as it is now, not the older pricing it still holds', async () => {
     const older = { engineResult: { oneTime: { items: [{ name: 'Rodent Sanitation', price: 700 }] } } };
     for (let i = 0; i < 4; i += 1) await job('Rodent Trapping', 395, { data: older });
-    expect(await study()).toMatchObject({ bundles: 0, services: [{ name: 'Rodent Trapping', decided: 4 }] });
+    expect(await study()).toMatchObject({ bundles: 0, services: [{ name: 'Rodent trapping', decided: 4 }] });
   });
 
   test('has a row for palm injection, by number of palms, beside the margin of palm visits', async () => {
@@ -164,7 +218,7 @@ postgres('the price check (live Postgres)', () => {
     const [trapping, sanitation] = [{ service: 'rodent_trapping', name: 'Rodent Trapping', price: 395 }, { service: 'rodent_sanitation', name: 'Rodent Sanitation', price: 700 }];
     for (let i = 0; i < 4; i += 1) await job('Rodent Trapping', 395, raw(trapping));
     await job('both', 1095, raw(trapping, sanitation));
-    expect(await study()).toMatchObject({ bundles: 1, services: [{ name: 'Rodent Trapping', decided: 4 }] });
+    expect(await study()).toMatchObject({ bundles: 1, services: [{ name: 'Rodent trapping', decided: 4 }] });
   });
 
   test('a job sold beside a plan of the same family is a bundle, the plan setup and included work are not', async () => {
@@ -219,7 +273,7 @@ postgres('the price check (live Postgres)', () => {
 
   test('goes by what was priced, not by words in the notes', async () => {
     for (let i = 0; i < 4; i += 1) await job('Rodent Trapping', 395, { notes: 'No termite treatment requested', service_interest: 'Termite and pest control' });
-    expect(await study()).toMatchObject({ bundles: 0, services: [{ name: 'Rodent Trapping', decided: 4 }] });
+    expect(await study()).toMatchObject({ bundles: 0, services: [{ name: 'Rodent trapping', decided: 4 }] });
   });
 
   test('an included second visit is a cost of the job it follows', async () => {
@@ -261,24 +315,50 @@ postgres('the price check (live Postgres)', () => {
     await call(own, 120, 'I pay Sample Rival $120 a month', { created_at: '2026-12-04T15:00:00Z', ai_extraction_enriched: { customer_history: { competitor_name: 'Sample Rival' }, service_request: { primary_service_category: 'lawn_care', price: { amount_usd: 120, unit: 'per_month', stated_by: 'caller', evidence_quote: 'I pay Sample Rival $120 a month' } } } });
     await call(own, 99, 'My budget is $99');
     await call(null, 150, 'Sample Rival charges $150', { created_at: '2025-06-01T15:00:00Z' });
-    expect((await study()).competitors).toEqual([{ company: 'Sample Rival', price: 120, unit: 'per_quarter', service: 'Pest Control', customerId: own, day: '2026-12-05', perMonth: 40, ours: 49 },
-      { company: 'Sample Rival', price: 120, unit: 'per_month', service: 'Lawn Care', customerId: own, day: '2026-12-04', perMonth: 120, ours: null }]);
+    expect((await study()).competitors).toEqual([{ company: 'Sample Rival', price: 120, unit: 'per_quarter', service: 'Pest', customerId: own, day: '2026-12-05', perMonth: 40, ours: 49 },
+      { company: 'Sample Rival', price: 120, unit: 'per_month', service: 'Lawn', customerId: own, day: '2026-12-04', perMonth: 120, ours: null }]);
   });
 
   test('includes a price the office saved on a lost estimate', async () => {
     await estimate(49, 'declined', { disposition: 'declined_competitor', disposition_at: '2026-11-10T15:00:00Z', competitor_name: 'Other Rival', competitor_price: 35 });
-    expect((await study()).competitors).toMatchObject([{ company: 'Other Rival', price: 35, unit: 'unknown', service: 'Pest Control' }]);
+    expect((await study()).competitors).toMatchObject([{ company: 'Other Rival', price: 35, unit: 'unknown', service: 'Pest' }]);
   });
 
   test('rings once for a price that is off, not again next month, and changes no price', async () => {
     await tooDear();
     expect(await runPriceStudyMonthly({ now: NOW })).toEqual({ found: 1 });
     const [category, spec, opts] = mockAlert.mock.calls[0];
-    expect(composeAdminAlert(spec)).toMatchObject({ headline: 'Estimates — check one service price', why: 'Pest control looks too high after 12 months of estimates.' });
+    expect(composeAdminAlert(spec)).toMatchObject({ headline: 'Estimates — check one service price', why: 'Recurring pest looks too high after 12 months of estimates.' });
     await trx('notifications').insert({ recipient_type: 'admin', category, title: 'x', body: 'x', metadata: { ...opts.metadata, dedupeKey: opts.dedupeKey } });
     expect(await runPriceStudyMonthly({ now: NOW })).toEqual({ skipped: 'already_said' });
     expect(await runPriceStudyMonthly({ now: new Date('2027-01-02T12:00:00Z') })).toEqual({ found: 0 });
     expect(mockAlert).toHaveBeenCalledTimes(1);
+  });
+
+  test('names a plan and a job as the Margins rows do, and keeps two jobs of one row apart', async () => {
+    for (let i = 0; i < 4; i += 1) for (const name of ['Cockroach Treatment', 'Initial Native Roach Knockdown', 'One-Time Pest Control']) await job(name, 300);
+    await estimate(40, 'accepted');
+    expect((await study()).services.map(({ name }) => name).sort()).toEqual(['Cockroach treatment', 'Initial native roach knockdown', 'One-time pest', 'Recurring pest']);
+  });
+
+  test('calls a one-time price one-time, also when its estimate has only the name of the service, on the screen and in the bell', async () => {
+    const bare = { estimate_data: { inputs: { homeSqFt: 2000, leadServiceInterest: 'Pest Control' } }, service_interest: 'Pest Control' };
+    await tooDear();
+    for (const [count, price, status] of [[15, 200, 'accepted'], [5, 200, 'expired'], [5, 300, 'accepted'], [15, 300, 'declined']]) for (let i = 0; i < count; i += 1) await estimate(0, status, { ...bare, onetime_total: price });
+    const names = async () => Object.fromEntries((await study()).services.map(({ key, name }) => [key, name]));
+    expect(await names()).toEqual({ 'pest:month': 'Recurring pest', 'pest control:once': 'One-time pest' });
+    await runPriceStudyMonthly({ now: NOW });
+    const { why } = composeAdminAlert(mockAlert.mock.calls[0][1]);
+    expect(why.toLowerCase()).toContain('recurring pest looks too high');
+    expect(why.toLowerCase()).toContain('one-time pest looks too high');
+    for (let i = 0; i < 4; i += 1) await job('One-Time Pest Control', 250);
+    expect(await names()).toEqual({ 'pest:month': 'Recurring pest', 'pest control:once': 'Pest control, one time', 'one-time pest control:once': 'One-time pest control' });
+  });
+
+  test('lists old one-time estimates of a service that Margins has no row for', async () => {
+    const bare = { estimate_data: { inputs: { homeSqFt: 2000, leadServiceInterest: 'Bed Weed Control' } }, service_interest: 'Bed Weed Control' };
+    for (let i = 0; i < 4; i += 1) await estimate(0, 'accepted', { ...bare, onetime_total: 99 });
+    expect((await study()).services.map(({ name }) => name)).toContain('One-time bed weed control');
   });
 
   test('says nothing while there is not enough to say', async () => {

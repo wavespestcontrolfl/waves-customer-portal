@@ -33,13 +33,14 @@ it("shows a loss before the month's first revenue, names the five biggest costs,
 
 // Owner 2026-12-21: no tech leaderboard until the 3rd technician is hired (the owner is tech 1).
 it("hides the tech leaderboard until 3 technicians can be sent on visits", () => {
+  const board = /^Sample Tech A brings in the most, \$800$/;
   for (const activeTechs of [null, 1, 2]) {
     mount(activeTechs);
-    expect(screen.queryByText(/^Tech leaderboard/)).not.toBeInTheDocument();
+    expect(screen.queryByText(board)).not.toBeInTheDocument();
     cleanup();
   }
   mount(3);
-  expect(screen.getByText(/^Tech leaderboard/)).toBeInTheDocument();
+  expect(screen.getByText(board)).toBeInTheDocument();
 });
 
 it("keeps the leaderboard off with 3 technicians when no visit is complete yet", () => {
@@ -49,7 +50,7 @@ it("keeps the leaderboard off with 3 technicians when no visit is complete yet",
 
 it("names the job-by-job margin apart from the books' gross margin", () => {
   mount(2, { financial: { activeTechs: 2, grossMarginWeighted: 61.6, jobsDone: 9 } });
-  expect(screen.getByText("Job Margin")).toBeInTheDocument();
+  expect(screen.getByText("Job margin")).toBeInTheDocument();
   expect(screen.getByText("62%")).toBeInTheDocument();
   expect(screen.queryByText(/gross margin/i)).not.toBeInTheDocument();
 });
@@ -57,8 +58,8 @@ it("names the job-by-job margin apart from the books' gross margin", () => {
 it("shows the owner's own field hours with where they come from, and nothing when they are not known", () => {
   const tile = (ownerReliance) => render(<MemoryRouter><ProfitSection kpis={{ financial: {} }} opsMetrics={{ errors: {}, ownerReliance }} /></MemoryRouter>);
   tile({ ownerFieldHoursPerWeek: { last4Weeks: 21.54, sources: { last4Weeks: "stops_standard" } } });
-  expect(screen.getByText("Your Field Hours").parentElement).toHaveTextContent("21.5ha week, last 4 weeks · estimated from stops");
+  expect(screen.getByText("Your field hours").parentElement).toHaveTextContent("21.5ha week, last 4 weeks · estimated from stops");
   cleanup();
   tile(null);
-  expect(screen.queryByText("Your Field Hours")).not.toBeInTheDocument();
+  expect(screen.queryByText("Your field hours")).not.toBeInTheDocument();
 });

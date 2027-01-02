@@ -2,6 +2,9 @@ const express = require('express');
 const { withoutLateLines, notesNow } = require('../services/lawn-weed-mix');
 const router = express.Router();
 const crypto = require('crypto');
+const { asStopReport, plainReport, reportsToAsk } = require('../services/service-report/stop-one-report');
+const { answerStopQuestion } = require('../services/service-report/stop-ask');
+const { wholeStopPdf } = require('../services/service-report/stop-pdf');
 const rateLimit = require('express-rate-limit');
 const db = require('../models/db');
 const logger = require('../services/logger');
@@ -238,9 +241,6 @@ const { treatmentNarrativePdfSignature } = require('../services/service-report/t
 const { enqueuePdfRenderRetry } = require('../services/service-report/pdf-queue');
 const { safePdfRenderError } = require('../services/service-report/pdf-events');
 const { buildServiceReportDynamicContext } = require('../services/service-report/dynamic-context');
-const {
-  routeServiceReportQuestion,
-} = require('../services/service-report/report-assistant');
 const {
   renderLegacyServiceReportPdf,
 } = require('../services/pdf/legacy-service-report-pdf');
@@ -2142,61 +2142,8 @@ router.post('/:token/ask', async (req, res, next) => {
     }
 
     const data = await buildServiceReportV1ResponseData(service, req.params.token, { mode: 'live' });
-    // The Q&A answer and the report hero must never disagree about the next
-    // visit — reuse the builder's service-line-matched nextAppointment (the
-    // old standalone query here was any-line and included stale rows).
-    const nextAppointment = data.nextAppointment
-      ? {
-        service_type: data.nextAppointment.serviceType,
-        scheduled_date: data.nextAppointment.scheduledDate,
-        window_start: data.nextAppointment.windowStart,
-      }
-      : null;
-
-    // AW-03: answers are built from data.applications[].product, the same
-    // approved/frozen product facts buildServiceReportV1ResponseData already
-    // resolved for the report display (report-data.js's
-    // attachApprovedReportProductFacts) — never a second, ungated live
-    // products_catalog lookup.
-    // A question the rules leave generic that reads as re-entry or a future
-    // visit gets that topic's own rule answer, gate on or off (reroutedTopic;
-    // the router keeps its own topics' precedence).
-    const reportAsk = require('../services/service-report/report-ask-ai');
-    const routed = routeServiceReportQuestion({
-      question, data, nextAppointment, rerouteTopic: reportAsk.reroutedTopic(question),
-    });
-    const { topic } = routed;
-    let { answer } = routed;
-    // GATE_REPORT_ASK_AI (dark): Claude Sonnet 5.5 writes the answer from the
-    // report's own facts (report-ask-ai.js), on pest, lawn and tree & shrub
-    // reports only (any other line, a typed or companion report, or a question
-    // whose required lines include technician-typed text keeps the rule
-    // answer: ruleAnswerReason). The recorded instructions the fixed-rule
-    // answer states (watering holds and tasks, pet precautions with their
-    // waits) ride along as requiredLines and must appear in the AI answer
-    // word for word. Any miss (model failure, ~8 s timeout, an empty,
-    // rejected or required-line-dropping answer) keeps the fixed-rule answer
-    // above, so the reply shape and the recorded event are the same either
-    // way. Off = the fixed-rule answer alone, no model call.
-    // A question that reports a symptom or an exposure gets the fixed Poison
-    // Control / 911 answer on every report and with the gate off too: the
-    // fixed-rule answers have no medical handling. No model call.
-    const { medicalExposureAnswer, exposureSafetyLine, answerReportQuestionWithAI } = reportAsk;
-    const urgent = medicalExposureAnswer(question, data);
-    if (urgent) {
-      answer = urgent;
-    } else if (require('../config/feature-gates').reportAskAiLive?.() === true) {
-      // Daily paid-call ceiling per report and per IP (Codex P1s #5964 r74,
-      // r83): past it, the fixed-rule answer above stands.
-      const ai = await answerReportQuestionWithAI({
-        question, data, nextAppointment, requiredLines: routed.requiredLines, topic,
-      }, { takeBudget: () => reportAskBudgetFor(service, req) });
-      answer = ai ? ai.answer : answer;
-    }
-    // A question that mentions spray and a person, pet or body part gets the
-    // fixed Poison Control line before the answer (owner 2026-10-05, #6016).
-    // (null on a symptom question, which already got the full answer).
-    answer = [exposureSafetyLine(question), answer].filter(Boolean).join(' ');
+    const reports = await reportsToAsk(service, data, STOP_REPORTS);
+    const { topic, answer } = await answerStopQuestion(reports, question, (asked) => reportAskBudgetFor(asked, req));
     // The question's text is never stored — only its length and the topic
     // the answer came from (report-assistant.js REPORT_QUESTION_TOPICS), so
     // the engagement stats can say what customers ask about per report type.
@@ -2406,7 +2353,7 @@ router.get('/:token', async (req, res, next) => {
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="${reportPdfFileName(service)}"`);
         res.setHeader('Cache-Control', 'no-store');
-        return res.send(storedPdf);
+        return res.send(await wholeStopPdf(storedPdf, service, { ...STOP_REPORTS, render: getOrRenderStopPdf }));
       }
 
       let pdf;
@@ -2556,7 +2503,7 @@ router.get('/:token', async (req, res, next) => {
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `inline; filename="${reportPdfFileName(service)}"`);
       res.setHeader('Cache-Control', 'no-store');
-      return res.send(pdf);
+      return res.send(await wholeStopPdf(pdf, service, { ...STOP_REPORTS, render: getOrRenderStopPdf }));
     }
 
     // Legacy pre-generated PDF files (report_pdf_path) are deliberately NOT
@@ -2644,6 +2591,10 @@ router.get('/:token/map.svg', async (req, res, next) => {
     return res.send(data.mapSvg || '');
   } catch (err) { next(err); }
 });
+
+// How the other reports of a stop are read (stop-one-report.js, stop-pdf.js).
+const STOP_REPORTS = { load: loadServiceRecordForData, build: buildServiceReportV1ResponseData, held: serviceReportSuppressedOrHeld, conn: db };
+const getOrRenderStopPdf = (recordId, options) => require('../services/service-report/pdf-queue').getOrRenderServiceReportPdf(recordId, options);
 
 function loadServiceRecordForData(whereClause) {
   return db('service_records')
@@ -2822,7 +2773,7 @@ router.get('/:token/data', async (req, res, next) => {
       const pinnedLawnAssessmentId = requestedAssessment;
       const pinnedLawnHistoryIdentity = requestedAssessment ? require('../services/service-report/assessment-pin').assessmentPinHistory(req.query.asig) : null;
       const pinnedWeekPlanAvailableAt = requestedAssessment && requestedPlan ? (requestedPlan === 'none' ? null : requestedPlan) : undefined;
-      const [v1Data] = await Promise.all([
+      let [v1Data] = await Promise.all([
         buildServiceReportV1ResponseData(service, req.params.token, {
           // The render path is the only consumer of the cross-sell/referral
           // keys, so it is the only caller that pays to compose them.
@@ -2862,11 +2813,9 @@ router.get('/:token/data', async (req, res, next) => {
           }
         } catch { /* best-effort */ }
       }
-      // Glass is the unconditional report theme now (GATE_REPORT_GLASS retired).
-      // Live views only — pdf/static/sms_preview renders never mount the scene,
-      // so the print pipeline stays byte-identical.
+      // Glass is the report theme on live views only: pdf/static/sms_preview renders never mount the scene and stay byte-identical.
       if (mode === 'live') {
-        Object.assign(v1Data, { glassDefault: true }, await require('../services/stop-reports').sameStopPayload(service, v1Data, db));
+        v1Data = await asStopReport({ ...v1Data, glassDefault: true, ...await require('../services/stop-reports').sameStopPayload(service, v1Data, db) }, { ...STOP_REPORTS, seen: trackServiceReportView, track: shouldTrackView });
       }
       // The writer-rules state this PDF payload was built in: the report page
       // shows it on its root, and the renderer prints only once it matches
@@ -2875,7 +2824,7 @@ router.get('/:token/data', async (req, res, next) => {
       // on every record: 'none' on one without the technician's own note
       // (technician-report-copy reportNoteRenderState).
       if (mode === 'pdf') {
-        v1Data.writerRules = renderWriterRulesState();
+        v1Data = { ...plainReport(v1Data), writerRules: renderWriterRulesState() };
         v1Data.reportNote = reportNoteRenderState(service, v1Data);
       }
       const responsePayload = await layerCommercialCapaViewer(v1Data, service, req, { mode, suppressedOrHeld });

@@ -9,11 +9,14 @@ import { adminFetch } from '../../utils/admin-fetch';
 import { getCompletionDraft, getVisitCompletionDraft, putCompletionDraft } from '../../lib/completion-resume-store';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn() }));
-vi.mock('../../pages/admin/SchedulePage', () => ({
-  createCompletionIdempotencyKey: (id) => `fixture_${id}`,
+vi.mock('../../lib/completion-idempotency', () => ({ createCompletionIdempotencyKey: (id) => `fixture_${id}` }));
+vi.mock('../../lib/completionQuestionLabels', async (original) => ({
+  ...await original(),
   completionReconcilePrompt: (error) => error.code === 'report_reconcile' ? 'Confirm recorded values' : null,
   completionReportRulesPrompt: (error) => error.code === 'report_rules_review' ? 'Send report as is' : null,
   completionPromiseMarksPrompt: (error) => error.code === 'promise_marks_changed' ? 'A promise you marked changed' : null,
+}));
+vi.mock('../../pages/admin/SchedulePage', () => ({
   CompletionPanel: ({ service, onPrepared, onClose }) => <><button onClick={onClose}>Close fixture form</button><button data-minutes={service.onSiteMinutes} onClick={() => onPrepared(service.id, {
     visitOutcome: service.fixtureOutcome || (service.id === 'one' ? 'completed' : 'incomplete'),
     completionPhotos: [{ data: 'data:image/jpeg;base64,c3ludGhldGlj', capturedAt: '2020-01-01T12:00:00Z' }],

@@ -453,7 +453,12 @@ async function loadInvoiceStatusByVisitIds(visitRows) {
     logger.warn(`[command-center] stale-visit invoice badge lookup failed: ${err.message}`);
     return { ok: false, byVisit };
   }
-  const combinedCandidates = visitRows.filter((r) => r.source_estimate_id && !byVisit.has(String(r.id)));
+  const fromQuotes = visitRows.filter((r) => r.source_estimate_id && !byVisit.has(String(r.id)));
+  const mayHaveOne = fromQuotes.length
+    ? await require('../services/estimate-first-application-invoice')
+      .visitsWithFirstApplicationCandidate(fromQuotes.map((r) => r.id), db).catch(() => null)
+    : null;
+  const combinedCandidates = mayHaveOne ? fromQuotes.filter((r) => mayHaveOne.has(String(r.id))) : fromQuotes;
   if (combinedCandidates.length) {
     const { siblingInvoiceCoverageVerdict } = require('../services/billing-lane');
     const verdicts = await Promise.all(combinedCandidates.map((r) => siblingInvoiceCoverageVerdict(r, db)));
@@ -550,8 +555,8 @@ async function getEodReconciliationExtras(now = new Date()) {
 
 // Past-dated open visits (pending/confirmed/en_route/on_site) — the backlog the
 // today-scoped late detectors never see. Shares applyStaleVisitEligibility with
-// the nightly stale-visit sweep (services/stale-visit-sweep.js) so the bell
-// count and dashboard card always match.
+// the overdue-visit alerts (services/stale-visit-sweep.js) so the bell
+// and dashboard card always match.
 async function getStaleVisits(now = new Date(), { limit = STALE_VISIT_LIST_LIMIT, offset = 0, sort = 'newest' } = {}) {
   const today = etDateString(now);
   const reviewWindowStart = etDateString(addETDays(now, -LATE_CLOSE_ASK_MAX_DAYS));

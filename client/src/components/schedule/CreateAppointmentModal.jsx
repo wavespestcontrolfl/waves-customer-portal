@@ -36,6 +36,7 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 //   availability API responds slowly.
 import { Fragment, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
 import AddressAutocomplete from '../AddressAutocomplete';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
@@ -73,6 +74,7 @@ import AutoDispatchLockSwitch from './AutoDispatchLockSwitch';
 import { askedTimeCreateFields } from './dayOnlyPromise';
 import { openEstimateLinkNotice } from './openEstimateLink';
 import { useLinkedEstimate } from './useLinkedEstimate';
+import { useHomeMinutes } from './useHomeMinutes';
 import { ReminderModalPanel } from './CalendarRemindersStrip';
 import { midSentence, requestReason } from '../../lib/requestReason';
 
@@ -710,9 +712,10 @@ export function canSubmitAppointments({
   bookingPropertyState,
   alreadySubmitting,
   addressAskPending = false,
+  homeMinutesPending = false,
   timeChosen = true,
 }) {
-  if (!timeChosen || alreadySubmitting || addressAskPending) return false;
+  if (!timeChosen || alreadySubmitting || addressAskPending || homeMinutesPending) return false;
   return !!selectedCustomer && services.length > 0 && bookingPropertyState !== 'loading';
 }
 
@@ -1770,7 +1773,6 @@ function desktopCloseButtonStyle(disabled) {
     background: 'none',
     border: 'none',
     color: D.muted,
-    fontSize: 22,
     cursor: disabled ? 'not-allowed' : 'pointer',
     opacity: disabled ? 0.45 : 1,
     minWidth: 48,
@@ -1900,12 +1902,12 @@ function ScheduleModalHeader({
   onClose,
   onSave,
 }) {
-  const title = isReminderMode ? 'New Reminder' : 'New Appointment';
+  const title = isReminderMode ? 'New reminder' : 'New appointment';
   if (!isMobile) {
     return (
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
         <h1 id="new-appointment-title" style={{ fontFamily: ROBOTO_STACK, fontSize: 28, fontWeight: 600, color: D.text, margin: 0 }}>{title}</h1>
-        <button type="button" onClick={onClose} disabled={closeDisabled} aria-label="Close" style={desktopCloseButtonStyle(closeDisabled)}>✕</button>
+        <button type="button" onClick={onClose} disabled={closeDisabled} aria-label="Close" style={desktopCloseButtonStyle(closeDisabled)}><X size={20} aria-hidden /></button>
       </div>
     );
   }
@@ -1932,10 +1934,10 @@ function ScheduleModalHeader({
           style={{
             position: 'absolute', left: 0, top: '50%', transform: 'translateY(-50%)',
             width: 44, height: 44, borderRadius: 10, border: 'none',
-            background: 'transparent', color: D.text, fontSize: 18, lineHeight: 1,
+            background: 'transparent', color: D.text, padding: 0,
             cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
           }}
-        >×</button>
+        ><X size={20} aria-hidden /></button>
         {!isReminderMode && (
           <button
             type="button"
@@ -2124,12 +2126,19 @@ async function findServiceNamed(name, customerId) {
   return same.length === 1 ? serviceChoice(same[0]) : null;
 }
 
+// A service staff picked on the call card comes before a quote for something else.
+function quotesForService(quotes, service) {
+  if (!service?.picked) return quotes;
+  const key = (value) => String(value || '').trim().toLowerCase();
+  return quotes.filter((quote) => (quote.lines || []).some((line) => key(line.name) === key(service.name)));
+}
+
 // Book on a held call: adds the service named on the call. A quote's own services come first, so this
 // waits until the quotes and the address have settled. A person being added has no quotes. Runs once.
-function useServiceNamedOnCall(serviceName, {
+function useServiceNamedOnCall(service, {
   selectedCustomer, addingCustomer, scheduleEstimatesLoading, bookingPropertyState, linkedEstimate, serviceCount, quoteApplied, addService,
 }) {
-  const pending = useRef(serviceName);
+  const pending = useRef(service?.name);
   const ready = selectedCustomer
     ? !scheduleEstimatesLoading && ['ready', 'hidden', 'error'].includes(bookingPropertyState) : addingCustomer;
   useEffect(() => {
@@ -2146,7 +2155,7 @@ function useServiceNamedOnCall(serviceName, {
   }, [ready, serviceCount, linkedEstimate, selectedCustomer?.id]);
 }
 
-export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultAddress, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultServiceName, defaultPayer, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
+export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultAddress, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultService, defaultPayer, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
   const [modalMode, setModalMode] = useState('appointment');
   const [reminderSubmitting, setReminderSubmitting] = useState(false);
   const closeBlockedRef = useRef(false);
@@ -2352,6 +2361,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [scheduleEstimatesLoading, setScheduleEstimatesLoading] = useState(false);
   const [scheduleEstimateError, setScheduleEstimateError] = useState('');
   const [linkedEstimate, setLinkedEstimate] = useLinkedEstimate(setServices);
+  const homeMinutesPending = useHomeMinutes(services, setServices, selectedCustomer, selectedBookingProperty);
   const autoAppliedScheduleEstimateRef = useRef(null);
   const autoLinkedOpenQuoteRef = useRef(null);
 
@@ -2499,9 +2509,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       return list;
     })()
       .then((list) => { if (!cancelled) setScheduleEstimates(list); })
-      .catch((e) => {
+      .catch(() => {
         if (cancelled) return;
-        setScheduleEstimateError(e.message || 'Could not load estimates');
+        setScheduleEstimateError('Could not load the estimates.');
         setScheduleEstimates([]);
       })
       .finally(() => {
@@ -2609,8 +2619,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   );
 
   // The customer's one open quote for the address being booked, once the address has settled.
+  const quotesForBooking = quotesForService(visibleScheduleEstimates, defaultService); // never another property's
   const openQuoteForAddress = () => openEstimateLinkNotice({
-    estimates: visibleScheduleEstimates, customerId: selectedCustomer?.id, bookingPropertyState, bookingProperties, selectedPropertyId,
+    estimates: quotesForBooking, customerId: selectedCustomer?.id, bookingPropertyState, bookingProperties, selectedPropertyId,
   });
 
   // Date/Time/Tech state — default to today + next clean hour in America/New_York (P2)
@@ -3097,11 +3108,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     setLinkedEstimate(estimate);
   };
   useEffect(() => {
-    const customerId = selectedCustomer?.id;
     const auto = pickAutoScheduleEstimate({
-      customerId,
-      // Property-filtered: a quote for another property must never auto-fill.
-      estimates: visibleScheduleEstimates,
+      customerId: selectedCustomer?.id,
+      estimates: quotesForBooking,
       // A form opened from a quote books that one.
       openQuoteId: defaultEstimateId ? null : openQuoteForAddress()?.estimateId,
       isLoading: scheduleEstimatesLoading,
@@ -3117,7 +3126,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // Deliberately keyed on the schedule-estimate pipeline state only.
   }, [visibleScheduleEstimates, bookingPropertyState, bookingProperties, scheduleEstimatesLoading, scheduleEstimateError, linkedEstimate, selectedCustomer?.id, services.length]);
 
-  useServiceNamedOnCall(defaultServiceName, {
+  useServiceNamedOnCall(defaultService, {
     selectedCustomer, addingCustomer: showQuickAdd, scheduleEstimatesLoading, bookingPropertyState, linkedEstimate,
     serviceCount: services.length, quoteApplied: autoAppliedScheduleEstimateRef, addService: addServiceFromCatalog,
   });
@@ -4828,8 +4837,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     addressOnly: addressOnlyTimes,
     // Rank at the CHOSEN property, not the customer's primary.
     address: bestTimesTarget.address,
-    lat: bestTimesTarget.lat,
-    lng: bestTimesTarget.lng,
+    lat: bestTimesTarget.lat, lng: bestTimesTarget.lng,
     // Before a service is picked the search stands on a 30-minute visit
     // (owner 2026-10-24); the lines' own durations take over once added.
     durationMinutes: slotCheckDuration > 0 ? slotCheckDuration : PRE_SERVICE_SEARCH_MINUTES,
@@ -5442,7 +5450,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   // Header, footer and second-program CTA share one synchronous lock. React
   // state alone can admit two taps before the first render marks us saving.
-  const bookingFields = { selectedCustomer, services, bookingPropertyState, addressAskPending, timeChosen };
+  const bookingFields = { selectedCustomer, services, bookingPropertyState, addressAskPending, homeMinutesPending, timeChosen };
   const handleSubmit = async (separateProgram) => {
     // Codex pre-push audit P1 (round 4): the disabled attribute on the
     // primary Save button is not the only path to this handler (the
@@ -6253,7 +6261,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     <div><label style={labelStyle}>State</label><input value={quickAdd.state} onChange={e => setQuickAddField('state', e.target.value.toUpperCase().slice(0, 2))} style={inputStyle} /></div>
                   </div>
                   <div style={{ marginBottom: 8 }}><label style={labelStyle}>ZIP</label><input value={quickAdd.zip} onChange={e => setQuickAddField('zip', e.target.value)} style={inputStyle} /></div>
-                  <div style={{ marginBottom: 8 }}><label style={labelStyle}>Property Label</label><input value={quickAdd.profileLabel || ''} onChange={e => setQuickAdd(q => ({ ...q, profileLabel: e.target.value }))} style={inputStyle} placeholder="Rental - Cape Coral" /></div>
+                  <div style={{ marginBottom: 8 }}><label style={labelStyle}>Property label</label><input value={quickAdd.profileLabel || ''} onChange={e => setQuickAdd(q => ({ ...q, profileLabel: e.target.value }))} style={inputStyle} /></div>
                   {quickAddConflict && (
                     <div role="status" style={{ marginBottom: 8, padding: 10, background: D.bg, border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, color: D.text, display: 'flex', flexDirection: 'column', gap: 8 }}>
                       <div>
@@ -6276,7 +6284,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   )}
                   {newCallerBookMode && (
                     <div role="group" aria-label="New caller booking" style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8, padding: 10, background: D.bg, border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, color: D.text }}>
-                      <div>Book saves this visit with the address only. Nothing goes to the caller now: the call-recording agent adds the customer after the call and sends the confirmation.</div>
+                      <div>Nothing goes to the caller now. The reminders and confirmation wait until a customer is linked.</div>
                       {newCallerLine?.cadence && newCallerLine.cadence !== 'one_time' && (
                         <div>This service repeats. Book saves the first visit only; the plan comes from the estimate once the customer is linked.</div>
                       )}
@@ -6556,7 +6564,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               {scheduleEstimatesLoading ? (
                 <div style={{ fontSize: 14, color: D.muted, minHeight: 36, display: 'flex', alignItems: 'center' }}>Loading estimates...</div>
               ) : scheduleEstimateError ? (
-                <div style={{ fontSize: 14, color: D.red }}>{scheduleEstimateError}</div>
+                <div role="alert" style={{ fontSize: 14, color: D.red }}>{scheduleEstimateError}</div>
               ) : scheduleEstimates.length > 0 ? (
                 <>
                   <select
@@ -7423,7 +7431,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   </div>
                   <input
                     type="text"
-                    placeholder="Note (optional)"
+                    aria-label="Note"
+                    placeholder="Note"
                     value={prepayNote}
                     onChange={(e) => setPrepayNote(e.target.value)}
                     style={{ ...inputStyle, padding: '6px 10px', borderRadius: 6 }}
@@ -7476,7 +7485,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 maxLength={CUSTOMER_WORDS_MAX}
                 onChange={e => setCustomerWords(e.target.value)}
                 rows={2}
-                placeholder="Optional, what the customer said is wrong"
                 style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }}
               />
             </div>

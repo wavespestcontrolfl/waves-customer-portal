@@ -230,7 +230,7 @@ it('the slot check is told that this save writes the length only while the form 
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   const dialog = screen.getByRole('dialog', { name: 'Edit appointment' });
   expect(slotCheckState.args).toMatchObject({ serviceId: 'fixture-visit', durationEdit: true, durationMinutes: 60 });
-  const duration = within(dialog).getByText('Duration').parentElement.querySelector('input[type="number"]');
+  const duration = within(dialog).getByLabelText('Duration (minutes)');
   fireEvent.change(duration, { target: { value: '90' } });
   expect(slotCheckState.args).toMatchObject({ durationEdit: true, durationMinutes: 90 });
   // A blank Duration: the save keeps the stored length, so the check reads the stored length.
@@ -537,6 +537,9 @@ it('open times: collapsed behind Find open times on open ($0 until tapped), and 
   fireEvent.click(screen.getByTestId('find-open-times-btn'));
   expect(bestTimesState.args).toMatchObject({ enabled: true, techPick: true });
   expect(screen.getByTestId('open-times-box')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Close open times' }));
+  expect(screen.queryByTestId('open-times-box')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId('find-open-times-btn'));
   fireEvent.change(screen.getByRole('dialog', { name: 'Edit appointment' }).querySelector('input[type="date"]'), { target: { value: '2035-01-03' } });
   expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /anyway/ })).not.toBeInTheDocument();
@@ -595,9 +598,9 @@ it('jumps to the matching phone editor section without saving or losing focus', 
   vi.stubGlobal('innerWidth', 320);
   render(<Harness />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
-  const nav = screen.getByRole('navigation', { name: 'Appointment sections' });
+  const nav = screen.getByRole('tablist', { name: 'Appointment sections' });
   for (const [tab, heading] of [['Time', 'Date and time'], ['Notes', 'Notes'], ['Address', 'Location'], ['Services', 'Services and items']]) {
-    fireEvent.click(within(nav).getByRole('button', { name: tab }));
+    fireEvent.click(within(nav).getByRole('tab', { name: tab }));
     expect(screen.getByRole('heading', { name: heading })).toHaveFocus();
   }
   expect(writes()).toHaveLength(0);

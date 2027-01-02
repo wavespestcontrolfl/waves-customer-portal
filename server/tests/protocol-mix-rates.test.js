@@ -78,15 +78,15 @@ describe('protocol card mix rates', () => {
     const row = (program, num, product) => protocols[program].visits.find((v) => v.visit === num).mixRates.find((r) => r.product === product);
     // Crosscheck Plus: no more than 1 fl oz per 1,000 sq ft; the band goes out at 1.5625 gal per 1,000 sq ft.
     expect(row('pest', 1, 'LESCO Crosscheck Plus').perGallon.amount * 1.5625).toBeLessThanOrEqual(1);
-    // Taurus SC at 0.03% (0.4 fl oz per gal) is the four-a-year schedule; 0.8 is two a year.
-    expect(row('pest', 1, 'Taurus SC').perGallon.amount).toBe(0.4);
+    // The foundation at 0.06% (0.8 fl oz per gal) is two a year (owner 2027-01-01).
+    expect(row('pest', 1, 'Navigator SC').perGallon.amount).toBe(0.8);
     // Termite trenching is never weaker than 0.06% (0.8 fl oz per gal).
     expect(row('termite', 3, 'Termidor SC').perGallon.amount).toBe(0.8);
-    expect(row('termite', 3, 'Taurus SC').perGallon.amount).toBe(0.8);
+    expect(row('termite', 3, 'Navigator SC').perGallon.amount).toBe(0.8);
     // Pre-slab soil goes out of Tank #2 with the Udor, a coarse tip and under 25 psi (owner 2026-12-27; both labels); trenching does not change.
-    for (const product of ['Termidor SC', 'Taurus SC']) {
+    for (const [product, trench] of [['Termidor SC', 'Termidor SC'], ['Taurus SC', 'Navigator SC']]) {
       expect(row('termite', 7, product).sprayers).toEqual(['tank_110_2']);
-      expect(row('termite', 3, product).sprayers).toEqual(['flowzone_4_gal', 'tank_110_2']);
+      expect(row('termite', 3, trench).sprayers).toEqual(['flowzone_4_gal', 'tank_110_2']);
     }
     expect(protocols.termite.visits.find((v) => v.visit === 7).notes).toMatch(/^Spray the soil with the Udor on Tank #2: coarse tip, under 25 PSI at the nozzle/);
     // Every mosquito spray goes out of the Invatech, never the FlowZone (owner 2026-12-26).

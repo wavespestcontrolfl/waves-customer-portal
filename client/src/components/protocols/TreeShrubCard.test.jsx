@@ -141,3 +141,10 @@ it("opens a month from the year of the 6 or the 4 a year plan", () => {
   fireEvent.click(part("Starting in January").getByRole("button", { name: /July/ }));
   expect(onMonth).toHaveBeenCalledWith("Jul");
 });
+
+it("shows the scoop we picked, with its picture, and that it is not bought yet", () => {
+  show({ pictures: { scoop: "data:image/webp;base64,AAAA" } });
+  expect(part("Spread").getByText("1 lb scoop")).toBeInTheDocument();
+  expect(part("Spread").getByText("Choice 32 oz, not bought yet")).toBeInTheDocument();
+  expect(document.querySelector('img[src="data:image/webp;base64,AAAA"]')).not.toBeNull();
+});

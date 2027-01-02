@@ -14,6 +14,7 @@
  *  - Overlapping previously sequential tails (servedLastContactDate, S3 photo
  *    presigning outside the DB limiter, and annualPrepayEstimateSuggestion).
  */
+const { COMPLETED_RECORD_SQL, VISIT_COUNT_SQL } = require('../customer-visit-history');
 
 const DB_CONCURRENCY_LIMIT = 6;
 const confirmedAnnualPrepayTableDbs = new WeakSet();
@@ -53,39 +54,40 @@ function getHasAnnualPrepayTerms(db, limitDb) {
   });
 }
 
+// A customer's prepaid years with what a renewal starts from: the office's page and a technician's Billing tab.
+async function annualPrepayTermRows(db, customerId, annualPrepayTermSetupFeeFallback) {
+  const rows = await db('annual_prepay_terms as apt')
+    .leftJoin('invoices as inv', 'apt.prepay_invoice_id', 'inv.id')
+    // The immutable one-time setup share riding the prepay invoice
+    // (codex #3591 r72 P1): renewals default from the pre-tax
+    // subtotal, and the $99 setup inside it is NOT renewal coverage.
+    .leftJoin('setup_fee_claims as sfc', 'apt.prepay_invoice_id', 'sfc.invoice_id')
+    .leftJoin('scheduled_services as ss', 'apt.last_scheduled_service_id', 'ss.id')
+    .where('apt.customer_id', customerId)
+    .select(
+      'apt.*',
+      'inv.invoice_number as prepay_invoice_number',
+      'inv.status as prepay_invoice_status',
+      'inv.total as prepay_invoice_total',
+      'inv.subtotal as prepay_invoice_subtotal',
+      'sfc.amount as prepay_setup_fee_amount',
+      'inv.line_items as prepay_invoice_line_items',
+      'ss.service_type as last_scheduled_service_type',
+    )
+    .orderBy('apt.term_end', 'desc')
+    .limit(5);
+  return Array.isArray(rows)
+    ? rows.map((row) => {
+      annualPrepayTermSetupFeeFallback(row);
+      delete row.prepay_invoice_line_items;
+      return row;
+    })
+    : rows;
+}
+
 function loadAnnualPrepayTerms(db, c, hasTablePromise, limitDb, { annualPrepayTermSetupFeeFallback, logger }) {
   return hasTablePromise
-    .then((exists) => (exists
-      ? limitDb(() => Promise.resolve(
-        db('annual_prepay_terms as apt')
-          .leftJoin('invoices as inv', 'apt.prepay_invoice_id', 'inv.id')
-          // The immutable one-time setup share riding the prepay invoice
-          // (codex #3591 r72 P1): renewals default from the pre-tax
-          // subtotal, and the $99 setup inside it is NOT renewal coverage.
-          .leftJoin('setup_fee_claims as sfc', 'apt.prepay_invoice_id', 'sfc.invoice_id')
-          .leftJoin('scheduled_services as ss', 'apt.last_scheduled_service_id', 'ss.id')
-          .where('apt.customer_id', c.id)
-          .select(
-            'apt.*',
-            'inv.invoice_number as prepay_invoice_number',
-            'inv.status as prepay_invoice_status',
-            'inv.total as prepay_invoice_total',
-            'inv.subtotal as prepay_invoice_subtotal',
-            'sfc.amount as prepay_setup_fee_amount',
-            'inv.line_items as prepay_invoice_line_items',
-            'ss.service_type as last_scheduled_service_type',
-          )
-          .orderBy('apt.term_end', 'desc')
-          .limit(5),
-      ))
-      : []))
-    .then((rows) => (Array.isArray(rows)
-      ? rows.map((row) => {
-        annualPrepayTermSetupFeeFallback(row);
-        delete row.prepay_invoice_line_items;
-        return row;
-      })
-      : rows))
+    .then((exists) => (exists ? limitDb(() => annualPrepayTermRows(db, c.id, annualPrepayTermSetupFeeFallback)) : []))
     .catch((e) => {
       logger.warn(`[customers:${c.id}] annual_prepay_terms: ${e.message}`);
       return [];
@@ -223,10 +225,10 @@ function loadSharedCustomer360Sources({ db, c, req, isTechnician, currentYear, f
     visitStatsPromise: limitDb(() => Promise.resolve(
       db('service_records')
         .where({ customer_id: c.id })
-        .whereRaw("COALESCE(service_records.status, 'completed') = 'completed'")
+        .whereRaw(COMPLETED_RECORD_SQL)
         .whereNotNull('service_date')
         .first(
-          db.raw('COUNT(DISTINCT service_date)::int AS count'),
+          db.raw(`${VISIT_COUNT_SQL} AS count`),
           db.raw('MIN(service_date) AS first_date'),
           db.raw('MAX(service_date) AS last_date'),
         ),
@@ -436,4 +438,5 @@ module.exports = {
   DB_CONCURRENCY_LIMIT,
   createConcurrencyLimiter,
   loadCustomer360Sources,
+  annualPrepayTermRows,
 };

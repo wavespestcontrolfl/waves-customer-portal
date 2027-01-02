@@ -180,11 +180,65 @@ describe("invoice row bar", () => {
       expect(screen.queryByText(/WPC-QA-001/)).not.toBeInTheDocument();
     });
 
-    it("offers sending, a payment, a void and files, and nothing that is the office's", async () => {
+    it("offers a payment, a void and files on a bill with a plan, no sending, and nothing that is the office's", async () => {
       await expandInvoice({ active_payment_plan: { id: "plan-example" } }, THEIRS);
-      expect(offered().filter(Boolean).sort()).toEqual(["Add files", "Add payment", "More", "Payment", "Resend", "Void"]);
+      expect(offered().filter(Boolean).sort()).toEqual(["Add files", "Add payment", "Apply credit", "Cancel plan", "More", "Payment", "Void"]);
       for (const name of ["Record check", "Show all", "Archived", "Dashboard"]) expect(words()).not.toContain(name);
       expect(calls().filter((path) => /payment-notices|check-deposits|charts/.test(path))).toEqual([]);
+    });
+
+    const openYear = async (invoice, detail) => {
+      await expandInvoice(invoice, THEIRS);
+      const real = fetch.getMockImplementation();
+      fetch.mockImplementation(async (url, options) => (String(url).includes("full=1") ? response({ ...rows[0], ...detail }) : real(url, options)));
+      fireEvent.click(screen.getByRole("button", { name: "More actions", exact: true }));
+      fireEvent.click(screen.getByRole("button", { name: /^Annual prepay/ }));
+      await waitFor(() => expect(screen.queryByText("Loading annual prepay…")).not.toBeInTheDocument());
+    };
+
+    it("makes a bill a prepaid year for its own total", async () => {
+      await openYear({}, { annual_prepay: null, suggested_coverage: { serviceType: "Quarterly Pest Control", cadence: "quarterly" } });
+      expect(screen.getByLabelText("Prepay amount")).toBeDisabled();
+      expect(screen.getByLabelText("Plan label")).toBeEnabled();
+      expect(screen.getByLabelText("Service name on the schedule")).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Mark prepaid" })).toBeEnabled();
+      // The server takes no year from a technician that names no service.
+      fireEvent.change(screen.getByLabelText("Service name on the schedule"), { target: { value: " " } });
+      expect(screen.getByRole("button", { name: "Mark prepaid" })).toBeDisabled();
+      expect(screen.getByText("Enter the service and 1 to 24 visits.")).toBeInTheDocument();
+    });
+
+    it("only reads a prepaid year the server says is not theirs to undo", async () => {
+      // Opened from a link, the bill says it only in the year itself.
+      await openYear({ status: "paid", annual_prepay: {} }, { annual_prepay: { planLabel: "Year", termStart: "2026-03-01", removable: false } });
+      expect(screen.getByLabelText("Plan label")).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Remove annual prepay" })).not.toBeInTheDocument();
+    });
+
+    it.each([["credit_applied", false], ["amount_paid", false], [null, true]])("offers the year on an open bill with %s: %s", async (field, offers) => {
+      await expandInvoice(field ? { [field]: "20.00" } : { credit_applied: "0.00" }, THEIRS);
+      fireEvent.click(screen.getByRole("button", { name: "More actions", exact: true }));
+      expect(screen.queryAllByRole("button", { name: /^Annual prepay/ })).toHaveLength(offers ? 1 : 0);
+    });
+
+    it("can undo a prepaid year, not change it", async () => {
+      await openYear({ annual_prepay_status: "payment_pending" }, { annual_prepay: { planLabel: "Year", termStart: "2026-03-01", removable: true } });
+      expect(screen.getByLabelText("Plan label")).toBeDisabled();
+      expect(screen.queryByText(/Enter the service/)).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
+      // It says whose year, and which one, this box showed.
+      fireEvent.click(screen.getByRole("button", { name: "Remove annual prepay" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+      const removal = () => fetch.mock.calls.find(([, options]) => options?.method === "DELETE");
+      await waitFor(() => expect(removal()).toBeTruthy());
+      expect(JSON.parse(removal()[1].body)).toEqual({ customerId: customer.id, termStart: "2026-03-01" });
+    });
+
+    it.each(["paid", "prepaid", "processing"])("does not make a %s bill a prepaid year", async (status) => {
+      await expandInvoice({ status, token: "synthetic" }, THEIRS);
+      // It was all that More would have held.
+      expect(offered()).toContain("Add files");
+      expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
     });
 
     it.each([["a third party pays", { payer_billed: true }], ["is held for the office", { chemical_review_hold: true }], ["belongs to a customer with no visit yet", { read_only: true }], ["may have gone out already", { status: "scheduled", review_hold: true }]])("offers nothing on a bill that %s", async (_, extra) => {
@@ -205,6 +259,27 @@ describe("invoice row bar", () => {
       await waitFor(() => expect(calls()).toContain(`/api/admin/invoices/${baseInvoice.id}/record-payment`));
       const [, { body }] = fetch.mock.calls.find(([url]) => String(url).endsWith("/record-payment"));
       expect(JSON.parse(body)).toMatchObject({ method: "cash", totalSeen: 100 });
+    });
+
+    it("pays a bill with the customer's credit, without the office's setup fee switch", async () => {
+      const real = fetch.getMockImplementation();
+      fetch.mockImplementation(async (input, options) => (String(input).includes(`/admin/customers/${customer.id}/credits`) ? response({ balance: 200, ledger: [] }) : real(input, options)));
+      await expandInvoice({ customer_id: customer.id }, THEIRS);
+      fireEvent.click(screen.getByRole("button", { name: "Payment", exact: true }));
+      fireEvent.click(screen.getByRole("button", { name: "Apply credit", exact: true }));
+      const box = await screen.findByRole("dialog", { name: "Apply account credit" });
+      await within(box).findByText("$200.00");
+      expect(within(box).queryByText(/setup fee/i)).not.toBeInTheDocument();
+      fireEvent.click(within(box).getByRole("button", { name: "Apply & mark prepaid" }));
+      await waitFor(() => expect(calls()).toContain(`/api/admin/invoices/${baseInvoice.id}/apply-credit`));
+      expect(calls().filter((path) => /credit-context/.test(path))).toEqual([]);
+    });
+
+    it("sets up a payment plan", async () => {
+      await expandInvoice({}, THEIRS);
+      fireEvent.click(screen.getByRole("button", { name: "Payment", exact: true }));
+      fireEvent.click(screen.getByRole("button", { name: "Payment plan", exact: true }));
+      expect(await screen.findByRole("button", { name: "Create & email plan" })).toBeEnabled();
     });
 
     it.each([["active", ["Pause"]], ["paused", ["Resume"]], ["stopped", []]])("reminders that are %s offer %j", async (status, offers) => {
@@ -244,7 +319,7 @@ describe("invoice row bar", () => {
       fireEvent.click(screen.getByRole("button", { name: "More actions" }));
       fireEvent.click(within(screen.getByRole("dialog", { name: "More" })).getByRole("button", { name: "Edit" }));
       fireEvent.click((await screen.findAllByRole("button", { name: /^Save/ }))[0]);
-      expect(screen.queryAllByLabelText("Notes (optional)")).toHaveLength(boxes);
+      expect(screen.queryAllByLabelText("Notes")).toHaveLength(boxes);
       const saved = () => fetch.mock.calls.find(([, options]) => options?.method === "PUT");
       await waitFor(() => expect(saved()).toBeTruthy());
       expect(JSON.parse(saved()[1].body)).toMatchObject({ edit_version: "v1" });

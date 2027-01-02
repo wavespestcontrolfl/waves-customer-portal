@@ -1841,17 +1841,17 @@
       "These cards are the service SOPs. Product quantities come from Inventory service-product usage.",
       "Callback with live activity after the control window: rotate the active ingredient class.",
       "Do not spray repellents on active ant or German roach trails when baiting.",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC), Surf-AC 910 (or LESCO 90/10 Nonionic Surfactant), Atticus Antapex WSG (formerly Alpine WSG).",
-      "Equipment and stop order: knock, walk outside, deweb and sweep eaves/windows/doors/lanai (webs and inactive nests only — live nests follow the Bee & Wasp protocol), check the job-card Taurus SC yearly eligibility counter and apply Taurus SC 1 ft up x 1 ft out foundation band with FlowZone backpack when eligible (skip Taurus when ineligible), then LESCO Crosscheck Plus 6 ft band with FlowZone (two tanks or rinse between; NEVER spray Crosscheck over or around Trelona termite bait stations). On general pest stops, B&G 1-gal sprayer and Atticus Antapex WSG are for interior crack-and-crevice and exterior mud daubers only (never as an exterior perimeter spray; overhead yellowjacket voids follow the Bee & Wasp protocol), and skip broadcast granules on a normal recurring stop (landscape-bed WDG or granular bait is targeted non-routine baiting only).",
+      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC, Surf-AC 910 (or LESCO 90/10 Nonionic Surfactant), Atticus Antapex WSG (formerly Alpine WSG).",
+      "Equipment and stop order: knock, walk outside, deweb and sweep eaves/windows/doors/lanai (webs and inactive nests only — live nests follow the Bee & Wasp protocol), check the job card's yearly Navigator count and apply Navigator SC on a 1 ft up x 1 ft out foundation band with FlowZone backpack twice a calendar year (skip it on the other visits), then LESCO Crosscheck Plus 6 ft band with FlowZone (two tanks or rinse between; NEVER spray Crosscheck over or around Trelona termite bait stations). On general pest stops, B&G 1-gal sprayer and Atticus Antapex WSG are for interior crack-and-crevice and exterior mud daubers only (never as an exterior perimeter spray; overhead yellowjacket voids follow the Bee & Wasp protocol), and skip broadcast granules on a normal recurring stop (landscape-bed WDG or granular bait is targeted non-routine baiting only).",
       "Access judgment: inside vs outside order follows the customer's preference. If nobody is home, complete the exterior and log it (no automatic return trip). On a locked gate or loose dog, treat accessible areas, note it on the stop, and move on.",
-      "Taurus SC yearly limit (rate-dependent): 0.03% (1.6 fl oz per 4-gal FlowZone) is capped at 4 applications per calendar year with no prior 0.06% treatments, 2 at 0.03% after one 0.06% treatment, and 0 after two 0.06% treatments. Follow the job-card counter's eligibility decision — when ineligible, skip Taurus on the foundation band and apply Crosscheck perimeter band only (except at homes with Trelona termite bait stations: NEVER spray Crosscheck over or around bait stations).",
+      "Navigator SC and Taurus SC yearly limit: 0.06% (3.2 fl oz per 4-gal FlowZone), 2 applications per calendar year at a home, both products counted together. Follow the job card's count: once it is used up, skip the foundation band and apply Crosscheck perimeter band only (except at homes with Trelona termite bait stations: NEVER spray Crosscheck over or around bait stations).",
       "Escalation boundary: hand off Aggressive Colony stinging insects, first rodent visits/inspections, rodent exclusion/sealing, lawn care, tree & shrub, and palm injections to Adam/office. For honey bee swarms or wall colonies on a pest stop, do not treat and never claim Waves does live relocation; hand off to Adam/office for Bee & Wasp D14 triage (FDACS-registered beekeeper referral at fdacs.gov vs qualifying Waves eradication with mandatory 48 h+ comb removal)."
     ],
     "safety_rules": [
       "Maintain a 25 ft water setback from lakes, ponds, rivers, streams, marshes, and canals when spraying LESCO Crosscheck Plus (bifenthrin label).",
       "LESCO Crosscheck Plus at windows, doors, and eaves: 1-inch pin stream only; avoid runoff onto impervious pavement or storm drains.",
-      "LESCO Crosscheck Plus, Demand CS, Onslaught FastCap and Tekko Pro: on driveways, sidewalks and patios, spot or crack-and-crevice treatment only (labels).",
-      "Follow the job-card Taurus SC yearly counter: 0.03% (1.6 fl oz per 4-gal FlowZone) max 4/yr with no prior 0.06% treatments, 2/yr after one 0.06%, 0 after two 0.06%.",
+      "LESCO Crosscheck Plus, Cyzmic CS, Onslaught FastCap and Tekko Pro: on driveways, sidewalks and patios, spot or crack-and-crevice treatment only (labels).",
+      "Follow the job card's yearly Navigator and Taurus count: 0.06% (3.2 fl oz per 4-gal FlowZone), 2 a calendar year at most.",
       "Never spray LESCO Crosscheck Plus or other repellents over or around Trelona termite bait stations.",
       "Keep sprays off blooming plants while bees forage; keep people and pets clear of treated surfaces until dry."
     ],
@@ -1932,11 +1932,10 @@
             "epa": "10404-120"
           },
           {
-            "product": "Taurus SC",
-            "generic": "Navigator SC",
+            "product": "Navigator SC",
             "where": "Outside: foundation band, 1 ft up and 1 ft out; 1-in pin stream at openings",
             "perGallon": {
-              "amount": 0.4,
+              "amount": 0.8,
               "unit": "fl oz"
             },
             "sprayers": [
@@ -1944,8 +1943,8 @@
               "flowzone_4_gal"
             ],
             "sprayVolume": "2 qt per 160 linear ft",
-            "limit": "Per calendar year: 4 applications at this strength; or 2 at this strength and 1 at 0.8 fl oz per gal; or 2 at 0.8. Keep 15 ft from fresh water and 60 ft from bays and salt marsh",
-            "epa": "53883-279"
+            "limit": "Twice a calendar year, Navigator and Taurus counted together. Keep 15 ft from fresh water and 60 ft from bays and salt marsh",
+            "epa": "93182-23"
           },
           {
             "product": "LESCO 90/10 Nonionic Surfactant",
@@ -2188,7 +2187,7 @@
             "treatmentApplied": true,
             "catalogProductHints": [
               "Onslaught Fastcap",
-              "Demand CS",
+              "Cyzmic CS",
               "LESCO Crosscheck Plus",
               "LESCO 90/10 Nonionic Surfactant"
             ],
@@ -2204,12 +2203,13 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "The customer reported spiders. Use Onslaught FastCap, Demand CS or Crosscheck, never two in one tank. Dampen the surface, never to runoff.",
+        "notes": "The customer reported spiders. Use Onslaught FastCap, Cyzmic CS or Crosscheck, never two in one tank. Dampen the surface, never to runoff.",
         "safety": [
           "Never spray over or around Trelona termite bait stations.",
           "Crosscheck at windows, doors and eaves: 1-inch pin stream only.",
-          "LESCO Crosscheck Plus, Demand CS, Onslaught FastCap and Tekko Pro: on driveways, sidewalks and patios, spot or crack-and-crevice treatment only (labels).",
-          "Demand inside: cracks, crevices and spots. Never a pin stream or coarse spray across carpet or open hard surfaces (label).",
+          "LESCO Crosscheck Plus, Cyzmic CS, Onslaught FastCap and Tekko Pro: on driveways, sidewalks and patios, spot or crack-and-crevice treatment only (labels).",
+          "Cyzmic inside: cracks and crevices. Never a pin stream or coarse spray on carpet or hard surfaces (label).",
+          "Cyzmic outside: a band of 1 inch or less at doors and windows, no higher than 2 ft on a wall above pavement, and spots of 2 sq ft or less (label).",
           "Stay 25 ft from ponds, lakes, streams, canals and marshes. Keep spray out of drains and gutters.",
           "Inside: take pets and birds out, cover fish tanks, and keep spray off food and dishes.",
           "Keep sprays off blooming plants while bees forage; keep people and pets clear of treated surfaces until dry."
@@ -2229,7 +2229,7 @@
             "epa": "1021-2574"
           },
           {
-            "product": "Demand CS",
+            "product": "Cyzmic CS",
             "oneOf": "spider_spray",
             "where": "Webbing sites, cracks and crevices, inside or outside",
             "perGallon": { "amount": 0.2, "amountMax": 0.8, "unit": "fl oz" },
@@ -2238,8 +2238,8 @@
             "startAt": "Medium",
             "highNote": "Cleanouts or severe infestations only.",
             "sprayers": ["bg_1_gal", "flowzone_4_gal"],
-            "limit": "At most 1.2 fl oz per 1,000 sq ft a year",
-            "epa": "100-1066"
+            "limit": "At most 1.2 fl oz per 1,000 sq ft a year, with any Demand CS. Inside, 21 days between applications; sooner, spots only",
+            "epa": "53883-389"
           },
           {
             "product": "LESCO Crosscheck Plus",
@@ -2271,7 +2271,7 @@
         "visit_type": "Pest Control Re-Service: ants",
         "forPest": "ants",
         "reserviceCard": true,
-        "primary": "Identify the ant and follow the trail before applying\nInside activity: treat trails, cracks and crevices with Atticus Antapex WSG\nOutside activity: treat the foundation band with Taurus SC\nFire ant mounds: drench each mound with LESCO Crosscheck Plus",
+        "primary": "Identify the ant and follow the trail before applying\nInside activity: treat trails, cracks and crevices with Atticus Antapex WSG\nOutside activity: treat the foundation band with Navigator SC\nFire ant mounds: drench each mound with LESCO Crosscheck Plus",
         "secondary": "Treat only where there is activity\nNever spray a repellent on an active trail",
         "lineMeta": {
           "Inside activity: treat trails, cracks and crevices with Atticus Antapex WSG": {
@@ -2282,11 +2282,11 @@
             ],
             "completionApplicationMethod": "spot_treatment"
           },
-          "Outside activity: treat the foundation band with Taurus SC": {
+          "Outside activity: treat the foundation band with Navigator SC": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Taurus SC"
+              "Navigator SC"
             ]
           },
           "Fire ant mounds: drench each mound with LESCO Crosscheck Plus": {
@@ -2297,7 +2297,7 @@
             ],
             "completionApplicationMethod": "spot_treatment",
             "tankRatePerGallon": { "amount": 1, "unit": "fl_oz" },
-            "sharedRate": true
+            "noOneRate": true
           }
         },
         "material_cost": "inventory",
@@ -2308,10 +2308,10 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "The customer reported ants. Inside: Antapex, at the rate for the ant found. Outside: Taurus SC, only while the home is under its yearly limit. Fire ant mounds: Crosscheck drench. Tell the customer: Antapex and Taurus work slowly, and please do not spray over the trails.",
+        "notes": "The customer reported ants. Inside: Antapex, at the rate for the ant found. Outside: Navigator SC, only while the home is under its yearly limit. Fire ant mounds: Crosscheck drench. Tell the customer: Antapex and Navigator work slowly, and please do not spray over the trails.",
         "safety": [
           "Pharaoh ants: do not use Antapex, inside or outside.",
-          "Taurus goes outside only. At doors, windows and other openings: 1-inch pin stream.",
+          "Navigator goes outside only. At doors, windows and other openings: 1-inch pin stream.",
           "Crosscheck repels ants: fire ant mounds only, never on a trail or inside. Keep it 25 ft from water.",
           "Inside: keep spray off food and dishes. Outside: keep it out of drains, gutters and water.",
           "Keep sprays off blooming plants while bees forage; keep people and pets clear of treated surfaces until dry."
@@ -2343,20 +2343,16 @@
             "epa": "91234-401"
           },
           {
-            "product": "Taurus SC",
-            "generic": "Navigator SC",
+            "product": "Navigator SC",
             "side": "Outside",
             "where": "Outside: foundation band, 1 ft up and 1 ft out; 1-in pin stream at openings",
-            "perGallon": { "amount": 0.4, "amountMax": 0.8, "unit": "fl oz" },
-            "tankSteps": { "4": [1.6, null, 3.2] },
+            "perGallon": { "amount": 0.8, "unit": "fl oz" },
             "tankUse": { "4": "4 gal covers 1,280 linear ft: 1 ft up and 1 ft out from the foundation." },
-            "startAt": "Low",
-            "highNote": "High: twice a year at most, or once with two Low.",
             "sprayers": ["flowzone_4_gal"],
             "sprayVolume": "2 qt per 160 linear ft",
             "note": "Not for fire ants",
-            "limit": "Per calendar year: 4 Low, or 2 High, or 2 Low and 1 High. Keep 15 ft from fresh water and 60 ft from bays and salt marsh",
-            "epa": "53883-279"
+            "limit": "Twice a calendar year, Navigator and Taurus counted together. Keep 15 ft from fresh water and 60 ft from bays and salt marsh",
+            "epa": "93182-23"
           },
           {
             "product": "LESCO Crosscheck Plus",
@@ -2469,7 +2465,7 @@
       "Trapping: attic only. The number of traps fits the attic and the signs, 8 at most; the most rats caught on one job is 6 (owner 2026-12-24). Spread them apart, never bunched. The catching traps point to the entry side (owner 2026-11-23).",
       "Trap checks only on the customer's report of a sound or a dead-rat smell (owner 2026-11-23). When sealing is sold, seal first and trap on the same visit. If trapping came first, the traps stay in after sealing. The final check, about a week after sealing, removes every trap once there are no catches or fresh signs (owner 2026-12-24).",
       "Homes: Tomcat Bromethalin in a locked EVO station. Contrac Blox (second-generation; kills owls and pets that eat the rats): commercial sites only.",
-      "Refer wildlife out (raccoons, opossums, squirrels, bats). Waves does the seal-up after the animal is gone."
+      "Refer wildlife out (raccoons, opossums, squirrels, bats, moles, armadillos). Waves does the seal-up after the animal is gone."
     ],
     "safety_rules": [
       "Nitrile gloves for every trap and every rat: leptospirosis, rat-bite fever, and hantavirus in Florida cotton rats.",
@@ -2598,7 +2594,7 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nAsk the customer: leave the traps in, or take them out today. Left in: we pick them up only when the customer asks",
+        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten with hex-head self-tapping screws: fender washers on mesh, rubber-backed washers on metal covers. On block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nAsk the customer: leave the traps in, or take them out today. Left in: we pick them up only when the customer asks",
         "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nFlag inaccessible or declined repairs in the customer note\nRats still active and no traps set: call the office to add trapping to this visit\nAn entry you cannot reach or find: do not call the home sealed; tell the office trapping must continue\nRecommend sanitation or trimming when pressure is recurring",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2634,7 +2630,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Fasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge": {
+          "Fasten with hex-head self-tapping screws: fender washers on mesh, rubber-backed washers on metal covers. On block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -2781,7 +2777,7 @@
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew every trap down; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set",
+        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: steel wool with sealant over it in dry indoor spots. Outside, or a big opening: 1/4 in wire mesh (hardware cloth) or sheet metal, with sealant. Tile eaves: mortar\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten with hex-head self-tapping screws: fender washers on mesh, rubber-backed washers on metal covers. On block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew every trap down; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set",
         "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTell the customer: call us on a snap, a dead-rat smell, or to have the traps picked up. No return trip is booked",
         "lineMeta": {
           "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first": {
@@ -2808,7 +2804,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Fasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge": {
+          "Fasten with hex-head self-tapping screws: fender washers on mesh, rubber-backed washers on metal covers. On block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -2931,7 +2927,7 @@
         "month": "Any",
         "visit_type": "Roof-Entry Cover / Bird Box Installation",
         "stepsOnly": true,
-        "primary": "Roof-Entry Cover / Bird Box Installation\nCheck overhead power lines and set level, secure ladder footing before roof-edge access\nInspect roof-wall junction, soffit returns, and vents for bats or live animals before sealing (Florida bat maternity blackout Apr 15 to Aug 15: never seal occupied bat roosts)\nMeasure, cut, and fit galvanized flashing or a 1/4 in wire mesh (hardware cloth) bird box with self-tapping screws and washers and exterior sealant\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nPhotograph every finished cover before and after installation",
+        "primary": "Roof-Entry Cover / Bird Box Installation\nCheck overhead power lines and set level, secure ladder footing before roof-edge access\nInspect roof-wall junction, soffit returns, and vents for bats or live animals before sealing (Florida bat maternity blackout Apr 15 to Aug 15: never seal occupied bat roosts)\nTile, metal or flat roof, or soft wood: stop and call the office\nCut 24 gauge galvanized steel 4 in wider and taller than the opening, from a cardboard pattern; fold 1 in under on each side and file sharp edges, with gloves and eye protection on\nSoffit that comes out whole: take it down, fasten the steel behind it, then put it back; if it will not come out whole, leave it up and fit the cover over the opening\nFasten the cover to solid wood or block with hex-head self-tapping screws and rubber-backed washers, never into thin trim or through the shingles; seal the edges, leave drain gaps open\nOpening that lets air in: 1/4 in wire mesh with fender washers, never a solid cover\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nPhotograph every finished cover before and after installation",
         "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nQuote additional roofline entries or attic trapping separately if fresh rodent evidence is present",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2942,7 +2938,7 @@
         "month": "Any",
         "visit_type": "Rodent Trapping, Exclusion & Sanitation",
         "stepsOnly": true,
-        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 blackout), then seal entries: steel wool and sealant in dry indoor spots; 1/4 in wire mesh or sheet metal outside and on big gaps; mortar at tile eaves\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
+        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 blackout), then seal entries: steel wool and sealant in dry indoor spots; 1/4 in wire mesh or sheet metal outside and on big gaps; mortar at tile eaves\nSealant: DAP Concrete sealant on stucco, block and concrete; ASI 502 silicone on metal, never on concrete\nFasten with hex-head self-tapping screws: fender washers on mesh, rubber-backed washers on metal covers. On block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
         "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTell the customer: call on a snap or odor, or to have the traps picked up. No return trip is booked",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -4297,7 +4293,7 @@
       {
         "visit": 1,
         "month": "Any",
-        "primary": "Flea Treatment 1\nInspect: white-sock walk or flea comb; find where pets rest\nInterior spray: Antapex 10 g per gallon, 1 gallon per 1,000 sq ft, on carpet, rugs, floors, under furniture, under cushions, pet beds and closet floors\nGrowth regulator in the same tank: Tekko Pro 0.66 fl oz per gallon at 1 gallon per 1,000 sq ft (just under its label amount, 1 fl oz per 1,500 sq ft)",
+        "primary": "Flea Treatment 1\nInspect: walk each room or use a flea comb; find where pets rest\nInterior spray: Antapex 10 g per gallon, 1 gallon per 1,000 sq ft, on carpet, rugs, floors, under furniture, under cushions, pet beds and closet floors\nGrowth regulator in the same tank: Tekko Pro 0.66 fl oz per gallon at 1 gallon per 1,000 sq ft (just under its label amount, 1 fl oz per 1,500 sq ft)",
         "secondary": "Exterior, shaded pet zones only when pets rest outside: the same tank mix, 1 gallon per 1,000 sq ft\nConfirm the customer vacuumed and washed pet bedding before the visit\nTell the customer: vacuum daily for 14 days; some fleas for up to 2 weeks as eggs hatch\nBook treatment 2 for day 14",
         "lineMeta": {
           "Interior spray: Antapex 10 g per gallon, 1 gallon per 1,000 sq ft, on carpet, rugs, floors, under furniture, under cushions, pet beds and closet floors": {
@@ -4384,7 +4380,7 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Flea Treatment 2 (day 14)\nRepeat the white-sock or flea comb check in the same rooms; note the count\nConfirm the pet's vet flea product and daily vacuuming",
+        "primary": "Flea Treatment 2 (day 14)\nRepeat the walk or flea comb check in the same rooms; note the count\nConfirm the pet's vet flea product and daily vacuuming",
         "secondary": "Spot treat only where live fleas are found: Onslaught FastCap 0.5 fl oz per gallon, 1 gallon per 1,000 sq ft, fine fan spray\nDo not apply the growth regulator again at this visit\nFleas remain: look for wildlife, stray cats, an untreated pet; call the office. No third treatment",
         "lineMeta": {
           "Spot treat only where live fleas are found: Onslaught FastCap 0.5 fl oz per gallon, 1 gallon per 1,000 sq ft, fine fan spray": {
@@ -4433,7 +4429,7 @@
       "Add the third treatment if: day 14 has a live adult, large nymph or more than 10 bugs in the cups; or day 28 has any bug caught since day 14.",
       "Clear: 3 checks in a row, 14 days apart, with cups empty, no live bugs and no new customer reports (owner ruling 2026-12-28). Day 14 counts when nothing is found. Any bug starts the count again.",
       "Heat only after the office says go. No fogging, no growth regulator on bed bugs.",
-      "Last job of the day. Bag vacuum waste in the room; carry tools in a lidded bin."
+      "Last job of the day. Bag vacuum waste in the room."
     ],
     "safety_rules": [
       "Confirm the prep is done before treating: bedding and clothes bagged for a hot dryer cycle, clutter cleared from the bed area.",
@@ -4580,11 +4576,11 @@
       "Step 0 on every call: identify species from 15 ft back before touching anything (paper wasp, yellowjacket, bald-faced hornet, honey bee swarm or colony, carpenter bee, or mud dauber).",
       "Honey bee rule (FL R. 5E-14.151, owner D14): tell the customer both options before any work — live removal by an FDACS-registered beekeeper (fdacs.gov) or eradication by Waves (Waves does not relocate). Waves takes a honey bee colony only if all 4 hold: at or below a single-story eave, Waves can open and close the cavity, no power line within reach, and customer accepts mandatory full comb removal at 48 h+. Otherwise refer to the FDACS beekeeper list.",
       "Treat every feral honey bee colony in SW Florida as Africanized until proven otherwise. A hanging swarm with no comb usually moves on in 1–3 days; offer to wait.",
-      "Label limits: never apply Antapex WSG to honey bees (not on label); never use Taurus SC as a wasp or hornet nest knockdown; Crosscheck no more than once every 7 days; never seal an active entrance.",
+      "Label limits: never apply Antapex WSG to honey bees (not on label); never use Navigator SC or Taurus SC as a wasp or hornet nest knockdown; Crosscheck no more than once every 7 days; never seal an active entrance.",
       "Equipment: vented bee suit and veil, bee gloves, tape for boots, unvented goggles, respirator, B&G sprayer, FlowZone, pole scraper, contractor bags, 6 ft step ladder; comb-out adds pry bar, saw, insulation, sealant.",
       "Crosscheck (bifenthrin) with surfactant treats every wasp, hornet, yellowjacket and honey bee nest. Go in the evening or in the day; the label says late evening, when insects are at rest.",
       "Tell the customer: stay inside with pets during treatment and clear of the nest area for 48 hours; returning wasps hover for 1–2 days; never seal the hole; call if steady traffic remains after 48 hours (1 free re-treat within 14 days for ground or void nests). For honey bee colonies, confirm the 48 h+ comb-removal return.",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC), Atticus Antapex WSG (formerly Alpine WSG)."
+      "Cheaper generics first, the brand as the backup (log under the brand name): Atticus Antapex WSG (formerly Alpine WSG). Carpenter bees take Taurus SC only: the Navigator label gives no directions for them."
     ],
     "safety_rules": [
       "No technician with a known sting allergy performs yellowjacket, bald-faced hornet, or honey bee work.",
@@ -4600,7 +4596,7 @@
         "month": "Any",
         "visit_type": "Bee & Wasp Nest Removal",
         "primary": "Bee & Wasp Nest Removal\nIdentify species from 15 ft back: paper wasp, yellowjacket, bald-faced hornet, honey bee swarm/colony, carpenter bee, or mud dauber\nClear people and pets indoors, close nearby doors and windows, park truck facing out, and put on species PPE\nExposed paper wasp or hornet nest: soak the nest and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; once nothing moves, scrape and bag nest and stalk, then spray where it hung\nYellowjacket nest in the ground, a wall, a soffit or an eave: soak the entrance and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; leave the entrance open\nYellowjacket nest in a wall, soffit or eave that Crosscheck cannot reach: inject Atticus Antapex WSG 30 g per gallon (about 0.5 gal) via B&G; keep out of electrical hazards\nHoney bee swarm or colony: give customer both options (FDACS registered beekeeper list at fdacs.gov vs eradication by Waves); refer out unless at/below single-story eave, cavity can be opened and closed by Waves, no power line within reach, and customer accepts mandatory 48 h+ comb removal\nLog species, nest type, location, height, nest count, products with EPA numbers, before/after photos, and customer honey bee choice",
-        "secondary": "Honey bee colony Waves takes (full suit): soak the entrance and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; leave entrance open 48 h and book comb removal\nCarpenter bees: put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Taurus limit); plug holes after 48 h and advise painting bare wood\nDo not apply Antapex WSG to honey bees; do not use Taurus SC as a nest knockdown; do not seal an active entrance\nTell the customer: stay clear for 48 h, stragglers hover 1–2 days, call if steady traffic remains after 48 h (1 free re-treat within 14 days for ground/void nests)",
+        "secondary": "Honey bee colony Waves takes (full suit): soak the entrance and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; leave entrance open 48 h and book comb removal\nCarpenter bees: put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Navigator and Taurus limit); plug holes after 48 h and advise painting bare wood\nDo not apply Antapex WSG to honey bees; do not use Navigator SC or Taurus SC as a nest knockdown; do not seal an active entrance\nTell the customer: stay clear for 48 h, stragglers hover 1–2 days, call if steady traffic remains after 48 h (1 free re-treat within 14 days for ground/void nests)",
         "lineMeta": {
           "Bee & Wasp Nest Removal": {
             "scope": "exterior",
@@ -4667,7 +4663,7 @@
               "unit": "fl_oz"
             }
           },
-          "Carpenter bees: put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Taurus limit); plug holes after 48 h and advise painting bare wood": {
+          "Carpenter bees: put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Navigator and Taurus limit); plug holes after 48 h and advise painting bare wood": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -4679,7 +4675,7 @@
               "unit": "fl_oz"
             }
           },
-          "Do not apply Antapex WSG to honey bees; do not use Taurus SC as a nest knockdown; do not seal an active entrance": {
+          "Do not apply Antapex WSG to honey bees; do not use Navigator SC or Taurus SC as a nest knockdown; do not seal an active entrance": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -4744,7 +4740,6 @@
           },
           {
             "product": "Taurus SC",
-            "generic": "Navigator SC",
             "where": "Carpenter bees in localized structural wood only",
             "perGallon": {
               "amount": 0.8,
@@ -4754,7 +4749,7 @@
               "bg_1_gal"
             ],
             "sprayVolume": "into the gallery holes; plug them after 48 h",
-            "limit": "Counts toward home's yearly Taurus cap (max 2/yr at 0.8 fl oz/gal) — not a wasp nest knockdown",
+            "limit": "Counts toward home's yearly Navigator and Taurus cap (max 2/yr at 0.8 fl oz/gal) — not a wasp nest knockdown",
             "epa": "53883-279"
           }
         ]
@@ -4896,14 +4891,14 @@
       "Compliance-sensitive. The card sets workflow and product; the application follows the label, the graph and state documentation rules.",
       "Keep bait, liquid, foam and wood scopes separate: cost, warranty and follow-up differ.",
       "Inventory service-product usage shows COGS; do not tie live estimate prices to inventory quantity.",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC); Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs).",
+      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC; Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs).",
       "Inspection boundary: a real-estate WDO inspection (FDACS-13645) is a paid inspection and is never free for WaveGuard members; members get a separate free annual termite inspection. Never promise a free attic or free WDO inspection.",
       "Guarantee boundary: never verbally promise a termite guarantee or damage warranty in the field. Only the written terms of a customer's signed agreement or purchased bond apply, and all termite quotes go through office review.",
       "Bait vs liquid: Waves-owned Trelona ATBS stations are primary for prevention (annual monitoring = 1 standalone full annual inspection plus 1 quick check on a bundled pest visit; active feeding gets 60-90 day rechecks (our rule)). Liquid trenching is for active subterranean infestations."
     ],
     "safety_rules": [
       "Obtain and verify the signed Florida consumer notice (FDACS-13692) and required customer disclosures before work begins; post any required treatment notice on site.",
-      "Use exact work-order product and label rate (never weaker than 0.8 fl oz/gal for 0.06% Termidor/Taurus trenching).",
+      "Use exact work-order product and label rate (never weaker than 0.8 fl oz/gal for 0.06% Navigator/Taurus/Termidor trenching).",
       "Maintain label setbacks from wells, cisterns, French drains, ponds, and storm drains; never apply to saturated or frozen soil.",
       "Termidor SC sprayed on the outside foundation: keep it off the driveway, the garage door, the wall above them and the joint between garage and driveway (label).",
       "Wear chemical-resistant gloves, protective eyewear, long sleeves, and long pants; keep people and pets out of the work zone until dry.",
@@ -4930,8 +4925,8 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Termite Bait Installation / Monitoring\nHome with stations: open every one, look at both cartridges, and move them as little as you can\nInstall Trelona stations per label and site plan, unless the quote says Advance\nNew home: put in Trelona stations 18 to 19 ft apart, never over 20 ft, and 1 to 2 ft from the wall\nLock every cap and mark each station on the map\nLog each new cartridge and station, and any place you could not put one",
-        "secondary": "Cartridge more than 1/3 eaten, or soft and slimy: put in a new one. Mold or a few crumbs: leave it in\nWater in the station: throw out soaked bait, dig the hole 2 to 4 in deeper so it drains or move the station, and put in new bait\nLive termites: take a photo, lock the cap gently and mark Activity. With a bond, treat again where the termites are at no charge. With no bond, estimate a treatment. Check again in 60 to 90 days\nAnother brand of station: never put Trelona bait in it. Take a photo and call the office\nTrelona label bans repellent sprays over stations: skip CrossCheck around stations during general pest visits at bait homes",
+        "primary": "Termite Bait Installation / Monitoring\nHome with stations: open every one, look at both cartridges, and move them as little as you can\nInstall Trelona stations per label and site plan, unless the quote says Advance\nNew home: put in Trelona stations 18 to 19 ft apart, never over 20 ft, and 1 to 2 ft outside the roof edge (about 2 to 4 ft from the wall)\nPool cage: go around the outside of the cage and deck\nDownspout: add a station near it, never where water stands\nLock every cap and mark each station on the map\nLog each new cartridge and station, and any place you could not put one",
+        "secondary": "Cartridge more than 1/3 eaten, or soft and slimy: put in a new one. Mold or a few crumbs: leave it in\nWater in the station: throw out soaked bait, dig the hole 2 to 4 in deeper so it drains or move the station, and put in new bait\nLive termites: take a photo, lock the cap gently and mark Activity. With a bond, treat again where the termites are at no charge. With no bond, estimate a treatment. Check again in 60 to 90 days\nAnother brand of station: never put Trelona bait in it. On an install, put in ours. On a check, take a photo and call the office\nTrelona label bans repellent sprays over stations: skip CrossCheck around stations during general pest visits at bait homes",
         "material_cost": "inventory",
         "labor_cost": "station_count",
         "tiers": {
@@ -4942,21 +4937,21 @@
         },
         "notes": "Tell the customer: leave bait stations undisturbed and keep repellent sprays off station zones so termites feed on the bait.",
         "mixRates": [
-          { "product": "Trelona ATBS Bait Station", "where": "Exterior perimeter and high-risk conducive zones", "dose": "Space up to 20 ft apart around the accessible perimeter, the spacing we quote. 20 ft is the label limit: aim for 18 to 19 ft, never leave a gap over 20 ft where the soil is open, and add a station near known or likely termite activity. If the home needs more stations than the quote says, place them; inspect every year, never more than 15 months apart (or contracted cycle); skip repellent sprays near stations", "epa": "499-557" },
+          { "product": "Trelona ATBS Bait Station", "where": "Exterior perimeter and high-risk conducive zones", "dose": "Space up to 20 ft apart around the accessible perimeter, the spacing we quote. 20 ft is the label limit: aim for 18 to 19 ft, never leave a gap over 20 ft where the soil is open, and add a station near known or likely termite activity and near downspouts, never where water stands. Set them 1 to 2 ft outside the roof edge, about 2 to 4 ft from the wall, and go around the outside of a pool cage and its deck. If the home needs more stations than the quote says, place them; inspect every year, never more than 15 months apart (or contracted cycle); skip repellent sprays near stations", "epa": "499-557" },
           { "product": "Trelona Compressed Termite Bait Cartridges", "where": "Inside installed Trelona stations", "dose": "2 cartridges per station; replace a cartridge when more than 1/3 is eaten, or it has degraded", "epa": "499-557" }
         ]
       },
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Liquid Perimeter / Trench and Rod\nTaurus SC or approved termiticide per label\nTreat soil at foundation, expansion joints, plumbing penetrations, and active tube zones\nDiagram treated linear footage and gallons applied",
+        "primary": "Liquid Perimeter / Trench and Rod\nNavigator SC or approved termiticide per label\nTreat soil at foundation, expansion joints, plumbing penetrations, and active tube zones\nDiagram treated linear footage and gallons applied",
         "secondary": "Drill slab or paver zones only when required and approved\nProtect wells, drains, water bodies, and inaccessible areas per label\nSchedule reinspection based on activity",
         "lineMeta": {
-          "Taurus SC or approved termiticide per label": {
+          "Navigator SC or approved termiticide per label": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Taurus SC"
+              "Navigator SC"
             ],
             "completionApplicationMethod": "soil_drench",
             "tankRatePerGallon": {
@@ -4966,7 +4961,7 @@
           }
         },
         "completionDefaultProducts": [
-          "Taurus SC"
+          "Navigator SC"
         ],
         "material_cost": "inventory",
         "labor_cost": "linear_footage",
@@ -4976,11 +4971,10 @@
           "enhanced": false,
           "premium": true
         },
-        "notes": "High liability: exact label rate, volume, diagram and access notes. Log real trench depth to top of footing (4 gal per 10 ft per ft of depth). Tell the customer: keep people and pets clear of trenched soil until dry and do not disturb the treated foundation band.",
+        "notes": "High liability: exact label rate, volume, diagram and access notes. Log real trench depth to top of footing (4 gal per 10 ft per ft of depth). Drilled holes: plug them, wet them, then patch with Drylok Fast Plug, 3 parts to 1 part water, mixed in the mud pan and pressed in with the 3 in plastic putty knife. It sets in 3 to 5 minutes, so mix only what you can use in 3; wear gloves, glasses and a respirator. Tell the customer: keep people and pets clear of trenched soil until dry and do not disturb the treated foundation band.",
         "mixRates": [
           {
-            "product": "Taurus SC",
-            "generic": "Navigator SC",
+            "product": "Navigator SC",
             "where": "Trench and rod along the foundation",
             "perGallon": {
               "amount": 0.8,
@@ -4992,7 +4986,7 @@
             ],
             "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig at 0.8 fl oz/gal: 88 fl oz",
             "limit": "Work order's product and rate. Never weaker than 0.8 fl oz per gal. Never within 5 ft of a well. No yearly retreatment unless termites are back or the treated soil was disturbed",
-            "epa": "53883-279"
+            "epa": "93182-23"
           },
           {
             "product": "Termidor SC",
@@ -5015,7 +5009,7 @@
         "visit": 4,
         "month": "Any",
         "primary": "Foam Drill / Localized Void Treatment\nTermidor Foam or approved foam product into active galleries, wall voids, or localized inaccessible areas\nConfirm target void, drill pattern, and customer approval before application",
-        "secondary": "Plug every injection hole in commonly occupied areas and any outdoor injection hole exposed to precipitation; clean drill dust\nPair with bait or liquid when structural risk is broader than localized activity\nPhoto before and after",
+        "secondary": "Plug every injection hole in commonly occupied areas and any outdoor injection hole exposed to precipitation; clean drill dust\nDrywall holes: fill with DAP DryDex spackling\nWood holes: fill with DAP Plastic Wood-X; outdoors, paint over it once it is dry\nPair with bait or liquid when structural risk is broader than localized activity\nPhoto before and after",
         "lineMeta": {
           "Termidor Foam or approved foam product into active galleries, wall voids, or localized inaccessible areas": {
             "scope": "interior",
@@ -5053,7 +5047,7 @@
           "Never spray soil, carpet, food surfaces, or painted, stained or sealed wood.",
           "Use a 1:1, 2:1 or 3:1 mix within 24 hours. Never leave any mix in the sprayer overnight."
         ],
-        "secondary": "Protect finished surfaces and insulation\nUse foam or spray method as label and access require\nRecommend follow-up inspection for active evidence",
+        "secondary": "Spraying wood above you in a room or garage? Put a drop cloth under it\nUse foam or spray method as label and access require\nRecommend follow-up inspection for active evidence",
         "lineMeta": {
           "Apply Bora-Care or approved borate to accessible raw wood, attic members, crawlspace framing, or new construction wood": {
             "scope": "interior",
@@ -5206,36 +5200,37 @@
       {
         "visit": 1,
         "month": "Any",
-        "visit_type": "Bed pre-emergent (one-time add-on)",
-        "main_goal": "One granular pre-emergent application to the landscape beds.",
+        "visit_type": "Bed weeds (one-time)",
+        "main_goal": "Spray the weeds that are up, then one round of granules that stop new ones.",
         "primary": "Granular pre-emergent on the beds, then water in.",
-        "secondary": "Pull or clear visible weeds from the beds before applying\nConfirm bed square footage and keep granules off turf and hardscape\nAdvise homeowner to water beds in per label after application",
+        "secondary": "Spot spray weeds already up first, and keep the spray off leaves, green bark and palm trunks. No pulling\nNot on new plants until the soil has settled\nPlan sold before 2027: skip its Snapshot on this visit, one barrier at a time\nConfirm bed square footage and keep granules off turf and hardscape\nAdvise homeowner to water beds in per label after application",
         "material_cost": "inventory",
         "labor_cost": "standard",
-        "notes": "Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up.",
+        "notes": "Technician instruction: spot spray weeds already up before you apply, and pull none. Ranger Pro on most weeds, kept off leaves, green bark and palm stems. Sedgehammer or Empero on nutsedge. Stonewall does not kill weeds that are already up.",
         "lineMeta": {
           "Granular pre-emergent on the beds, then water in.": {
             "catalogProductHints": [
-              "Snapshot 2.5TG"
+              "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
             ]
           }
         },
         "labelFacts": {
           "soldAreaNoun": "of bed",
-          "rate": "1 cup per 100 sq ft of bed, about 3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Granular; water in.",
-          "ratePer1000": 3.4,
+          "rate": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Granular; water in.",
+          "ratePer1000": 4,
           "rateUnit": "lb",
+          "spotSprayProducts": ["Ranger Pro Herbicide", "Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide", "Empero Herbicide"],
           "area": "Bed square feet treated.",
-          "limit": "Label limit 600 lb per acre (13.8 lb per 1,000 sq ft) in 12 months: 4 applications, counting any lawn or Tree & Shrub program application. At least 60 days between applications.",
-          "safety": "Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up."
+          "limit": "Label limit 349 lb per acre (8.01 lb per 1,000 sq ft) a calendar year: 2 applications in 12 months. At least 112 days between applications.",
+          "safety": "Technician instruction: spot spray weeds already up before you apply, and pull none. Ranger Pro on most weeds, kept off leaves, green bark and palm stems. Sedgehammer or Empero on nutsedge. Stonewall does not kill weeds that are already up."
         },
         "mixRates": [
           {
-            "product": "Snapshot 2.5TG",
+            "product": "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer",
             "where": "Sold landscape bed square footage only",
-            "dose": "1 cup per 100 sq ft of bed, about 3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6 by target weed; 1 lb = 3 cups). Apply in two crossing passes, and water in 1/2 in within 24 hours.",
-            "limit": "Max 600 lb/acre (13.8 lb/1,000 sq ft) in 12 months; wait at least 60 days between applications.",
-            "epa": "62719-175"
+            "dose": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 349 lb/acre (8.01 lb/1,000 sq ft) a calendar year; wait at least 112 days between applications.",
+            "epa": "10404-89"
           }
         ]
       },
@@ -5392,6 +5387,628 @@
             "limit": "Max 32 fl oz per 1,000 sq ft in 12 months (2 apps, 4 months apart; spot re-sprays after 1 month). Contains indaziflam (up to 6 months soil residual).",
             "epa": "432-1532"
           }
+        ]
+      }
+    ]
+  },
+  "bed_weeds": {
+    "name": "Bed Weed Control Protocol",
+    "one_time": false,
+    "notes": [
+      "Six visits a year, every two months. The month of the visit picks the step, so every plan gets its granules three times a year, four months apart: January or February, May or June, September or October.",
+      "Routed by catalog service key (bed_weed_control), or by the name Bed Weed Control on a visit with no key.",
+      "No pulling (owner 2027-01-01)."
+    ],
+    "safety_rules": [
+      "Keep spray off leaves, green bark, palm trunks and turf. Do not spray in wind.",
+      "Keep granules off driveways, storm drains, ponds and canals.",
+      "Keep people and pets off treated areas until dry, or watered in."
+    ],
+    "visits": [
+      {
+        "visit": 1,
+        "month": "Jan",
+        "visit_type": "Spot spray and granules",
+        "main_goal": "Kill the weeds that are up, then stop new ones.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.\nSpread Stonewall over the beds, then water in.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.\nSweep stray granules off the turf and hard surfaces, back into the beds\nNot on new plants until the soil has settled\nShrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Shrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time": {
+            "treatmentApplied": false
+          },
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Spread Stonewall over the beds, then water in.": {
+            "catalogProductHints": [
+              "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+            ],
+            "exactCatalogName": true
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          },
+          {
+            "product": "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer",
+            "where": "Landscape beds only",
+            "dose": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 349 lb/acre (8.01 lb/1,000 sq ft) a calendar year; wait at least 112 days between applications.",
+            "epa": "10404-89"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide",
+          "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+        ]
+      },
+      {
+        "visit": 2,
+        "month": "Feb",
+        "visit_type": "Spot spray and granules",
+        "main_goal": "Kill the weeds that are up, then stop new ones.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.\nSpread Stonewall over the beds, then water in.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.\nSweep stray granules off the turf and hard surfaces, back into the beds\nNot on new plants until the soil has settled\nShrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Shrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time": {
+            "treatmentApplied": false
+          },
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Spread Stonewall over the beds, then water in.": {
+            "catalogProductHints": [
+              "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+            ],
+            "exactCatalogName": true
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          },
+          {
+            "product": "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer",
+            "where": "Landscape beds only",
+            "dose": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 349 lb/acre (8.01 lb/1,000 sq ft) a calendar year; wait at least 112 days between applications.",
+            "epa": "10404-89"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide",
+          "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+        ]
+      },
+      {
+        "visit": 3,
+        "month": "Mar",
+        "visit_type": "Spot spray",
+        "main_goal": "Kill the weeds that are up.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide"
+        ]
+      },
+      {
+        "visit": 4,
+        "month": "Apr",
+        "visit_type": "Spot spray",
+        "main_goal": "Kill the weeds that are up.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide"
+        ]
+      },
+      {
+        "visit": 5,
+        "month": "May",
+        "visit_type": "Spot spray and granules",
+        "main_goal": "Kill the weeds that are up, then stop new ones.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.\nSpread Snapshot over the beds, then water in.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.\nSweep stray granules off the turf and hard surfaces, back into the beds\nNot on new plants until the soil has settled\nShrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Shrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time": {
+            "treatmentApplied": false
+          },
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Spread Snapshot over the beds, then water in.": {
+            "catalogProductHints": [
+              "Snapshot 2.5TG"
+            ],
+            "exactCatalogName": true
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          },
+          {
+            "product": "Snapshot 2.5TG",
+            "where": "Landscape beds only",
+            "dose": "3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 13.8 lb per 1,000 sq ft in 12 months; wait at least 60 days between applications.",
+            "epa": "62719-175"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide",
+          "Snapshot 2.5TG"
+        ]
+      },
+      {
+        "visit": 6,
+        "month": "Jun",
+        "visit_type": "Spot spray and granules",
+        "main_goal": "Kill the weeds that are up, then stop new ones.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.\nSpread Snapshot over the beds, then water in.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.\nSweep stray granules off the turf and hard surfaces, back into the beds\nNot on new plants until the soil has settled\nShrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Shrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time": {
+            "treatmentApplied": false
+          },
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Spread Snapshot over the beds, then water in.": {
+            "catalogProductHints": [
+              "Snapshot 2.5TG"
+            ],
+            "exactCatalogName": true
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          },
+          {
+            "product": "Snapshot 2.5TG",
+            "where": "Landscape beds only",
+            "dose": "3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 13.8 lb per 1,000 sq ft in 12 months; wait at least 60 days between applications.",
+            "epa": "62719-175"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide",
+          "Snapshot 2.5TG"
+        ]
+      },
+      {
+        "visit": 7,
+        "month": "Jul",
+        "visit_type": "Spot spray",
+        "main_goal": "Kill the weeds that are up.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide"
+        ]
+      },
+      {
+        "visit": 8,
+        "month": "Aug",
+        "visit_type": "Spot spray",
+        "main_goal": "Kill the weeds that are up.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide"
+        ]
+      },
+      {
+        "visit": 9,
+        "month": "Sep",
+        "visit_type": "Spot spray and granules",
+        "main_goal": "Kill the weeds that are up, then stop new ones.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.\nSpread Stonewall over the beds, then water in.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.\nSweep stray granules off the turf and hard surfaces, back into the beds\nNot on new plants until the soil has settled\nShrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Shrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time": {
+            "treatmentApplied": false
+          },
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Spread Stonewall over the beds, then water in.": {
+            "catalogProductHints": [
+              "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+            ],
+            "exactCatalogName": true
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          },
+          {
+            "product": "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer",
+            "where": "Landscape beds only",
+            "dose": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 349 lb/acre (8.01 lb/1,000 sq ft) a calendar year; wait at least 112 days between applications.",
+            "epa": "10404-89"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide",
+          "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+        ]
+      },
+      {
+        "visit": 10,
+        "month": "Oct",
+        "visit_type": "Spot spray and granules",
+        "main_goal": "Kill the weeds that are up, then stop new ones.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.\nSpread Stonewall over the beds, then water in.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.\nSweep stray granules off the turf and hard surfaces, back into the beds\nNot on new plants until the soil has settled\nShrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Shrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time": {
+            "treatmentApplied": false
+          },
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Spread Stonewall over the beds, then water in.": {
+            "catalogProductHints": [
+              "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+            ],
+            "exactCatalogName": true
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          },
+          {
+            "product": "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer",
+            "where": "Landscape beds only",
+            "dose": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 349 lb/acre (8.01 lb/1,000 sq ft) a calendar year; wait at least 112 days between applications.",
+            "epa": "10404-89"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide",
+          "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+        ]
+      },
+      {
+        "visit": 11,
+        "month": "Nov",
+        "visit_type": "Spot spray",
+        "main_goal": "Kill the weeds that are up.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide"
+        ]
+      },
+      {
+        "visit": 12,
+        "month": "Dec",
+        "visit_type": "Spot spray",
+        "main_goal": "Kill the weeds that are up.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide"
         ]
       }
     ]

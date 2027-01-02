@@ -288,22 +288,22 @@
   "answer": "use",
   "check": "Pull the grass up",
   "sign": "Lifts like carpet, white grubs below",
-  "where": "On a spreader visit, watered in the same day.",
+  "where": "Only where you find grubs.",
   "never": "Never leave it dry on the lawn.",
   "use": {
    "products": [
-    "Dylox 6.2 G Granular Insecticide"
+    "Arena 50 WDG"
    ],
-   "amount": "3 lb per 1,000 sq ft",
+   "amount": "0.29 oz (8.2 g) per 1,000 sq ft",
    "label": {
-    "epa": "5481-641",
-    "low": 3.0,
-    "high": 3.0,
-    "unit": "lb/1,000 sq ft",
-    "quote": "3 pounds per 1,000 sq ft of turf."
+    "epa": "59639-152",
+    "low": 0.14,
+    "high": 0.29,
+    "unit": "oz/1,000 sq ft",
+    "quote": "White Grubs: 0.14 to 0.29 oz/1,000 sq ft; 4 to 8.3 grams per 1,000 sq ft. Post egg hatch application: use the upper end of the rate range."
    },
-   "repeat": "Not sooner than 7 days",
-   "limits": "2 a year on a lawn at most, for all pests together. Water it in the same day. No hand or chest spreader"
+   "repeat": "Once a year, chinch bugs and grubs together",
+   "limits": "Water it in through the thatch. Large grubs, or Arena already used this year: Dylox 420 SL, 6.9 fl oz per 1,000 sq ft in 2 gal, watered in the same day"
   },
   "sources": [
    "https://www.umass.edu/agriculture-food-environment/turf/fact-sheets/current-insecticide-approaches-for-white-grub-control",
@@ -316,22 +316,22 @@
   "answer": "use",
   "check": "Push on the raised soil",
   "sign": "Raised, winding tunnels",
-  "where": "On the tunnels only, late in the day, on dry grass.",
-  "never": "Never water it in.",
+  "where": "On the tunnels only, late in the day.",
+  "never": "Never within 25 ft of water.",
   "use": {
    "products": [
-    "Advion Insect Granule"
+    "LESCO Crosscheck Plus"
    ],
-   "amount": "3 lb per 1,000 sq ft",
+   "amount": "0.5 fl oz per 1,000 sq ft",
    "label": {
-    "epa": "100-1483",
-    "low": 0.38,
-    "high": 4.6,
-    "unit": "lb/1,000 sq ft",
-    "quote": "Apply Advion Insect Granular Bait at a rate of 0.38 to 4.6 lb product per 1000 sq ft. as a limited area treatment."
+    "epa": "10404-120",
+    "low": 0.5,
+    "high": 1.0,
+    "unit": "fl oz/1,000 sq ft",
+    "quote": "Applications should be made as late in the day as possible and should be watered in with up to 0.5 inches of water immediately after treatment."
    },
-   "repeat": "Once a year on each spot",
-   "limits": "For small young ones, mid June through July only. Big ones, or fall: note it for Dylox on the next spreader visit. A spot bait, never the whole lawn. If the soil is dry, water the spot lightly before. No watering for 3 days after. 4.6 lb per 1,000 sq ft a year at most"
+   "repeat": "Once in June and once in July",
+   "limits": "For small young ones, mid June through July only. Dry soil: water the spot first. Water it in right away, up to 1/2 inch. 1 fl oz per 1,000 sq ft a year at most, all bifenthrin together"
   },
   "sources": [
    "https://fieldreport.caes.uga.edu/publications/C918/mole-crickets-in-turf/",
@@ -1666,7 +1666,7 @@
  {
   "slug": "cat-flea",
   "answer": "use",
-  "check": "Walk in white socks",
+  "check": "Walk the room and look",
   "sign": "Tiny, dark, jumps",
   "where": "Floors, and where pets rest.",
   "never": "Never spray the pet.",

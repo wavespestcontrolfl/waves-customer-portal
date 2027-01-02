@@ -23,17 +23,20 @@ const INSTALLS = { termite_bait: TERMITE, termite_installation_setup: TERMITE, r
 // One line of the sheet: what it is called, the item or items in Inventory it takes from, and how it is entered. A count goes up by `step`;
 // `slide` is part of a tube. `choices` are sizes to
 // tap. `perUnit` is how many the technician counts in one of Inventory's:
-// 12 pads to a bag of steel wool (owner 2026-12-28). Inventory counts wire mesh in 6 × 9 pieces.
+// 12 pads to a bag of steel wool (owner 2026-12-28). Inventory counts wire mesh in 6 × 9 pieces, and
+// steel in 12 × 16 ones, what an 8 × 12 bird box takes with its folds (owner 2027-01-01).
 const count = (label, names, step = 1) => ({ label, names, step });
 const slide = (label, name) => ({ label, names: [name], slide: true });
 // Two lines (owner 2026-12-29): a screw does not always take a washer.
-const FASTENERS = [count('Screws', [/^self-tapping screw/i], 10), count('Washers', [/sealing washers/i], 10)];
+const FASTENERS = [count('Screws', [/^self-tapping screw/i], 10), count('Rubber-backed washers', [/sealing washers/i], 10)];
 // Owner 2026-12-28: steel wool, no copper mesh, and nothing typed.
 const SEALING = [
   { ...count('Steel wool pads', [/steel wool, grade #2$/i]), perUnit: 12 }, // the go-to grade
   { label: 'Wire mesh', names: [/hardware cloth/i], choices: [{ label: '6 × 9', amount: 1 }, { label: '12 × 9', amount: 2 }] },
+  count('Steel, 12 × 16', [/galvanized steel, 24 gauge, 12 x 16/i]),
   slide('Concrete sealant', /^dap concrete sealant/i),
   slide('Silicone, on metal', /^asi 502/i),
+  count('Fender washers', [/fender.*washer/i], 10), // on mesh (owner 2027-01-01)
   ...FASTENERS, // no zip ties: we do not use them (owner 2026-12-29)
 ];
 const GLUE_BOARDS = [count('Glue boards', [/glue board/i])];

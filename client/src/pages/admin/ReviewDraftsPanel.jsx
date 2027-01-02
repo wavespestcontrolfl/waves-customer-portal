@@ -1,8 +1,9 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { RefreshCw } from "lucide-react";
-import { Badge, Button, Card, Select as UiSelect } from "../../components/ui";
+import { ActionFeedback, Badge, Card, Select as UiSelect } from "../../components/ui";
+import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
+import { loadFailed } from "./reviewsLoadFailed";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 
 // Technician's-voice review texts (GATE_REVIEW_ASK_TECH_VOICE, build plan
@@ -17,23 +18,23 @@ const DAY_OPTIONS = [
   { value: "60", label: "Last 60 days" },
 ];
 
-// Why a touch fell back to the fixed text, in plain words.
+// Why a text went out as the fixed text, in plain words.
 const FALLBACK_REASONS = {
-  provider_unavailable: "the writer could not be reached",
-  fact_check_unavailable: "the fact check could not be reached",
-  fact_check_bad_answer: "the fact check gave an unusable answer",
-  repeat_check_unavailable: "the repeat check could not be reached",
-  repeat_check_bad_answer: "the repeat check gave an unusable answer",
-  out_of_time: "drafting ran out of time",
-  unsupported_sentence: "a sentence was not backed by the record",
-  timing_unsupported: "a time word was not backed by the record",
-  off_limits_topic: "it touched an off-limits topic",
-  draft_error: "drafting hit an error",
-  no_draft: "no draft passed",
-  no_comms_detail: "no specific customer detail to mention",
-  record_readback: "it echoed how the customer contacted us",
+  provider_unavailable: "The writer could not be reached",
+  fact_check_unavailable: "The fact check could not be reached",
+  fact_check_bad_answer: "The fact check gave an unusable answer",
+  repeat_check_unavailable: "The repeat check could not be reached",
+  repeat_check_bad_answer: "The repeat check gave an unusable answer",
+  out_of_time: "Drafting ran out of time",
+  unsupported_sentence: "A sentence was not backed by the record",
+  timing_unsupported: "A time word was not backed by the record",
+  off_limits_topic: "The draft touched an off-limits topic",
+  draft_error: "Drafting hit an error",
+  no_draft: "No draft passed the checks",
+  no_comms_detail: "No specific customer detail to mention",
+  record_readback: "The draft echoed how the customer contacted us",
+  long_link: "The draft did not fit with the full review link",
 };
-const LONG_LINK = "long_link";
 
 const HOLD_TEXT = {
   overdue_invoice: "overdue bill",
@@ -53,7 +54,7 @@ const stepLabel = (step, channel) =>
 
 const PAYMENT_DROP = "payment_hold_dropped";
 const FRICTION_HOLD = "recent_friction";
-const holdText = (hold) => HOLD_TEXT[hold] || String(hold || "payment hold").replace(/_/g, " ");
+const holdText = (hold) => HOLD_TEXT[hold] || "payment hold";
 
 // A badge marks a text that did not go out as drafted. A draft has none: its
 // last line says when it was drafted and whether it was sent.
@@ -75,19 +76,25 @@ function whenLabel(d) {
 }
 
 function statusReasonText(d) {
-  if (d.reason === LONG_LINK) {
-    return "The review link could not be shortened and the draft would not fit with the full link, so this step uses the fixed text.";
-  }
-  if (d.outcome === "fallback") {
-    return `No draft passed, so this step uses the fixed text: ${FALLBACK_REASONS[d.reason] || String(d.reason || "no reason recorded").replace(/_/g, " ")}.`;
-  }
+  if (d.outcome === "fallback") return FALLBACK_REASONS[d.reason] || "No reason recorded";
   if (d.reason === PAYMENT_DROP) {
-    return `Not sent: the payment hold (${holdText(d.hold?.hold)}) outlasted its 3-day window${d.hold?.heldSince ? `, held since ${fmtET(d.hold.heldSince)}` : ""}.`;
+    return `The payment hold (${holdText(d.hold?.hold)}) outlasted its 3-day window${d.hold?.heldSince ? `, held since ${fmtET(d.hold.heldSince)}` : ""}.`;
   }
-  if (d.reason === FRICTION_HOLD) {
-    return "Not sent: recent billing dispute or complaint in the last 72 hours.";
-  }
+  if (d.reason === FRICTION_HOLD) return "Billing dispute or complaint in the last 72 hours.";
   return null;
+}
+
+// What stands behind the draft, without repeating it: the record lines it used, then any sentence that has none.
+function DraftEvidence({ sentences }) {
+  const quotes = [...new Set(sentences.flatMap((s) => s.quotes))];
+  const unbacked = sentences.filter((s) => !s.ask_only && !s.greeting_only && !s.quotes.length);
+  if (!quotes.length && !unbacked.length) return null;
+  return (
+    <ul className="list-none space-y-1 text-ui-body text-zinc-700">
+      {quotes.map((quote) => <li key={quote}>From the record: &ldquo;{quote}&rdquo;</li>)}
+      {unbacked.map((s) => <li key={s.sentence}>Not in the record: &ldquo;{withLink(s.sentence)}&rdquo;</li>)}
+    </ul>
+  );
 }
 
 function DraftCard({ d }) {
@@ -112,26 +119,10 @@ function DraftCard({ d }) {
       {reasonLine && <p className="text-ui-body text-zinc-700">{reasonLine}</p>}
       {d.outcome === "held" && d.repeat && (
         <p className="text-ui-body text-zinc-700">
-          Not sent: &ldquo;{withLink(d.repeat.sentence)}&rdquo; repeats text {Number(d.repeat.earlierStep) + 1}: &ldquo;{d.repeat.earlierQuote}&rdquo;
+          &ldquo;{withLink(d.repeat.sentence)}&rdquo; repeats text {Number(d.repeat.earlierStep) + 1}: &ldquo;{d.repeat.earlierQuote}&rdquo;
         </p>
       )}
-      {d.sentences.length > 0 && (
-        <ul className="list-none space-y-1 text-ui-body text-zinc-700">
-          {d.sentences.map((s, i) => (
-            <li key={i}>
-              <span className="text-zinc-900">{withLink(s.sentence)}</span>
-              {" · "}
-              {s.ask_only
-                ? "the review request"
-                : s.greeting_only
-                  ? "a greeting"
-                  : s.quotes.length
-                    ? `from the record: ${s.quotes.map((q) => `"${q}"`).join(", ")}`
-                    : "no record line"}
-            </li>
-          ))}
-        </ul>
-      )}
+      <DraftEvidence sentences={d.sentences} />
       <p className="text-ui-caption text-zinc-500">
         {whenLabel(d)} {fmtET(d.createdAt)}
         {d.outcome === "held"
@@ -147,19 +138,17 @@ function DraftCard({ d }) {
 export default function ReviewDraftsPanel() {
   const [days, setDays] = useState("14");
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const gen = useRef(0);
   const load = useCallback(() => {
     const mine = ++gen.current;
-    setLoading(true);
     setError(null);
     return adminFetch(`/admin/review-requests/tech-voice-drafts?days=${days}`)
       .then((d) => { if (mine === gen.current) setData({ ...d, window: days }); })
-      .catch((e) => { if (mine === gen.current) setError(e.message); })
-      .finally(() => { if (mine === gen.current) setLoading(false); });
+      .catch((e) => { if (mine === gen.current) setError(e.message); });
   }, [days]);
   useEffect(() => { load(); }, [load]);
+  useVisiblePageRefresh(load, { intervalMs: 0 });
 
   // Only what was loaded for the selected window is shown: a load still in
   // flight for the last window can land after the selection changed.
@@ -179,11 +168,8 @@ export default function ReviewDraftsPanel() {
             <option key={o.value} value={o.value}>{o.label}</option>
           ))}
         </UiSelect>
-        <Button onClick={load} disabled={loading}>
-          <RefreshCw size={14} /> Refresh
-        </Button>
       </div>
-      {error && <p className="text-ui-body text-alert-fg">Could not load the texts: {error}</p>}
+      {error && <ActionFeedback error onRetry={load}>{loadFailed("Texts", error)}</ActionFeedback>}
       {holds.length > 0 && (
         <Card className="p-4 space-y-2">
           <h3 className="text-ui-label font-medium text-zinc-900">Held for payment</h3>
@@ -208,7 +194,7 @@ export default function ReviewDraftsPanel() {
       {drafts.map((d) => <DraftCard key={d.id} d={d} />)}
       {shown?.truncated && (
         <p className="text-ui-body text-zinc-600">
-          Showing the newest {drafts.length} in this window. Older ones are not listed; pick a shorter window to see every text in it.
+          Showing the newest {drafts.length} in this window. Pick a shorter window to see every text in it.
         </p>
       )}
     </div>

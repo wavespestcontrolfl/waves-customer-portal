@@ -429,7 +429,10 @@ const heldByEarlier = (rows) => rows.some((row) => row.person_check === 'yes' ||
 
 // "Thanks" needs no reply. "Yes" does when it answers something we asked. The daily limit is for real questions, so a closer never
 // reaches the paid draft (owner 2027-01-01). What counts as one is the office's own rule, sms-closed-thread.js.
-const readsAsCloser = (body) => require('./sms-closed-thread').closesThread(body, { awaitingAnswer: false }) || require('./sms-intent').isQuietSmsReaction(body);
+const readsAsCloser = (body) => {
+  const { closesThread, isSelfDone } = require('./sms-closed-thread');
+  return closesThread(body, { awaitingAnswer: false }) || isSelfDone(body) || require('./sms-intent').isQuietSmsReaction(body);
+};
 function noReplyNeeded(decision, recentSmsThread = [], body = '') {
   // a bare TEXT or CALL answers our own lead text, and lead-call-text-followup.js replies to it; "TEXT 请改到周五" and "Call?" say more
   if (/^[a-z\s'".,!]*$/i.test(body) && require('./sms-service-intent').parseCallTextReply(body)) return true;
@@ -787,6 +790,8 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
 
     const Anthropic = require('@anthropic-ai/sdk');
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+    // Only in this lane, where a person reads the reply before it goes out.
+    context.quotesAndEmails = await require('./sms-quotes-emails-facts').loadQuotesAndEmails({ customer, phone: inboundPhone, db });
 
     const { parsed, passes, converged, model, promptVersion, openTimesSnapshot, paymentStatusSnapshot, labelFactsSnapshot, factsGeneratedAt, factsBlock, reserviceBooked, zelleInvoiceId } = await drafter.generateGroundedDraft({
       laneId: 'estimate_followup', // the drafter's own lanes are the live SMS ones

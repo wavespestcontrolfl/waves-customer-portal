@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { useEffect, useRef, useState } from "react";
 import AdminSectionNav from "../../../components/admin/AdminSectionNav";
-import { Button, Card, CardBody, Field, Input } from "../../../components/ui";
+import { Button, Card, CardBody, Field, Input, Select } from "../../../components/ui";
 import { etDateString, formatETDateOnly } from "../../../lib/timezone";
 
 // Every window ends today; the server resolves each id (periodStartDate in admin-dashboard.js).
@@ -46,32 +46,24 @@ function activeSectionId(els, navBottom, atEnd) {
   return id;
 }
 
-// One swipe row of periods. Custom asks for a start date and runs through today.
+// One drop-down of periods. Custom asks for a start date and runs through today.
 function PeriodRow({ period, customRange, onSelectPeriod, onApplyCustomRange }) {
   const [draftFrom, setDraftFrom] = useState(null); // null = the date box is closed
   const today = etDateString();
   return (
     <div className="relative">
-      <div role="group" aria-label="Period" className="u-scroll-strip flex gap-2">
-        {PERIODS.map((p) => (
-          <Button
-            key={p.id}
-            aria-pressed={period === p.id}
-            className="shrink-0"
-            onClick={() => { onSelectPeriod(p.id); setDraftFrom(null); }}
-          >
-            {p.label}
-          </Button>
-        ))}
-        <Button
-          aria-pressed={period === "custom"}
-          className="shrink-0"
-          onClick={() => setDraftFrom(draftFrom === null ? customRange?.from || "" : null)}
-        >
-          {period === "custom" && customRange
-            ? `Since ${formatETDateOnly(customRange.from, { month: "short", day: "numeric", year: "numeric" })}`
-            : "Custom"}
-        </Button>
+      <div className="flex justify-end">
+        <span className="w-[176px] shrink-0">
+          <Select data-swipe-free className="waves-ice-select" aria-label="Period" value={draftFrom !== null ? "pick" : period} onChange={(e) => {
+            if (e.target.value === "pick") { setDraftFrom(customRange?.from || ""); return; }
+            onSelectPeriod(e.target.value);
+            setDraftFrom(null);
+          }}>
+            {PERIODS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            {customRange && period === "custom" && <option value="custom">Since {formatETDateOnly(customRange.from, { month: "short", day: "numeric", year: "numeric" })}</option>}
+            <option value="pick">Custom</option>
+          </Select>
+        </span>
       </div>
       {draftFrom !== null && (
         <Card className="absolute right-0 top-full z-30 mt-1 w-[min(320px,100%)]">

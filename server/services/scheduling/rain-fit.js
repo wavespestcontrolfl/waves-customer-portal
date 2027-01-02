@@ -159,6 +159,7 @@ const LAWN_24H_EXCLUDED_KEYS = new Set([
   'plugging',
   'area_addon_fire_ant_yard',
   'area_addon_bed_pre_emergent',
+  'bed_weed_control',
 ]);
 
 const LAWN_24H_KEYS = new Set([
@@ -174,7 +175,7 @@ const LAWN_24H_KEYS = new Set([
   'area_addon_hardscape_weed',
 ]);
 
-const LAWN_24H_EXCLUDED_WORDS = /\b(granular|pre[- ]?emergent|soil\s*test|dethatch\w*|plugging|top[- ]?dress\w*|fire\s*ant)\b/i;
+const LAWN_24H_EXCLUDED_WORDS = /\b(granular|pre[- ]?emergent|soil\s*test|dethatch\w*|plugging|top[- ]?dress\w*|fire\s*ant|bed\s*weeds?)\b/i;
 const LAWN_24H_INCLUDED_WORDS = /\b(lawn|turf|weed|herbicide)\b/i;
 
 function isLawn24hService(service) {

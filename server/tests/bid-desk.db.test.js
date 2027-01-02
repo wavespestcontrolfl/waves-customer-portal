@@ -1185,6 +1185,15 @@ describeDb('Bid Desk (PostgreSQL)', () => {
       const after = await sites();
       expect([after.bonfire.signedUp, after.punta_gorda.signedUp]).toEqual([true, true]);
     });
+    test('tries the patterns once on each sender, however many emails they sent', async () => {
+      const { listSites } = require('../services/bid-desk/sites');
+      let read;
+      const keep = (query) => { if (/emails/.test(query.sql)) read = query; };
+      mockPg.on('query', keep);
+      try { await listSites(); } finally { mockPg.removeListener('query', keep); }
+      expect(read.sql).toMatch(/from "senders" where from_address ~\* /);
+      expect(read.sql).not.toMatch(/from "emails" where from_address ~\* /);
+    });
     test('every site has its logo file', () => {
       const { SITES } = require('../services/bid-desk/sites');
       for (const { logo } of SITES) expect(require('fs').existsSync(require('path').join(__dirname, '../../client/public/brands', logo))).toBe(true);

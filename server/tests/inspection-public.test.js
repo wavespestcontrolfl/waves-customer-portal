@@ -77,10 +77,12 @@ jest.mock('../services/scheduling/zone-day-funnel', () => ({
 
 const mockBookingConfig = jest.fn(async () => ({}));
 const mockBuildAvailability = jest.fn(async () => ({ slots: [], days: [] }));
+const mockReadRainOutlook = jest.fn(async () => null);
 const mockCreateSelfBooking = jest.fn(async () => ({ ok: true, body: { booking: { id: 'sb-1' } } }));
 jest.mock('../routes/booking', () => ({
   _internals: {
     loadBookingConfig: (...args) => mockBookingConfig(...args),
+    readRainOutlook: (...args) => mockReadRainOutlook(...args),
     buildBookingAvailability: (...args) => mockBuildAvailability(...args),
     createSelfBooking: (...args) => mockCreateSelfBooking(...args),
     // GATE_BOOK_CAPACITY_COMMIT + GATE_SCHEDULING_CAPACITY (owner 2026-09-28,
@@ -1234,6 +1236,17 @@ describe('Codex #4737 r5 P2: a retired assessment catalog row is not bookable', 
 });
 
 describe('Codex #4737 r7 P2: a retired assessment offers no times', () => {
+  test('GET asks for the forecast before the address checks answer, so the visitor does not wait for one after the other', async () => {
+    firstResults.leads = { ...LINKED_LEAD, customer_id: 'cust-1' };
+    firstResults.customers = { id: 'cust-1', phone: '9415550101', address_line1: '123 Palm Ave', city: 'Bradenton', state: 'FL', zip: '34209', latitude: 27.4, longitude: -82.5 };
+    listResults.scheduled_services = [];
+    mockReadRainOutlook.mockClear();
+    let askedFirst = null;
+    mockCounty.mockImplementationOnce(async () => { askedFirst = mockReadRainOutlook.mock.calls.length > 0; return 'Manatee County'; });
+    await callGet(mintLeadConsultationToken(LEAD_ID));
+    expect(askedFirst).toBe(true);
+  });
+
   test('GET answers ok with no availability and booking_unavailable; availability/find-slots answer 503', async () => {
     firstResults.leads = { ...LINKED_LEAD, customer_id: 'cust-1' };
     firstResults.customers = { id: 'cust-1', phone: '9415550101', address_line1: '123 Palm Ave', city: 'Bradenton', state: 'FL', zip: '34209', latitude: 27.4, longitude: -82.5 };

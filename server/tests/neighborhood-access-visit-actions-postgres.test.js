@@ -224,6 +224,40 @@ postgres('neighborhood gate codes from a visit', () => {
       expect(await shown(v)).toEqual(['1111', '2222']);
     });
 
+    test('every screen gets when a code last worked: the day feed, the office and the technician', async () => {
+      const n = await neighborhood('Poplar Green');
+      const [used, untried] = [await entry(n, { code: '6161' }), await entry(n, { code: '7272', gate_label: 'Service gate' })];
+      const v = await visit(n);
+      const feed = async () => Object.fromEntries(compilePropertyAlerts({ neighborhoodGate: (await neighborhoodGateEntriesForVisits(trx, [v])).get(v.id), neighborhoodActions: true })
+        .map((alert) => [alert.neighborhoodEntryId, alert]));
+      const listed = async (who, path) => {
+        mockStaff = who;
+        const { entries } = (await call('GET', path)).body.neighborhoods.find((h) => h.id === n);
+        mockStaff = tech;
+        return entries.map((e) => [e.code, e.lastWorkedAt]);
+      };
+      const everywhere = async (time) => {
+        const alerts = await feed();
+        expect(alerts[used].neighborhoodLastWorkedAt?.toISOString()).toBe(time);
+        expect(alerts[untried].neighborhoodLastWorkedAt).toBeUndefined();
+        expect(await listed(admin, `/?neighborhood=${n}`)).toEqual([['6161', time || null], ['7272', null]]);
+        expect(await listed(tech, `/mine?neighborhood=${n}`)).toEqual([['6161', time || null], ['7272', null]]);
+      };
+      // Confirmed by the office is not "worked".
+      await everywhere(undefined);
+      await worked(v.id, used, '6161');
+      await nextDay();
+      const time = (await trx('gate_code_results').first('tried_at')).tried_at.toISOString();
+      await everywhere(time);
+      // It failed at a later stop: when it last worked still stands.
+      await wrong((await visit(n)).id, used);
+      await everywhere(time);
+      // Another code in its place has not worked yet.
+      await trx('neighborhood_access').where({ id: used }).update({ code: '6262' });
+      expect((await feed())[used].neighborhoodLastWorkedAt).toBeUndefined();
+      expect(await listed(admin, `/?neighborhood=${n}`)).toEqual([['6262', null], ['7272', null]]);
+    });
+
     test('takes back a wrong report, and a second tap on one visit is one answer', async () => {
       const n = await neighborhood('Oak Bend');
       const id = await entry(n, { code: '3131' });

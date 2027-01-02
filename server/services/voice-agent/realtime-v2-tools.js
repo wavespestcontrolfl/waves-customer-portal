@@ -25,7 +25,9 @@ const REALTIME_V2_TOOL_DEFS = Object.freeze([
   fnTool('book_visit', 'Book an appointment from find_slots slot_ref. New callers require confirmed street address + ZIP read-back first.', {
     slot_ref: strProp(), service: strProp('Service name (e.g., "Quarterly Pest Control Service", "One-Time Pest Control Service", "Rodent Trapping Service", "Waves Assessment").'), first_name: strProp(), last_name: strProp(), address_line1: strProp(), city: strProp(), zip: strProp(), address_confirmed: { type: 'boolean' }, callback_phone: strProp(),
   }, ['slot_ref', 'service']),
-  fnTool('reschedule_visit', 'Move a verified primary caller upcoming visit, or give live ETA + alert office inside the notice window.', { slot_ref: strProp(), visit_ref: strProp(), reason: strProp() }),
+  fnTool('reschedule_visit', 'Move a verified primary caller upcoming visit, or give live ETA + alert office inside the notice window.', {
+    slot_ref: strProp(), visit_ref: strProp(), reason: strProp(), linked: { type: 'string', enum: ['both', 'one'], description: 'Only after this tool named another job of the same visit and the caller answered: both = move them together, one = only this visit.' },
+  }),
   fnTool('log_callback', 'Save a lead, callback note, contact opt-out/preference, or between-visit re-service ticket without hanging up.', {
     first_name: strProp(), last_name: strProp(), callback_phone: strProp(), address_line1: strProp(), city: strProp(), zip: strProp(), requested_service: strProp(), preferred_date_time: strProp(), call_summary: strProp(), contact_preference: strProp(),
     preferred_contact_method: { type: 'string', enum: ['phone', 'sms', 'email', 'unspecified'] }, do_not_contact_request: { type: 'boolean' },
@@ -368,7 +370,7 @@ async function isLiveCallRecord(db, ctx) {
 
 async function handleInside24hVisit(svc, ctx) {
   const isToday = dateOnlyString(svc.scheduled_date) === etDateString();
-  const eta = isToday ? await require('./relay-visit').todayEtaText(ctx.customerId, { tier: 'full', recognisedContact: true }).catch(() => '') : '';
+  const eta = isToday ? await require('./relay-visit').todayEtaText(ctx.customerId, { tier: 'full', recognisedContact: true, arrivalTime: false }).catch(() => '') : '';
   const liveCall = await isLiveCallRecord(ctx.db || require('../../models/db'), ctx);
   const alerted = !liveCall ? false : Boolean(await require('./relay-alert').alertOwnerHotLead({
     first_name: ctx.customer?.first_name || null, phone: ctx.from, lead_quality: 'hot',
@@ -495,7 +497,7 @@ async function mapRescheduleCommitErr(err, svc, date, startClock, ctx) {
   throw err;
 }
 
-async function executeVoiceRescheduleCommit({ svc, elig, offer, matched, startClock, hhmm, ctx, reschedulePublic }) {
+async function executeVoiceRescheduleCommit({ svc, elig, offer, matched, startClock, hhmm, ctx, reschedulePublic, note }) {
   const dur = svc.estimated_duration_minutes || offer.duration || 60;
   const newWindow = { start: String(matched.start_time || matched.startTime24 || startClock).slice(0, 5), end: String(matched.end_time || matched.endTime24 || hhmm(offer.startMinutes + dur)).slice(0, 5) };
   const { beforeMove, moveGuard } = buildVoiceMoveGuards(svc, elig, offer.date, newWindow, ctx, reschedulePublic);
@@ -513,12 +515,28 @@ async function executeVoiceRescheduleCommit({ svc, elig, offer, matched, startCl
   await require('../appointment-reminders').handleReschedule(svc.id, `${offer.date}T${newWindow.start}`, { sendNotification: false, expectSchedule: { date: offer.date, windowStart: newWindow.start } })
     .catch((err) => logger.warn(`[voice-v2] handleReschedule reminder sync failed for ${svc.id}: ${safeErrCode(err)}`));
   if (typeof ctx.markRescheduled === 'function') ctx.markRescheduled(svc.id, { confirmed: true });
-  return `Visit rescheduled to ${offer.date} (${formatArrivalRange(`${newWindow.start}:00`, newWindow.start)}). Tell the caller clearly.`;
+  return `Visit rescheduled to ${offer.date} (${formatArrivalRange(`${newWindow.start}:00`, newWindow.start)}). Tell the caller clearly.${note}`;
 }
 
 function isSameSlotUnheldReplay(svc, offerDate, startClock) {
   return !require('../visit-hold').rowIsHeld(svc) && ['pending', 'confirmed', 'rescheduled'].includes(svc.status)
     && dateOnlyString(svc.scheduled_date) === offerDate && String(svc.window_start || '').slice(0, 5) === startClock;
+}
+
+// Moves this one visit, by its own rules. `note` is added to what the caller is told.
+async function moveOneVisit({ svc, elig, offer, startClock, hhmm, db, ctx, reschedulePublic }, note) {
+  const config = await require('../../routes/booking')._internals.loadBookingConfig();
+  const guardMsg = await checkRescheduleNoticeAndLimits({ svc, elig, offerDate: offer.date, startClock, config, db, ctx, reschedulePublic });
+  if (guardMsg) return guardMsg;
+  const avail = await reschedulePublic.buildAvailabilityForService(svc, { rangeFrom: offer.date, rangeTo: offer.date, config, offer: false });
+  const matched = findMatchedRescheduleSlot(avail, offer.date, offer.startMinutes);
+  if (!matched) return require('./relay-booking').SLOT_NOT_OPEN;
+  if (ctx.sandbox === true) {
+    if (typeof ctx.markRescheduled === 'function') ctx.markRescheduled(svc.id, { confirmed: true, sandbox: true });
+    return `Sandbox test: verified >24h move for ${svc.service_type} to ${offer.date}. Nothing written on sandbox.`;
+  }
+  if (!(await isLiveCallRecord(db, ctx))) return 'Rescheduling cannot be finalized without a live call record; save details with log_callback instead.';
+  return executeVoiceRescheduleCommit({ svc, elig, offer, matched, startClock, hhmm, ctx, reschedulePublic, note });
 }
 
 async function handleRescheduleVisit(args, ctx) {
@@ -535,18 +553,10 @@ async function handleRescheduleVisit(args, ctx) {
   const hhmm = (mins) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
   const startClock = hhmm(offer.startMinutes);
   if (isSameSlotUnheldReplay(loaded.svc, offer.date, startClock)) return replayReplyText(offer.date, startClock);
-  const config = await require('../../routes/booking')._internals.loadBookingConfig();
-  const guardMsg = await checkRescheduleNoticeAndLimits({ svc: loaded.svc, elig: loaded.elig, offerDate: offer.date, startClock, config, db, ctx, reschedulePublic });
-  if (guardMsg) return guardMsg;
-  const avail = await reschedulePublic.buildAvailabilityForService(loaded.svc, { rangeFrom: offer.date, rangeTo: offer.date, config, offer: false });
-  const matched = findMatchedRescheduleSlot(avail, offer.date, offer.startMinutes);
-  if (!matched) return require('./relay-booking').SLOT_NOT_OPEN;
-  if (ctx.sandbox === true) {
-    if (typeof ctx.markRescheduled === 'function') ctx.markRescheduled(loaded.svc.id, { confirmed: true, sandbox: true });
-    return `Sandbox test: verified >24h move for ${loaded.svc.service_type} to ${offer.date}. Nothing written on sandbox.`;
-  }
-  if (!(await isLiveCallRecord(db, ctx))) return 'Rescheduling cannot be finalized without a live call record; save details with log_callback instead.';
-  return executeVoiceRescheduleCommit({ svc: loaded.svc, elig: loaded.elig, offer, matched, startClock, hhmm, ctx, reschedulePublic });
+  return require('./linked-visits-call').moveWithLinked({
+    svc: loaded.svc, args, date: offer.date, start: startClock, ctx, isLive: () => isLiveCallRecord(db, ctx),
+    moveOne: (note) => moveOneVisit({ ...loaded, offer, startClock, hhmm, db, ctx, reschedulePublic }, note),
+  });
 }
 
 async function handleLogCallback(args, ctx) {

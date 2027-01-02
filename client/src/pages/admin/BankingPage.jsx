@@ -105,6 +105,7 @@ const plainWord = (word) => {
 };
 // Holds the line of a figure still being read.
 const BLANK_LINE = "\u00a0";
+const PAYOUTS_A_PAGE = 20; // the limit the payouts read asks for
 const payoutCount = (n) => `${n} payout${n === 1 ? "" : "s"}`;
 // Money clawed back or a payout that never happened needs an alert badge.
 const PAYOUT_ALERTS = new Set(["failed", "canceled", "reversed"]);
@@ -513,6 +514,7 @@ function PayoutsTab() {
   });
   const waiting = items.filter((item) => !item.reconciled).length;
   const total = list.paging?.total || 0;
+  const onePage = page === 1 && total <= PAYOUTS_A_PAGE;
   return (
     <MoneySectionCard
       title="Recent payouts"
@@ -545,18 +547,23 @@ function PayoutsTab() {
       )}
       {(total > 0 || page > 1) && (
         <div className="money-card-section-pad">
-          <TablePagination
-            label="Payouts"
-            itemLabel="payouts"
-            page={page}
-            totalPages={list.paging?.pages || page}
-            total={total}
-            pageSize={20}
-            onPageChange={(next) => {
-              setExpanded(null);
-              setPage(next);
-            }}
-          />
+          {/* One page needs no "1–1 of 1": its count is enough. */}
+          {onePage ? (
+            <span role="status" className="text-ink-secondary">{payoutCount(total)}</span>
+          ) : (
+            <TablePagination
+              label="Payouts"
+              itemLabel="payouts"
+              page={page}
+              totalPages={list.paging?.pages || page}
+              total={total}
+              pageSize={PAYOUTS_A_PAGE}
+              onPageChange={(next) => {
+                setExpanded(null);
+                setPage(next);
+              }}
+            />
+          )}
         </div>
       )}
     </MoneySectionCard>
@@ -712,7 +719,7 @@ function ExportsTab() {
           loading={downloading}
           className="w-full sm:w-auto sm:justify-self-start"
         >
-          {"Generate & download"}
+          Download
         </Button>
       </div>
       {previewLoading && <ActionFeedback>Loading export preview…</ActionFeedback>}

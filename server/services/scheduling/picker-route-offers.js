@@ -19,6 +19,9 @@ function pickerRouteOffersOn() {
   return require('../../config/feature-gates').pickerRouteOffersLive() && routeOffers.bookingRouteOffersOn();
 }
 
+/** Will this list ask for driven-route hours? `asked`: the page's `routeOffers`. */
+const listsDrivenHours = (asked) => Boolean(asked) && pickerRouteOffersOn();
+
 /** What the route needs to know of the visit, the same at the list and at the save. */
 function visitFacts({ service_type: serviceType, is_recurring: recurring, is_callback: callback }) {
   return {
@@ -35,7 +38,7 @@ function visitFacts({ service_type: serviceType, is_recurring: recurring, is_cal
  * @param {function} rules  async () -> { admit, placementWith(stopIds), toCandidate(hour), ...withRouteOffers arguments }
  */
 async function withPickerRouteOffers(listed, asked, rules) {
-  if (!asked || !pickerRouteOffersOn()) return listed;
+  if (!listsDrivenHours(asked)) return listed;
   const { placementWith, toCandidate, ...args } = await rules();
   const pool = [...listed.values()].map((candidate) => ({
     date: candidate.date, windowStart: candidate.start_time, techId: candidate.technician_id, candidate,
@@ -69,4 +72,4 @@ async function provePickerHour(conn, { asked, visit, windowStart, windowEnd, pin
   });
 }
 
-module.exports = { NOT_PROVEN, pickerRouteOffersOn, visitFacts, withPickerRouteOffers, provePickerHour, keepProvenOrder: routeOffers.keepProvenOrder };
+module.exports = { NOT_PROVEN, pickerRouteOffersOn, listsDrivenHours, visitFacts, withPickerRouteOffers, provePickerHour, keepProvenOrder: routeOffers.keepProvenOrder };

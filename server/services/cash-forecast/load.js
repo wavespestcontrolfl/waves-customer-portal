@@ -9,14 +9,15 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const plaidSync = require('../plaid-sync');
 const StripeBanking = require('../stripe-banking');
-const { resolveBillingLane, predictCompletionBilling, monthlyDuesCollected } = require('../billing-lane');
+const { resolveBillingLane, predictCompletionBilling, loadBatchMonthlyDuesEvidence } = require('../billing-lane');
 const AnnualPrepay = require('../annual-prepay-renewals');
 const { applyOpenSelfPayPredicates, rowIsSelfPayDue } = require('../open-balance');
 const { autopayActivePredicate } = require('../autopay-eligibility');
-const { DUES_COHORT_COLUMNS, applyDuesCohort, autopayGuard, laneGuard, monthlyDuesVerdict } = require('../monthly-dues-eligibility');
+const { DUES_COHORT_COLUMNS, applyDuesCohort, autopayGuard, laneGuard, prepayIdsOn, monthlyDuesVerdict } = require('../monthly-dues-eligibility');
 const InvoiceService = require('../invoice');
 const { invoiceAmountDue } = require('../invoice-helpers');
 const { etDateString } = require('../../utils/datetime-et');
+const { runBoundedPool, effectivePoolConcurrency } = require('../../utils/bounded-pool');
 const inputs = require('./inputs');
 const { _private: engine } = require('./engine');
 
@@ -100,14 +101,22 @@ async function annualVerdicts(database, rows) {
 
 // Is a member's month of dues already paid for: a payment for the month, or a live dues invoice a visit's
 // completion minted? (billing-lane monthlyDuesCollected: completion's own check, and the dues run's
-// already-charged check.) `day` is any day of the month. A failed read counts the month as paid, so the
-// forecast never counts money it cannot place.
-async function duesMonthPaid(database, customerId, day, opts = {}) {
-  try {
-    return await monthlyDuesCollected(database, customerId, new Date(`${day}T12:00:00Z`), opts);
-  } catch (err) {
-    logger.warn(`[cash-forecast] dues read failed for customer ${customerId}: ${err.message}`);
+// already-charged check, read here for every asked customer and month at once.) `asked`: [{ customerId, day }],
+// `day` any day of the month. A failed read counts the month as paid, so the forecast never counts money it
+// cannot place.
+async function readDuesPaid(database, asked) {
+  const orPaid = (err) => {
+    logger.warn(`[cash-forecast] dues read failed: ${err.message}`);
     return true;
+  };
+  try {
+    const evidence = await loadBatchMonthlyDuesEvidence(database, asked.map((a) => a.customerId), asked.map((a) => a.day.slice(0, 7)));
+    return (customerId, day, opts) => {
+      try { return evidence.resolve(customerId, new Date(`${day}T12:00:00Z`), opts); } catch (err) { return orPaid(err); }
+    };
+  } catch (err) {
+    orPaid(err);
+    return () => true;
   }
 }
 
@@ -119,15 +128,18 @@ async function valueVisits(database, rows, { duesMonths = new Set() } = {}) {
   const annual = await annualVerdicts(database, rows);
   const values = new Map();
   const billedMonths = new Set();
-  const byDay = [...rows].sort((a, b) => a.scheduled_day.localeCompare(b.scheduled_day));
-  for (const row of byDay) {
+  const byDay = [...rows].sort((a, b) => a.scheduled_day.localeCompare(b.scheduled_day)).map((row) => {
     const annualCoverage = annual.has(String(row.id)) ? annual.get(String(row.id)) : null;
     const billed = predictedCash(row, { annualCoverage });
-    const duesDecide = billed > 0 && predictedCash(row, { annualCoverage, duesCollected: true }) !== billed;
+    return { row, billed, duesDecide: billed > 0 && predictedCash(row, { annualCoverage, duesCollected: true }) !== billed };
+  });
+  const duesPaid = await readDuesPaid(database, byDay.filter((v) => v.duesDecide)
+    .map(({ row }) => ({ customerId: row.customer_id, day: row.scheduled_day })));
+  for (const { row, billed, duesDecide } of byDay) {
     const month = `${row.customer_id}|${row.scheduled_day.slice(0, 7)}`;
     // leaving out the visit's own invoice
     const paid = duesDecide && (billedMonths.has(month) || duesMonths.has(month)
-      || await duesMonthPaid(database, row.customer_id, row.scheduled_day, { excludeScheduledServiceId: row.id }));
+      || duesPaid(row.customer_id, row.scheduled_day, { excludeScheduledServiceId: row.id }));
     if (duesDecide && !paid) billedMonths.add(month);
     values.set(String(row.id), paid ? 0 : billed);
   }
@@ -284,19 +296,25 @@ function duesBillingDays(customer, { today, to }) {
 // The 8 AM dues run's own cohort and verdict (monthly-dues-eligibility.js), judged as of each billing
 // day (a pause that ends, a card that expires, a prepay year that starts or ends), so the forecast counts
 // the dues that run would charge on that day. Like the run, a month already paid for is skipped. The
-// cheap guard first; the reads only for the rest.
+// cheap guard first; the reads only for the rest, a few members at a time. The members due on one day share
+// that day's prepay reads.
+const DUES_CHECKS_AT_ONCE = 4;
 async function readDues(database, { today, to }) {
   const rows = await applyDuesCohort(database('customers')).select(DUES_COHORT_COLUMNS);
-  const out = [];
-  for (const c of rows.filter((r) => !laneGuard(r))) {
-    for (const due of duesBillingDays(c, { today, to })) {
-      const runDay = new Date(`${due}T12:00:00Z`); // the run's morning, Eastern time
-      if (autopayGuard(c, runDay) || await duesMonthPaid(database, c.id, due)) continue;
-      const verdict = await monthlyDuesVerdict(database, c.id, { now: runDay });
-      if (verdict.eligible) out.push({ day: due, amountUsd: usd(c.monthly_rate), customerId: c.id });
-    }
-  }
-  return out;
+  const asked = rows.filter((c) => !laneGuard(c))
+    .flatMap((c) => duesBillingDays(c, { today, to }).map((day) => ({ customer: c, customerId: c.id, day, runDay: new Date(`${day}T12:00:00Z`) }))) // the run's morning, Eastern time
+    .filter((d) => !autopayGuard(d.customer, d.runDay));
+  const duesPaid = await readDuesPaid(database, asked);
+  const prepayIds = new Map();
+  const readPrepayIds = (day, dbh) => {
+    if (!prepayIds.has(day)) prepayIds.set(day, prepayIdsOn(day, dbh));
+    return prepayIds.get(day);
+  };
+  const due = asked.filter((d) => !duesPaid(d.customerId, d.day));
+  const verdicts = await runBoundedPool(effectivePoolConcurrency(database, DUES_CHECKS_AT_ONCE),
+    due.map((d) => () => monthlyDuesVerdict(database, d.customerId, { now: d.runDay, readPrepayIds })));
+  return due.filter((_, n) => verdicts[n].eligible)
+    .map((d) => ({ day: d.day, amountUsd: usd(d.customer.monthly_rate), customerId: d.customerId }));
 }
 
 async function readPrepaySales(database, { from, to }) {
@@ -344,6 +362,10 @@ async function readPayroll(database, { from, to }) {
       (pc.gross_cents + COALESCE(pc.employer_social_security_cents, 0) + COALESCE(pc.employer_medicare_cents, 0)
         + COALESCE(pc.futa_cents, 0) + COALESCE(pc.fl_reemployment_cents, 0) + COALESCE(pc.simple_employer_cents, 0)
         + COALESCE(pc.hsa_employer_cents, 0)) AS full_cents,
+      -- the part of full_cents that the month's IRS deposit pays
+      (COALESCE(pc.federal_income_tax_cents, 0) + COALESCE(pc.social_security_cents, 0) + COALESCE(pc.medicare_cents, 0)
+        + COALESCE(pc.additional_medicare_cents, 0) + COALESCE(pc.employer_social_security_cents, 0)
+        + COALESCE(pc.employer_medicare_cents, 0)) AS deposit_cents,
       -- already out of the bank: sent or paid by paper check on the portal's record, or a matched bank line
       (EXISTS (SELECT 1 FROM payroll_payments pp WHERE pp.check_id = pc.id AND pp.state IN ('sent', 'paper'))
         OR EXISTS (SELECT 1 FROM bank_transactions bt WHERE bt.matched_payroll_check_id = pc.id)) AS paid_out
@@ -368,7 +390,8 @@ async function readOverduePaychecks(database, { today }) {
       AND NOT EXISTS (SELECT 1 FROM bank_transactions bt WHERE bt.matched_payroll_check_id = pc.id)`, [today]).then((r) => r.rows);
 }
 
-// Weekly pay after each employee's last finalized check, at the average full cost of their last 4 checks.
+// Weekly pay after each employee's last finalized check, at the average full cost of their last 4 checks. depositUsd: the
+// part of it that the month's IRS deposit pays (countedTaxes).
 function projectPayroll(rows, { today, to }) {
   const byEmployee = new Map();
   for (const r of rows) {
@@ -381,9 +404,10 @@ function projectPayroll(rows, { today, to }) {
   for (const list of byEmployee.values()) {
     const last = list[list.length - 1];
     const recent = list.slice(-4);
-    const avgUsd = recent.reduce((s, r) => s + usd(r.full_cents), 0) / recent.length / 100;
+    const average = (field) => Math.round(recent.reduce((s, r) => s + usd(r[field]), 0) / recent.length) / 100;
+    const [cashCostUsd, depositUsd] = [average('full_cents'), average('deposit_cents')];
     for (let d = engine.addDays(last.pay_day, 7); d <= to; d = engine.addDays(d, 7)) {
-      if (d >= today) out.push({ payDay: d, cashCostUsd: Math.round(avgUsd * 100) / 100 });
+      if (d >= today) out.push({ payDay: d, cashCostUsd, depositUsd });
     }
   }
   return out;
@@ -393,13 +417,32 @@ function projectPayroll(rows, { today, to }) {
 // deposit, SIMPLE savings, the quarterly RT-6, the employer 2%). The quarterly Form 941 is a return that
 // the monthly deposits already paid, so it is left out.
 // Unpaid ones already past due stay owed, as the tax page keeps them (admin-tax.js), so the read reaches
-// back 400 days and the caller counts them today.
+// back 400 days and the caller counts them today. An IRS deposit scheduled ahead (payroll-deposit-plan.js) is
+// marked paid but has not left the bank: it counts on the day it will, less the tax already in the month's projected
+// paychecks (countedTaxes).
 const OVERDUE_TAX_LOOKBACK_DAYS = 400;
 async function readTaxRows(database, { today, to }) {
   return database.raw(`
-    SELECT ${DAY('due_date')} AS due_day, filing_type, amount_due, amount_paid FROM tax_filing_calendar
+    SELECT ${DAY('due_date')} AS due_day, filing_type, amount_due, amount_paid, NULL AS scheduled_month FROM tax_filing_calendar
     WHERE due_date BETWEEN ?::date AND ?::date AND COALESCE(status, '') NOT IN ('paid', 'filed', 'skipped')
-      AND filing_type <> 'payroll_941'`, [engine.addDays(today, -OVERDUE_TAX_LOOKBACK_DAYS), to]).then((r) => r.rows);
+      AND filing_type <> 'payroll_941'
+    UNION ALL
+    SELECT ${DAY('paid_date')}, filing_type, amount_paid, NULL, split_part(source_key, ':', 3) FROM tax_filing_calendar
+    WHERE filing_type = 'payroll_941_deposit' AND status = 'paid' AND paid_date > ?::date AND paid_date <= ?::date`,
+  [engine.addDays(today, -OVERDUE_TAX_LOOKBACK_DAYS), to, today, to]).then((r) => r.rows);
+}
+
+// What each tax row still takes from the bank, and when. A deposit scheduled ahead for a month with paychecks still to come
+// covers their tax too, and the projection already counts that at full cost: it comes off the deposit once.
+function countedTaxes(rows, projected, today) {
+  const counted = new Map();
+  for (const pay of projected) counted.set(pay.payDay.slice(0, 7), (counted.get(pay.payDay.slice(0, 7)) || 0) + pay.depositUsd);
+  return rows.filter((t) => t.amount_due !== null && t.amount_due !== undefined).map((t) => {
+    const owed = Math.max(0, usd(t.amount_due) - usd(t.amount_paid));
+    const already = Math.min(owed, counted.get(t.scheduled_month) || 0);
+    if (already) counted.set(t.scheduled_month, counted.get(t.scheduled_month) - already);
+    return { dueDay: t.due_day < today ? today : t.due_day, amountUsd: Math.round((owed - already) * 100) / 100 };
+  });
 }
 
 async function readCash(readCashBalances) {
@@ -560,6 +603,7 @@ async function loadForecastInput({
   const visitInvoices = await readVisitInvoices(database, visits.cohort.map((v) => v.id));
   const parts = groupBy(await readPartPayments(database, [...visitInvoices, ...sent].map((i) => i.id)), 'invoice_id');
   const { visitCohort, unbilled } = cohortFrom(visits.cohort, visitInvoices, parts, d.today);
+  const projected = projectPayroll(payroll, { today: d.today, to: d.windowEnd });
   const gap = engine.dayDiff;
   return {
     today: d.today,
@@ -588,10 +632,9 @@ async function loadForecastInput({
       ...overduePay.map((p) => ({ payDay: d.today, cashCostUsd: usd(p.net_cents) / 100 })),
       // a check due today or later that already went out is in the opening balance
       ...payroll.filter((p) => p.pay_day >= d.today && !p.paid_out).map((p) => ({ payDay: p.pay_day, cashCostUsd: usd(p.net_cents) / 100 })),
-      ...projectPayroll(payroll, { today: d.today, to: d.windowEnd }),
+      ...projected.map(({ payDay, cashCostUsd }) => ({ payDay, cashCostUsd })),
     ],
-    taxRows: taxRows.filter((t) => t.amount_due !== null && t.amount_due !== undefined)
-      .map((t) => ({ dueDay: t.due_day < d.today ? d.today : t.due_day, amountUsd: Math.max(0, usd(t.amount_due) - usd(t.amount_paid)) })),
+    taxRows: countedTaxes(taxRows, projected, d.today),
     items,
     settings,
     marks,

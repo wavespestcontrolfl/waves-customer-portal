@@ -131,7 +131,8 @@ describe("CustomerEngagementTimeline", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<CustomerEngagementTimeline customerId="c1" />);
     fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
-    await screen.findByText("Nothing recorded for this customer yet.");
+    // A line of its own: inside the list it drew a bullet.
+    expect((await screen.findByText("Nothing yet")).closest("li")).toBeNull();
   });
 
   it("a failed Load older keeps the loaded events, says so, and retries the same cursor", async () => {

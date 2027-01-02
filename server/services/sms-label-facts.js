@@ -886,7 +886,7 @@ const NUM_SEQ_SRC = `${NUM_WORD_SRC}(?:[-\\s]+(?:and\\s+)?${NUM_WORD_SRC})*`;
 const FRACTION_SRC = '(?:\\d+\\s*[\\/\\u2044]\\s*\\d+|[\\u00BC-\\u00BE\\u2150-\\u215E])';
 const QTY_SRC = `(?:${NUM_SEQ_SRC}(?:[-\\s]+and[-\\s]+a[-\\s]+half)?|(?:\\d+\\s*)?${FRACTION_SRC}|half(?:\\s+an?)?|an?\\s+half|(?:an?\\s+)?(?:couple|few|several|handful|bunch|dozen|number|lot|ton|load)(?:\\s+of)?(?:\\s+more)?|(?:some|many|multiple|numerous|countless|plenty\\s+of|quite\\s+a\\s+few|a\\s+good\\s+few|a\\s+lot\\s+of)|an?)`;
 const TIME_UNIT_SRC = '(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|nights?|weeks?)';
-const VAGUE_WHOLE_SRC = '(?:overnight|over\\s+night|(?:the\\s+)?next\\s+(?:day|morning)|all\\s+(?:day|night)|an?\\s+(?:day|night|hour|week)\\s+(?:or\\s+(?:two|three|so|more)|and\\s+a\\s+half))';
+const VAGUE_WHOLE_SRC = '(?:overnight|over\\s+night|(?:the\\s+)?next\\s+(?:day|morning)(?!\\s+(?:openings?|appointments?|slots?|availability)\\b)|all\\s+(?:day|night)|an?\\s+(?:day|night|hour|week)\\s+(?:or\\s+(?:two|three|so|more)|and\\s+a\\s+half))';
 const SPELLED_QTY_RE = new RegExp(`(?<![\\w-])(?:${VAGUE_WHOLE_SRC}|(${QTY_SRC})(?:\\s*(?:-|\\u2013|to|or)\\s*(${QTY_SRC}))?[\\s-]*(?:(?:more|full|whole|entire|good|solid|short|long|few|extra|additional)\\s+)*(${TIME_UNIT_SRC}))\\b`, 'gi');
 // A clock time: "2 PM", "2:30", "14:00", "noon", "midnight", "by 5", "until 5".
 // A bare "by/until/till N" is a clock time unless a unit follows ("by 5 hours").
@@ -1631,10 +1631,38 @@ function wateringKinds(text) {
   return WATERING_EFFECT_RE.test(text) || WATERING_EFFECTIVENESS_RE.test(text) ? ['rain'] : [];
 }
 
+// "When is your next morning appointment?", "I have a mouse problem in my backyard. Is that something you can help with?", "You said you may get me in
+// Friday. Is that still a possibility?" ask to book or to be helped, not whether the yard or the house is safe to use (owner 2027-01-02 "Yes, fix
+// them": a home or yard word beside any question held these replies). EVERY question in the text must be one of these whole shapes, and
+// no word of the text may touch safety, drying, weather, staying off, going in or out, people or pets, or a treatment already done.
+// Anything else is read as before. The reply itself is still checked for timing and safety claims.
+const BOOKING_NOUN_SRC = '(?:(?:available|open|morning|afternoon|next|first|earliest|soonest)\\s+)*(?:appointments?|openings?|slots?|availability|visits?|time\\s+slots?)';
+const BOOK_OR_HELP_QUESTION_RE = new RegExp('^(?:(?:hi|hey|hello|ok|okay|and|so|also|but)[\\s,]+)*(?:' + [
+  `(?:when|what)(?:'s|\\s+is|\\s+are)\\s+(?:your|the)\\s+${BOOKING_NOUN_SRC}`,
+  `do\\s+you\\s+(?:still\\s+)?have\\s+(?:any|an?)\\s+${BOOKING_NOUN_SRC}(?:\\s+(?:left|open))?`,
+  '(?:is|would)\\s+(?:that|this|it)\\s+(?:be\\s+)?something\\s+(?:that\\s+)?you(?:\\s+guys)?\\s+(?:can|could|would|do|offer|handle|treat)(?:\\s+(?:help|assist)(?:\\s+(?:me|us))?(?:\\s+with)?)?',
+  '(?:can|could)\\s+you(?:\\s+guys)?\\s+(?:help|assist)(?:\\s+(?:me|us))?(?:\\s+with\\s+(?:that|this|it))?',
+  'you\\s+said\\s+there\\s+(?:may|might|could|would)\\s+be\\s+(?:an?\\s+)?(?:opportunity|chance|opening|way)\\s+to\\s+(?:get|fit|squeeze)\\s+(?:me|us)\\s+(?:worked\\s+)?in(?:to|\\s+to)?(?:\\s+(?:on\\s+)?[a-z]+day)?(?:,?\\s+[a-z]+\\s+\\d{1,2}(?:st|nd|rd|th)?)?',
+].join('|') + ')$');
+// "Is that still a possibility?" points back, so it counts only right after a question above: "a party in the yard Friday. Is that possible?" does not.
+const STILL_POSSIBLE_RE = /^(?:is|would)\s+(?:that|this|it)\s+(?:be\s+)?(?:still\s+)?(?:an?\s+)?(?:possibility|possible|available|option)(?:\s+still)?$/;
+// "I won't be home then" is about being there for the visit.
+const AWAY_RE = /\b(?:won't|will\s+not|can't|cannot|not\s+going\s+to)\s+be\s+(?:home|here|there)\b/g;
+const LABEL_CUE_RE = new RegExp([BEING_RE.source, REENTRY_TOPIC_RE.source, DRY_RE.source, RAIN_WORD_RE.source, WEATHER_WORD_RE.source, OUTDOOR_ACTIVITY_RE.source,
+  ENTRY_RE.source, DEICTIC_STAY_RE.source, OK_WORD_RE.source,
+  /\b(?:after|until|till?|once|yet|sprayed|spraying|spray|applied|application|product|chemicals?|poison\w*|toxic|harm\w*|leave|vacate|evacuate|gone|return\w*|back)\b/.source,
+  /\b(?:was|were|been|just|got|already|you|they|he|she)\s+(?:\w+\s+){0,3}?treated\b/.source].join('|'));
+function asksOnlyToBookOrForHelp(text) {
+  const asks = text.split(/(?<=[.!?\n])\s*/).map((part) => part.trim()).filter((part) => ASKED_QUESTION_RE.test(part)).map((part) => part.replace(/[.!?\s]+$/, ''));
+  return asks.length > 0 && !LABEL_CUE_RE.test(text.replace(AWAY_RE, ' '))
+    && asks.every((part, i) => BOOK_OR_HELP_QUESTION_RE.test(part) || (i > 0 && STILL_POSSIBLE_RE.test(part)));
+}
+
 function askedKindsOf(inboundText) {
   const text = canonText(inboundText).toLowerCase();
   if (!text) return { kinds: [], elliptical: false };
   if (ASKED_ACCESS_RE.test(text) && !POST_TREATMENT_SIGNAL_RE.test(text)) return { kinds: [], elliptical: false };
+  if (asksOnlyToBookOrForHelp(text)) return { kinds: [], elliptical: false };
   const watering = wateringKinds(text); // ([] for general watering advice, both kinds in a timing context, null when not about watering)
   if (watering) return { kinds: watering, elliptical: false };
   return { kinds: [(ASKED_REENTRY_RE.test(text) || asksReentryStructurally(text)) && 'reentry', (ASKED_RAIN_RE.test(text) || asksWeather(text)) && 'rain'].filter(Boolean), elliptical: ASKED_QUESTION_RE.test(text) && isEllipticalInbound(text) };

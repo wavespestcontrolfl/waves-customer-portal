@@ -8,7 +8,7 @@ import GrowthSection from './sections/GrowthSection';
 
 beforeEach(() => vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-const data = { kpis: { revenueMTD: 123, activeCustomers: 10, newCustomersThisMonth: 1 }, mrr: 456, revenueChart: { daily: [] } };
+const data = { kpis: { revenueMTD: 123, activeCustomers: 10, googleReviewRating: 4.9, googleReviewCount: 40, newCustomersThisMonth: 1 }, mrr: 456, revenueChart: { daily: [] } };
 const props = {
   capAlloc: { channels: [] },
   serviceLines: { lines: [], caveats: [] },
@@ -17,7 +17,7 @@ const props = {
   leadsBySource: { sources: [] },
   leadFunnel: { sources: [] },
   leadReports: { callsThisMonth: { start: '2026-12-01', total: 0, sources: [] }, callPipeline: { processing: 0 } },
-  kpis: { sales: { conversion: 50, booked: 1, leads: 2 }, membershipsSold: 3 },
+  kpis: { sales: { conversion: 50, booked: 1, leads: 2, inboundCalls: 4, callToBooking: 25 }, membershipsSold: 3 },
 };
 const mount = (extra) => render(<MemoryRouter><GrowthSection {...props} {...extra} /></MemoryRouter>);
 
@@ -25,10 +25,10 @@ it('keeps independent growth panels usable when the main feed fails', () => {
   const retry = vi.fn();
   mount({ data: null, errors: { data: new Error('offline') }, onRetry: retry });
   expect(screen.getByRole('alert')).toHaveTextContent('Growth data could not be loaded');
-  for (const label of ['Lead → Booked', 'Marketing attribution']) {
+  for (const label of ['50% of leads booked', 'Marketing attribution']) {
     expect(screen.getByText(label)).toBeInTheDocument();
   }
-  expect(screen.queryByText('Active Customers')).not.toBeInTheDocument();
+  expect(screen.queryByText('Active customers')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(retry).toHaveBeenCalledOnce();
 });
@@ -39,7 +39,7 @@ it('labels retained growth and channel data as stale without removing it', () =>
   mount({ data, onRetry: retry, errors: { data: error, leadFunnel: error },
     leadFunnel: { sources: [{ sourceKey: 'paid', source: 'Paid search', leads: 3, completed: 1 }], totals: { leads: 3, completed: 1 } },
   });
-  expect(screen.getByText('Active Customers')).toBeInTheDocument();
+  expect(screen.getByText('Active customers')).toBeInTheDocument();
   expect(screen.getByText('Paid search')).toBeInTheDocument();
   const alerts = screen.getAllByRole('alert');
   expect(alerts).toHaveLength(2);
@@ -74,6 +74,18 @@ it('leaves out a report that was read and has nothing in it, and keeps one that 
   expect(screen.getByText('Close rate could not be loaded')).toBeInTheDocument();
 });
 
+it('says once that some numbers could not be read, under no tile, and nothing while all are in', () => {
+  const retry = vi.fn();
+  mount({ data });
+  expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+  cleanup();
+  mount({ data, onRetry: retry, kpis: { ...props.kpis, sales: { error: 'x', booked: 0, leads: 0, inboundCalls: null }, membershipsSold: null } });
+  expect(screen.getByRole('alert')).toHaveTextContent('Some growth numbers could not be loaded.');
+  for (const label of ['Leads booked', 'Calls booked', 'Memberships sold']) expect(screen.getByText(label).closest('figure, .money-stat')).toHaveTextContent(new RegExp(`^${label}—$`));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(retry).toHaveBeenCalledOnce();
+});
+
 it('leaves recurring revenue to the scorecard', () => {
   mount({ data: { ...data, recurringPlans: { customers: 233, monthly: 12482.5 } } });
   expect(screen.queryByText('Recurring revenue a month')).not.toBeInTheDocument();
@@ -86,7 +98,7 @@ it('shows this month\'s revenue once, on the revenue card, and leaves monthly du
   expect(screen.queryByText('Monthly dues')).not.toBeInTheDocument();
   cleanup();
   mount({ data });
-  expect(screen.getByText(/^\w+ \d{4} · \$123$/)).toBeInTheDocument();
+  expect(screen.getByText('Revenue is $123 so far this month').closest('figure')).toHaveTextContent(/so far this month\w+ \d{4}/);
 });
 
 it('puts Log cost with the report that counts logged costs', () => {

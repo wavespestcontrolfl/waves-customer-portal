@@ -15,7 +15,8 @@
  * clearing, or a bill that says it was paid by card and has no charge behind it. A payer's statement is one charge for all its bills, whoever
  * they are for: its fee is split over them by total, and a bill on a statement paid by card or bank with no charge on file is not known.
  */
-const { lineOwnVisitId, PREPAY_UNCOUNTED_VISIT_STATUSES } = require('./job-costing');
+const { PREPAY_UNCOUNTED_VISIT_STATUSES } = require('./job-costing');
+const { lineOwnVisitId } = require('./visit-bills');
 const { FIRST_APPLICATION_READS, findFirstApplicationInvoicesForVisits } = require('./estimate-first-application-invoice');
 const { metadataInvoiceId } = require('./payment-refund-facts');
 const { OFF_STRIPE_PAYMENT_METHODS } = require('./accounting/stripe-gap-guard');
@@ -47,6 +48,14 @@ const statementNumber = (id) => `S-${id}`;
 
 const chargeOf = (payment) => payment.stripe_payment_intent_id || payment.stripe_charge_id;
 
+/** The one of `unlinked` that is this payment's, each used once. None when more payments could be the same one than Stripe has reported: which of them it is cannot be told. */
+function ownOf(unlinked, charges, taken) {
+  const rivals = charges.filter((other) => other.unlinked.some((row) => unlinked.includes(row)));
+  const own = rivals.length > unlinked.length ? [] : unlinked.filter((row) => !taken.has(row)).slice(0, 1);
+  for (const row of own) taken.add(row);
+  return own;
+}
+
 /** Every Stripe charge of some customers, and of the statements their bills are on: its net fee in cents (null while Stripe has not reported it) and what it paid on each bill. */
 async function chargesOf(db, customerIds, invoices, onStatement) {
   const payments = (await db('payments').where((q) => q.whereIn('customer_id', customerIds).orWhereIn('statement_id', [...onStatement.keys()])).whereIn('status', CHARGED).orderBy('id')
@@ -60,14 +69,19 @@ async function chargesOf(db, customerIds, invoices, onStatement) {
   const byNumber = Map.groupBy(reported.filter((row) => !row.payment_id), (row) => row.number);
   const invoiceById = new Map(invoices.map((invoice) => [invoice.id, invoice]));
   const byIntent = new Map(invoices.filter((invoice) => invoice.stripe_payment_intent_id).map((invoice) => [invoice.stripe_payment_intent_id, invoice]));
-  return [...Map.groupBy(payments, chargeOf).values()].map((rows) => {
+  const charges = [...Map.groupBy(payments, chargeOf).values()].map((rows) => {
     const bills = rows.flatMap((row) => (row.statement_id ? listOf(onStatement, row.statement_id).map((invoice) => ({ invoice, weight: cents(invoice.total) })) : [{ invoice: invoiceById.get(metadataInvoiceId(row.metadata)) || byIntent.get(row.stripe_payment_intent_id), weight: cents(row.amount) }])).filter(({ invoice }) => invoice);
     const amount = sum(rows, (row) => cents(row.amount));
     const numbers = new Set([...bills.map(({ invoice }) => invoice.invoice_number), ...rows.map((row) => row.statement_id && statementNumber(row.statement_id))].filter(Boolean));
     const linked = rows.flatMap((row) => listOf(byPayment, row.id));
-    const told = linked.length ? linked : [...numbers].flatMap((number) => listOf(byNumber, number)).filter((row) => cents(row.amount) === amount).slice(0, 1);
+    const unlinked = linked.length ? [] : [...numbers].flatMap((number) => listOf(byNumber, number)).filter((row) => cents(row.amount) === amount);
     const surcharge = sum(rows, (row) => (Number(row.surcharge_amount_cents) || 0) - (Number(row.refunded_surcharge_cents) || 0));
-    return { bills: bills.map(({ invoice, weight }) => ({ id: invoice.id, weight })), fee: told.some((row) => CHARGE_TYPES.includes(row.type)) ? sum(told, (row) => cents(row.fee)) - surcharge : null };
+    return { bills: bills.map(({ invoice, weight }) => ({ id: invoice.id, weight })), linked, unlinked, surcharge };
+  });
+  const taken = new Set();
+  return charges.map(({ bills, linked, unlinked, surcharge }) => {
+    const told = linked.length ? linked : ownOf(unlinked, charges, taken);
+    return { bills, fee: told.some((row) => CHARGE_TYPES.includes(row.type)) ? sum(told, (row) => cents(row.fee)) - surcharge : null };
   });
 }
 
@@ -91,11 +105,11 @@ function visitsOn(invoice, visitByRecord) {
   return new Set(ids.filter(Boolean));
 }
 
-/** The visits that billed money, are on no bill by name and share the first bill of their estimate, by that bill (estimate-first-application-invoice.js decides). */
+/** The visits that billed money and share the first bill of their estimate without being named on it, by that bill (estimate-first-application-invoice.js decides). */
 function onFirstBill(counted, named, loaded) {
-  const alone = counted.filter((visit) => !named.has(visit.id) && !visit.annual_prepay_term_id && cents(visit.billed) > 0);
-  const first = findFirstApplicationInvoicesForVisits(alone, loaded);
-  return Map.groupBy(alone.filter(({ id }) => first.get(id)?.invoice), ({ id }) => first.get(id).invoice.id);
+  const billedAlone = new Set([...named.values()].flatMap((ids) => [...ids]));
+  const first = findFirstApplicationInvoicesForVisits(counted.filter((visit) => !visit.annual_prepay_term_id && cents(visit.billed) > 0), { ...loaded, billedAlone });
+  return Map.groupBy(counted.filter(({ id }) => first.get(id)?.invoice && !named.get(first.get(id).invoice.id)?.has(id)), ({ id }) => first.get(id).invoice.id);
 }
 
 /** Each bill with the visits that share its fee. `whole` is what a paid year is divided by: every visit it was sold with. */
@@ -118,23 +132,22 @@ async function feesByVisit(db, rows) {
   const customerIds = [...new Set(rows.map((row) => row.customer_id).filter(Boolean))];
   if (!customerIds.length) return new Map();
   // Their bills, dead ones too: one can still say which first bill covers a visit. And every other bill on a statement one of theirs is on.
-  const loaded = await db('invoices').whereIn('customer_id', customerIds).orWhereIn('payer_statement_id', db('invoices').whereIn('customer_id', customerIds).whereNotNull('payer_statement_id').select('payer_statement_id')).orderBy('id')
-    .select(...FIRST_APPLICATION_READS.invoice, 'invoice_number', 'payment_method', 'service_record_id', 'annual_prepay_term_id', 'stripe_payment_intent_id', 'payer_statement_id', 'total');
+  const loaded = await db('invoices').leftJoin('payer_statements as st', 'st.id', 'invoices.payer_statement_id').whereIn('invoices.customer_id', customerIds).orWhereIn('invoices.payer_statement_id', db('invoices').whereIn('customer_id', customerIds).whereNotNull('payer_statement_id').select('payer_statement_id')).orderBy('invoices.id')
+    .select(...[...FIRST_APPLICATION_READS.invoice, 'invoice_number', 'payment_method', 'service_record_id', 'annual_prepay_term_id', 'stripe_payment_intent_id', 'payer_statement_id', 'total'].map((column) => `invoices.${column}`), 'st.payment_method as statement_method');
   const customers = new Set(customerIds);
   // A bill on a statement waits as a draft, and is one again once the statement's payment is refunded or disputed: what Stripe kept of it stays a cost.
   const invoices = loaded.filter(({ customer_id: customerId, status, payer_statement_id: onOne }) => customers.has(customerId) && (!DEAD_BILL.includes(status) || (status === 'draft' && onOne)));
-  const statementIds = [...new Set(invoices.map((invoice) => invoice.payer_statement_id).filter(Boolean))];
-  const methods = new Map((await db('payer_statements').whereIn('id', statementIds).select('id', 'payment_method')).map((row) => [row.id, row.payment_method]));
-  for (const invoice of invoices) invoice.statement_method = methods.get(invoice.payer_statement_id);
-  const onStatement = Map.groupBy(loaded.filter((invoice) => methods.has(invoice.payer_statement_id) && invoice.status !== 'void'), (row) => row.payer_statement_id);
+  const statementIds = new Set(invoices.map((invoice) => invoice.payer_statement_id).filter(Boolean));
+  const onStatement = Map.groupBy(loaded.filter((invoice) => statementIds.has(invoice.payer_statement_id) && invoice.status !== 'void'), (row) => row.payer_statement_id);
   const terms = await db('annual_prepay_terms').whereIn('customer_id', customerIds).select('id', 'prepay_invoice_id', 'coverage_visit_count');
   // A visit that is not costed yet takes its share of a bill by its price.
   const visits = await db('scheduled_services as ss').leftJoin('job_costs as jc', 'jc.scheduled_service_id', 'ss.id').whereIn('ss.customer_id', customerIds).groupBy('ss.id').orderBy(['ss.scheduled_date', 'ss.id'])
-    .select(...FIRST_APPLICATION_READS.visit.map((column) => `ss.${column}`), 'ss.status', 'ss.annual_prepay_term_id', db.raw('COALESCE(MAX(jc.revenue), MAX(ss.estimated_price), 0) AS billed'));
-  const visitByRecord = new Map((await db('service_records').whereIn('customer_id', customerIds).whereNotNull('scheduled_service_id').select('id', 'scheduled_service_id')).map((row) => [row.id, row.scheduled_service_id]));
+    .select(...FIRST_APPLICATION_READS.visit.map((column) => `ss.${column}`), 'ss.status', 'ss.annual_prepay_term_id', db.raw('COALESCE(MAX(jc.revenue), MAX(ss.estimated_price), 0) AS billed'),
+      db.raw('ARRAY(SELECT sr.id::text FROM service_records sr WHERE sr.scheduled_service_id = ss.id) AS records'));
+  const visitByRecord = new Map(visits.flatMap(({ id, records }) => records.map((record) => [record, id])));
   const counted = visits.filter((visit) => !PREPAY_UNCOUNTED_VISIT_STATUSES.includes(visit.status));
   const named = new Map(invoices.map((invoice) => [invoice.id, visitsOn(invoice, visitByRecord)]));
-  const firstBilled = onFirstBill(counted, new Set([...named.values()].flatMap((ids) => [...ids])), { visits, invoices: loaded });
+  const firstBilled = onFirstBill(counted, named, { visits, invoices: loaded });
   const fees = feesByInvoice(invoices, await chargesOf(db, customerIds, invoices, onStatement));
   const byVisit = new Map();
   for (const { invoice, whole, parts } of sharesOf(invoices, { counted, terms, named, firstBilled })) {

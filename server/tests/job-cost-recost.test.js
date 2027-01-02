@@ -8,7 +8,7 @@ jest.mock('../config/feature-gates', () => ({
   techOpenTimeLive: jest.fn(),
   techCostRatesLive: jest.fn(),
 }));
-jest.mock('../services/job-costing', () => ({ calculateJobCost: jest.fn(), resolveServiceRecord: jest.fn() }));
+jest.mock('../services/job-costing', () => ({ BILL_FIRST_FROM: '2027-01-01', calculateJobCost: jest.fn(), resolveServiceRecord: jest.fn() }));
 jest.mock('../services/tech-cost-rates', () => ({
   loadVisitRates: jest.fn(),
   dateString: (v) => (typeof v === 'string' ? v.slice(0, 10) : null),
@@ -24,6 +24,8 @@ const { loadVisitRates } = require('../services/tech-cost-rates');
 const tripLink = require('../services/trip-link');
 const { recostVisits, recostNightly } = require('../services/job-cost-recost');
 
+// A night before BILL_FIRST_FROM: these look at the drive only, whatever day they run. The money half has its own suites.
+const NIGHT = new Date('2026-10-27T05:40:00Z');
 const VISITS = {
   'svc-ok': { id: 'svc-ok', status: 'completed', technician_id: 'tech-1', scheduled_date: '2026-10-26' },
   'svc-ok2': { id: 'svc-ok2', status: 'completed', technician_id: 'tech-1', scheduled_date: '2026-10-26' },
@@ -142,7 +144,7 @@ describe('recostNightly', () => {
   });
 
   test('re-costs the visits whose legs sit on the last two days or were written since midnight ET', async () => {
-    const now = new Date('2026-10-27T05:40:00Z');
+    const now = NIGHT;
     const conn = fakeConn({ legIds: ['svc-ok', 'svc-ok2', 'svc-nocard'] });
     const result = await recostNightly({ conn, now });
     expect(tripLink.nightlyDays).toHaveBeenCalledWith(now);
@@ -154,7 +156,7 @@ describe('recostNightly', () => {
 
   test('a visit of an older day gets its new drive and keeps its written revenue, $0 included', async () => {
     const conn = fakeConn({ legIds: ['svc-ok'], olderIds: ['svc-ok2'] });
-    expect(await recostNightly({ conn })).toMatchObject({ recosted: 2, failed: 0 });
+    expect(await recostNightly({ conn, now: NIGHT })).toMatchObject({ recosted: 2, failed: 0 });
     expect(calculateJobCost.mock.calls.map((c) => [c[0], c[2]])).toEqual([
       ['svc-ok', { keepRecordedRevenue: true }], ['svc-ok2', { keepRecordedRevenue: 'exact' }],
     ]);
@@ -166,7 +168,7 @@ describe('recostNightly', () => {
       return {};
     });
     const conn = fakeConn({ legIds: ['svc-boom', 'svc-ok'] });
-    await expect(recostNightly({ conn })).rejects.toThrow('1 visit(s) failed to re-cost');
+    await expect(recostNightly({ conn, now: NIGHT })).rejects.toThrow('1 visit(s) failed to re-cost');
     expect(calculateJobCost.mock.calls.map((c) => c[0])).toEqual(['svc-boom', 'svc-ok']);
   });
 });
