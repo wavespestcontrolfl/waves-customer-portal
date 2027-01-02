@@ -1769,7 +1769,7 @@ export function applicationTechnicalExplanation(app = {}, serviceLine = 'pest') 
   if (method.includes('perimeter') || method.includes('broadcast')) {
     details.push(`${productName} was used as a residual exterior perimeter application. Target pests contact treated surfaces as they move through edges, thresholds, utility penetrations, protected corners, and other entry-prone paths.`);
     details.push('The goal is to reduce entry pressure by maintaining a label-directed treatment band outside the structure. This is designed for residual control over time, not as a guarantee that every insect stops immediately at the edge of the treated zone.');
-    if (/demand|cs|lambda/i.test(`${productName} ${active}`)) {
+    if (/\bdemand cs\b/i.test(productName)) {
       details.push('Demand CS is a capsule-suspension formulation; the active ingredient is held in small capsules that remain on treated surfaces and release as pests contact the application zone.');
     }
     details.push(...productIdentifierDetails(app));

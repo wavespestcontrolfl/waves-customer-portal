@@ -1850,7 +1850,7 @@
     "safety_rules": [
       "Maintain a 25 ft water setback from lakes, ponds, rivers, streams, marshes, and canals when spraying LESCO Crosscheck Plus (bifenthrin label).",
       "LESCO Crosscheck Plus at windows, doors, and eaves: 1-inch pin stream only; avoid runoff onto impervious pavement or storm drains.",
-      "LESCO Crosscheck Plus, Demand CS, Onslaught FastCap and Tekko Pro: on driveways, sidewalks and patios, spot or crack-and-crevice treatment only (labels).",
+      "LESCO Crosscheck Plus, Cyzmic CS, Onslaught FastCap and Tekko Pro: on driveways, sidewalks and patios, spot or crack-and-crevice treatment only (labels).",
       "Follow the job card's yearly Navigator and Taurus count: 0.06% (3.2 fl oz per 4-gal FlowZone), 2 a calendar year at most.",
       "Never spray LESCO Crosscheck Plus or other repellents over or around Trelona termite bait stations.",
       "Keep sprays off blooming plants while bees forage; keep people and pets clear of treated surfaces until dry."
@@ -2187,7 +2187,7 @@
             "treatmentApplied": true,
             "catalogProductHints": [
               "Onslaught Fastcap",
-              "Demand CS",
+              "Cyzmic CS",
               "LESCO Crosscheck Plus",
               "LESCO 90/10 Nonionic Surfactant"
             ],
@@ -2203,12 +2203,13 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "The customer reported spiders. Use Onslaught FastCap, Demand CS or Crosscheck, never two in one tank. Dampen the surface, never to runoff.",
+        "notes": "The customer reported spiders. Use Onslaught FastCap, Cyzmic CS or Crosscheck, never two in one tank. Dampen the surface, never to runoff.",
         "safety": [
           "Never spray over or around Trelona termite bait stations.",
           "Crosscheck at windows, doors and eaves: 1-inch pin stream only.",
-          "LESCO Crosscheck Plus, Demand CS, Onslaught FastCap and Tekko Pro: on driveways, sidewalks and patios, spot or crack-and-crevice treatment only (labels).",
-          "Demand inside: cracks, crevices and spots. Never a pin stream or coarse spray across carpet or open hard surfaces (label).",
+          "LESCO Crosscheck Plus, Cyzmic CS, Onslaught FastCap and Tekko Pro: on driveways, sidewalks and patios, spot or crack-and-crevice treatment only (labels).",
+          "Cyzmic inside: cracks and crevices. Never a pin stream or coarse spray on carpet or hard surfaces (label).",
+          "Cyzmic outside: a band of 1 inch or less at doors and windows, no higher than 2 ft on a wall above pavement, and spots of 2 sq ft or less (label).",
           "Stay 25 ft from ponds, lakes, streams, canals and marshes. Keep spray out of drains and gutters.",
           "Inside: take pets and birds out, cover fish tanks, and keep spray off food and dishes.",
           "Keep sprays off blooming plants while bees forage; keep people and pets clear of treated surfaces until dry."
@@ -2228,7 +2229,7 @@
             "epa": "1021-2574"
           },
           {
-            "product": "Demand CS",
+            "product": "Cyzmic CS",
             "oneOf": "spider_spray",
             "where": "Webbing sites, cracks and crevices, inside or outside",
             "perGallon": { "amount": 0.2, "amountMax": 0.8, "unit": "fl oz" },
@@ -2237,8 +2238,8 @@
             "startAt": "Medium",
             "highNote": "Cleanouts or severe infestations only.",
             "sprayers": ["bg_1_gal", "flowzone_4_gal"],
-            "limit": "At most 1.2 fl oz per 1,000 sq ft a year",
-            "epa": "100-1066"
+            "limit": "At most 1.2 fl oz per 1,000 sq ft a year, with any Demand CS. Inside, 21 days between applications; sooner, spots only",
+            "epa": "53883-389"
           },
           {
             "product": "LESCO Crosscheck Plus",

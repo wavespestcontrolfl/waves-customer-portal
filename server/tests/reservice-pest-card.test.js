@@ -19,8 +19,8 @@ describe('a pest re-service gets the card of the pest it was booked for', () => 
     expect(products).not.toContain('LESCO Crosscheck Plus');
   });
 
-  test('spiders get Onslaught FastCap, Demand CS or Crosscheck', () => {
-    expect(cardOf(reservice({ customer_request: 'Worried about spiders on the lanai' }))).toEqual({ card: 'reservice_spiders', products: ['Onslaught FastCap', 'Demand CS', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant'] });
+  test('spiders get Onslaught FastCap, Cyzmic CS or Crosscheck', () => {
+    expect(cardOf(reservice({ customer_request: 'Worried about spiders on the lanai' }))).toEqual({ card: 'reservice_spiders', products: ['Onslaught FastCap', 'Cyzmic CS', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant'] });
   });
 
   test('ants get Antapex inside and Navigator SC outside, from a picker chip too', () => {
@@ -97,7 +97,7 @@ describe('what the truck and the buy list plan for it', () => {
     // Any one of the three is enough: with no Onslaught on the truck, the next one on hand is planned.
     catalog[0].inventory_on_hand = 0;
     expect(idsOf(cardKeyFor(reservice({ notes: 'spiders' }), KEY))).toEqual(['crosscheck']);
-    catalog.push(row('demand', 'Demand CS', '100-1066'));
-    expect(idsOf(cardKeyFor(reservice({ notes: 'spiders' }), KEY))).toEqual(['demand']);
+    catalog.push(row('cyzmic', 'Cyzmic CS', '53883-389'));
+    expect(idsOf(cardKeyFor(reservice({ notes: 'spiders' }), KEY))).toEqual(['cyzmic']);
   });
 });

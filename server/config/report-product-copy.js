@@ -230,6 +230,16 @@ const REPORT_PRODUCT_COPY = [
     petsKids: 'Keep people and pets off treated areas until the spray has dried.',
   },
   {
+    epaReg: '53883-389',
+    names: ['cyzmic cs'],
+    // Owner 2027-01-02. No "for weeks" or surface claim: its label makes none.
+    howItWorks: 'Tiny capsules that stay on the surfaces we treated. Insects pick them up as they walk across.',
+    // Pests its current EPA label names, for the writer's "its label lists" fact
+    // (label-pest-facts.js). EPA PPLS 53883-389, accepted 2026-07-31. Bed bugs are adults only, so not listed.
+    labelPests: ['ants', 'cockroaches', 'spiders', 'wasps', 'flies', 'silverfish', 'earwigs', 'millipedes', 'centipedes', 'crickets'],
+    petsKids: 'Keep people and pets off treated areas until the spray has dried.',
+  },
+  {
     epaReg: '1021-2574',
     names: ['onslaught fastcap'],
     howItWorks: 'Made for spiders: it acts fast, then tiny capsules keep releasing it slowly on the surfaces we treated.',
