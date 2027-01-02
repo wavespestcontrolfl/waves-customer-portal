@@ -8,89 +8,11 @@ import { formatETDateOnly } from '../../lib/timezone';
 import { BarRows, Exhibit } from './exhibits';
 import SmoothLine from './SmoothLine';
 import { leader } from './slide-parts';
-import { Badge, Button, Card, CardBody, Field, Select, Table, TBody, TD, TH, THead, TR, Tab, TabList, Tabs, UiSurface, cn } from '../ui';
-import {
-  CHART_INK,
-  CHART_GRID,
-  CHART_TICK,
-  CHART_PRIOR,
-  CHART_ALERT,
-  CHART_BAR,
-  CHART_BAR_SOFT,
-  CHART_PRIMARY,
-  CHART_SUCCESS,
-  fmtMoney,
-  fmtMoneyCompact,
-  fmtInt,
-  fmtMonth,
-  BarRow,
-  ChartCard,
-  EmptyState,
-  Sparkline,
-} from './chartPrimitives';
+import { Badge, Button, Field, Select, Table, TBody, TD, TH, THead, TR, Tab, TabList, Tabs, UiSurface, cn } from '../ui';
+import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, fmtMoney, fmtMoneyCompact, fmtInt, fmtMonth, BarRow, EmptyState } from './chartPrimitives';
 import useIsMobile from '../../hooks/useIsMobile';
 
-export {
-  CHART_INK,
-  CHART_GRID,
-  CHART_TICK,
-  CHART_PRIMARY,
-  CHART_SUCCESS,
-  fmtMoney,
-  fmtMoneyCompact,
-  fmtInt,
-  fmtMonth,
-  BarRow,
-  ChartCard,
-  EmptyState,
-  Sparkline,
-};
-
-// ─── KPI tile w/ sparkline + delta ────────────────────────────────
-
-// Big number, small sparkline, period-over-period delta.
-// Pass `series` as an array of numbers (oldest → newest). If `delta`
-// is null, the chip is suppressed.
-export function KpiSparklineTile({ label, value, sub, delta, deltaSuffix, alert, series }) {
-  return (
-    <Card className="max-md:min-h-[128px]">
-      <CardBody className="p-4 max-md:p-4">
-        <div className="text-14 font-medium text-ink-secondary">
-          {label}
-        </div>
-        {/* The sparkline drops under the number when the card is too narrow
-            for both side by side, instead of colliding with it. */}
-        <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2 mt-2 max-md:block">
-          {/* Two tiles share a phone row: below ~360px a six-digit amount
-              would outrun its card at 28px, so the number scales with the
-              viewport there (never under 22px). */}
-          <div
-            className={cn(
-              'u-nums text-28 max-md:text-[length:clamp(22px,7.8vw,28px)] font-medium tracking-tight leading-none',
-              alert ? 'text-alert-fg' : 'text-zinc-900'
-            )}
-          >
-            {value}
-          </div>
-          <Sparkline series={(series || []).map((v) => ({ value: Number(v) || 0 }))} width={88} height={28} stroke={CHART_PRIMARY} />
-        </div>
-        {delta != null && (
-          <div
-            className={cn(
-              'mt-2 text-ui-caption font-medium',
-              delta < 0 ? 'text-alert-fg' : 'text-ink-secondary'
-            )}
-          >
-            {delta >= 0 ? '↑' : '↓'} {Math.abs(delta)}{deltaSuffix || '% vs prior'}
-          </div>
-        )}
-        {sub && delta == null && (
-          <div className="mt-2 text-ui-caption text-ink-secondary">{sub}</div>
-        )}
-      </CardBody>
-    </Card>
-  );
-}
+export { fmtMoney, fmtMoneyCompact, fmtInt, fmtMonth };
 
 // ─── Revenue by day ───────────────────────────────────────────────
 

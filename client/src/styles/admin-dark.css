@@ -411,15 +411,8 @@
     background-attachment: local, local, scroll, scroll;
   }
 
-  /* Recharts & SVG gauge readability */
-  html.admin-app[data-admin-theme="dark"] .recharts-cartesian-grid line {
-    stroke: #2c313a;
-  }
-  html.admin-app[data-admin-theme="dark"] .recharts-text {
-    fill: #b4bac4;
-  }
-  html.admin-app[data-admin-theme="dark"] svg :is(text[fill="#18181B" i], text[fill="#27272A" i], text[fill="#0F172A" i]),
-  html.admin-app[data-admin-theme="dark"] .recharts-wrapper text[fill="#18181B" i] {
+  /* SVG readability */
+  html.admin-app[data-admin-theme="dark"] svg :is(text[fill="#18181B" i], text[fill="#27272A" i], text[fill="#0F172A" i]) {
     fill: #f4f5f6;
   }
   html.admin-app[data-admin-theme="dark"] svg :is(path, rect, circle)[fill="#18181B" i] {
@@ -430,17 +423,6 @@
   }
   html.admin-app[data-admin-theme="dark"] svg line[stroke="#E4E4E7" i] {
     stroke: #2c313a;
-  }
-  html.admin-app[data-admin-theme="dark"] .recharts-radial-bar-background-sector {
-    fill: #2c313a;
-  }
-  html.admin-app[data-admin-theme="dark"] .recharts-default-tooltip {
-    background-color: #181b1f !important;
-    border-color: #3d4450 !important;
-    color: #f4f5f6 !important;
-  }
-  html.admin-app[data-admin-theme="dark"] .recharts-default-tooltip :is(.recharts-tooltip-label, .recharts-tooltip-item, .recharts-tooltip-item-name, .recharts-tooltip-item-value, .recharts-tooltip-item-unit) {
-    color: #f4f5f6 !important;
   }
 
   /* Admin Command Palette popover (Admin Bell uses its own dark tokens in admin-bell.css) */

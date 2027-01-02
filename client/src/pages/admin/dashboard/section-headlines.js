@@ -13,12 +13,17 @@ const red = (head, bad) => (bad ? { ...head, bad: true } : head);
 const said = (name, say, ...facts) => ({ title: say || name, sub: facts.filter(Boolean).join(" · ") || undefined });
 const headed = (name, say, ...facts) => ({ title: say || name, sub: [say && name, ...facts].filter(Boolean).join(" · ") || undefined });
 
+// Late in a long month the month before has run out of days: 31 days against 28 is no comparison.
+const daysIn = ({ from, to } = {}) => (Date.parse(to) - Date.parse(from)) / 864e5 + 1;
+export const unevenDays = ({ period, against }) => daysIn(against) < daysIn(period);
+
 export function revenueHead(revenue, compare) {
   const { deltas, against } = compare || {};
   const delta = deltas?.revenue;
   const before = against?.label?.toLowerCase();
-  const say = delta === 0 ? `Revenue is level with ${before}` : `Revenue is ${delta > 0 ? "up" : "down"} ${Math.abs(delta)}% on ${before}`;
-  return said("Revenue", delta != null && before && say, formatETDate(new Date(), { month: "long", year: "numeric" }), money(revenue));
+  const month = formatETDate(new Date(), { month: "long", year: "numeric" });
+  if (delta == null || !before || unevenDays(compare)) return said("Revenue", `Revenue is ${money(revenue)} so far this month`, month);
+  return said("Revenue", delta === 0 ? `Revenue is level with ${before}` : `Revenue is ${delta > 0 ? "up" : "down"} ${Math.abs(delta)}% on ${before}`, month, money(revenue));
 }
 
 export function cityHead(feed, when) {
@@ -133,7 +138,8 @@ const inWords = (names) => names.join(", ").replace(/, ([^,]*)$/, " and $1");
 const big = (words) => words[0].toUpperCase() + words.slice(1);
 
 // What is ahead and what is behind, by the sign of each change.
-export function paceHead({ deltas = {} } = {}) {
+export function paceHead({ deltas = {}, ...days } = {}) {
+  if (unevenDays(days)) return headed("This month", `This month has run ${daysIn(days.period)} days, and last month had ${daysIn(days.against)}`);
   const say = [[(d) => d > 0, "ahead of"], [(d) => d < 0, "behind"]].map(([side, words]) => {
     const names = PACE.filter(([key]) => deltas[key] != null && side(deltas[key]));
     return names.length > 0 && { who: inWords(names.map(([, name]) => name)), is: names.length > 1 ? "are" : names[0][2], words };
@@ -142,7 +148,7 @@ export function paceHead({ deltas = {} } = {}) {
 }
 
 export function workdayHead({ leads, booked }, when) {
-  return said("Leads won", leads > 0 && `${fmtInt(booked)} of ${plural(leads, "lead")} ${leads === 1 ? "is" : "are"} won`, when);
+  return said("Leads booked", leads === 0 ? "No leads came in" : leads > 0 && `${fmtInt(booked)} of ${plural(leads, "lead")} ${leads === 1 ? "is" : "are"} booked`, when);
 }
 
 /** `change` is heroChange() in owner-scorecard.js; `facts` are the figure and what it counts. */

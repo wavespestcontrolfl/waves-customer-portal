@@ -9,7 +9,7 @@ import { workdayHead } from "./section-headlines";
 
 const count = (n) => Number.isInteger(n) && n >= 0 ? n : "—";
 
-/** The month's leads and how many are won, for the row of cards with the jobs. A dash where they could not be read. */
+/** The month's leads and how many booked, for the row of cards with the jobs. A dash where they could not be read. */
 export function leadsCard(kpis, failed) {
   const { sales, periodLabel } = (!failed && kpis) || {};
   const totals = sales?.error ? {} : sales ?? {};
@@ -19,10 +19,10 @@ export function leadsCard(kpis, failed) {
     </RowLink>
   );
   return {
-    name: "Leads won", ...workdayHead(totals, periodLabel),
+    name: "Leads booked", urgent: totals.leads == null, ...workdayHead(totals, periodLabel),
     rows: [
       row("leads", link, totals.leads || 0, CHART_BAR_SOFT, count(totals.leads)),
-      row("won", "Won", totals.booked || 0, CHART_BAR, count(totals.booked)),
+      row("booked", "Booked", totals.booked || 0, CHART_BAR, count(totals.booked)),
     ],
   };
 }

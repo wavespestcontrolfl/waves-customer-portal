@@ -43,7 +43,7 @@ export default function RetentionSection({
     <DashboardSection id="retention" title="Retention">
       <NumbersFailed failed={failed} what="retention" onRetry={onRetry} />
       <div>
-        <KpiStrip gridClassName="charts" section="retention" loading={kpisLoading} error={kpisError} ready={!!kpis}>
+        <KpiStrip section="retention" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
             <TileCharts groups={retentionCharts(kpis, reportEngagement, { targets: kpiTargets, history: kpiHistory })} figures={[...openedFigure(reportEngagement), ...ratingFigure(kpis.quality)]} />
           )}

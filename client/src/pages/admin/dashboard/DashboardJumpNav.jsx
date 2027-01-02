@@ -54,13 +54,14 @@ function PeriodRow({ period, customRange, onSelectPeriod, onApplyCustomRange }) 
     <div className="relative">
       <div className="flex justify-end">
         <span className="w-[176px] shrink-0">
-          <Select data-swipe-free className="waves-ice-select" aria-label="Period" value={draftFrom !== null ? "custom" : period} onChange={(e) => {
-            if (e.target.value === "custom") { setDraftFrom(customRange?.from || ""); return; }
+          <Select data-swipe-free className="waves-ice-select" aria-label="Period" value={draftFrom !== null ? "pick" : period} onChange={(e) => {
+            if (e.target.value === "pick") { setDraftFrom(customRange?.from || ""); return; }
             onSelectPeriod(e.target.value);
             setDraftFrom(null);
           }}>
             {PERIODS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-            <option value="custom">{period === "custom" && customRange ? `Since ${formatETDateOnly(customRange.from, { month: "short", day: "numeric", year: "numeric" })}` : "Custom"}</option>
+            {customRange && period === "custom" && <option value="custom">Since {formatETDateOnly(customRange.from, { month: "short", day: "numeric", year: "numeric" })}</option>}
+            <option value="pick">Custom</option>
           </Select>
         </span>
       </div>

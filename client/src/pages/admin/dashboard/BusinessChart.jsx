@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// DRAFT for the owner's picture. The one look of every card on the Business tab, made of the shared report parts: the point
+// The one look of every card on the Business tab, made of the shared report parts: the point
 // in one sentence, one gray line, the same gap, then the chart. Number boxes with nothing to compare share one row.
 import { Fragment } from "react";
 import { MoneySummaryGrid } from "../../../components/admin/MoneyLayout";
@@ -7,6 +7,7 @@ import { CHART_BAR, CHART_BAR_SOFT, SplitBar } from "../../../components/dashboa
 import { BarRows, ChartSlides, Exhibit } from "../../../components/dashboard/exhibits";
 import SmoothLine from "../../../components/dashboard/SmoothLine";
 import { cn } from "../../../components/ui";
+import { businessSlides } from "../business-slides";
 
 // Side by side on a computer: three to a row where they fit, and never a hole beside the last one.
 const ROW = "md:gap-3 max-xl:[&>*:last-child:nth-child(odd)]:col-span-full";
@@ -61,10 +62,11 @@ function fromSlide({ name, state, say, note, line, rows, ...slide }) {
   return { ...slide, name, title: say || name, sub: state ? name : note, line: line?.map(pointOf), parts: whole ? rows : undefined, rows: whole ? undefined : rows };
 }
 
-export const cardOf = (slide) => ({ key: slide.name, urgent: slide.bad || slide.unread, node: <ReportCard {...slide}><ChartBody slide={slide} /></ReportCard> });
+export const cardOf = (slide) => ({ key: slide.name, urgent: slide.bad || slide.unread || slide.urgent, node: <ReportCard {...slide}><ChartBody slide={slide} /></ReportCard> });
 /** The first cards of the Business tab: the two lines in one row, and the split bar, half as tall, under them. */
-export function FirstCards({ slides, old }) {
-  const cards = slides.map(fromSlide).map(cardOf);
+export function firstCards(value, { waiting, old }) {
+  if (!value && !waiting) return null; // the read failed: its red line stands alone
+  const cards = businessSlides({ value }).map(fromSlide).map(cardOf);
   const split = cards.filter(({ key }) => key === "Without you");
   return (
     <div aria-busy={old} className={cn("grid min-w-0 grid-cols-1 gap-3", old && "opacity-60")}>

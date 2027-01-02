@@ -48,7 +48,7 @@ export default function ProfitSection({
   return (
     <DashboardSection id="profit" title="Profit">
       <div>
-        <KpiStrip gridClassName="charts" section="profit" loading={kpisLoading} error={kpisError} ready={!!kpis}>
+        <KpiStrip section="profit" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && <TileCharts groups={profitCharts(kpis, { targets: kpiTargets, history: kpiHistory })} figures={profitFigures(kpis, kpiTargets, opsMetrics)} />}
         </KpiStrip>
       </div>

@@ -33,13 +33,14 @@ it("shows a loss before the month's first revenue, names the five biggest costs,
 
 // Owner 2026-12-21: no tech leaderboard until the 3rd technician is hired (the owner is tech 1).
 it("hides the tech leaderboard until 3 technicians can be sent on visits", () => {
+  const board = /^Sample Tech A brings in the most, \$800$/;
   for (const activeTechs of [null, 1, 2]) {
     mount(activeTechs);
-    expect(screen.queryByText(/^Tech leaderboard/)).not.toBeInTheDocument();
+    expect(screen.queryByText(board)).not.toBeInTheDocument();
     cleanup();
   }
   mount(3);
-  expect(screen.getByText(/^Tech leaderboard/)).toBeInTheDocument();
+  expect(screen.getByText(board)).toBeInTheDocument();
 });
 
 it("keeps the leaderboard off with 3 technicians when no visit is complete yet", () => {

@@ -30,7 +30,7 @@ export function named(values, { unfinished = false, crowded = false } = {}) {
   const known = values.filter((value) => value !== null);
   const ends = [values.lastIndexOf(known.at(-1)), values.lastIndexOf(Math.max(...known))];
   return [...(unfinished ? ends.reverse() : ends), ...(crowded ? [] : [values.lastIndexOf(Math.min(...known))])]
-    .reduce((kept, i) => (kept.every((k) => Math.abs(k - i) >= room) ? [...kept, i] : kept), []);
+    .reduce((kept, i) => (i >= 0 && kept.every((k) => Math.abs(k - i) >= room) ? [...kept, i] : kept), []);
 }
 
 const FLOOR = 82; // percent down the chart where the lowest value or zero sits; the room under it is for a low point's number
@@ -92,7 +92,7 @@ export default function SmoothLine({ points, unfinished = false, label, picked: 
   const beside = (i, step) => (values[i + step] == null ? main[i] : main[i + step]);
   // Whether a second line runs through where the number under a point would be, or over it with `side` -1.
   const crowded = (i, side = 1) => [soft, bad].some((line) => {
-    const gap = line && line[i] !== null ? (yOf(line[i]) - main[i].y) * side : -1;
+    const gap = line && line[i] != null ? (yOf(line[i]) - main[i].y) * side : -1;
     return gap >= 0 && gap < NUMBER_ROOM;
   });
   const shown = picked === null ? named(values, { unfinished, crowded: crowded(lowest) }) : [picked];

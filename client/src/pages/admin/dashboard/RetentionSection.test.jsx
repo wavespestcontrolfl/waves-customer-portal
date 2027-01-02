@@ -38,16 +38,16 @@ it("keeps the reports opened when no visit is old enough for a re-service rate",
   expect(screen.getByText(/Re-services/)).toBeInTheDocument();
 });
 
-it("counts plan customers kept, and says this month only for this month", () => {
-  const show = (period, retention) => render(<MemoryRouter><RetentionSection kpis={{ period, retention, momentum: null }} /></MemoryRouter>);
-  const tile = () => screen.getByText("Plan customers kept").parentElement;
-  show("mtd", { pct: 95, lost: 2, of: 40 });
-  expect(tile()).toHaveTextContent("95%2 of 40 left this month");
+it("counts plan customers kept, and names the period it counts", () => {
+  const show = (period, retention) => render(<MemoryRouter><RetentionSection kpis={{ periodLabel: period, retention, momentum: null }} /></MemoryRouter>);
+  const tile = () => screen.getByText(/^(Plan customers kept|.*plan customers stayed.*)$/).closest("figure");
+  show("This month", { pct: 95, lost: 2, of: 40 });
+  expect(tile()).toHaveTextContent(/^95% of plan customers stayed, above your 85% goal2 of 40 leftThis month95%/);
   cleanup();
-  show("last_7", { pct: 97.5, lost: 1, of: 40 });
-  expect(tile()).toHaveTextContent(/1 of 40 left$/);
+  show("Last 7 days", { pct: 97.5, lost: 1, of: 40 });
+  expect(tile()).toHaveTextContent(/1 of 40 leftLast 7 days97.5%/);
   cleanup();
-  show("mtd", { pct: null, lost: null, of: null });
+  show("This month", { pct: null, lost: null, of: null });
   expect(tile()).toHaveTextContent(/^Plan customers kept—$/);
 });
 
@@ -60,9 +60,9 @@ it("says once that some numbers could not be read, and not while one is still lo
   cleanup();
   show({});
   expect(screen.getByText(line).closest("[role=alert]")).toBeInTheDocument();
-  expect(screen.getByText("Re-services within 14 days").parentElement).toHaveTextContent(/^Re-services within 14 days—$/);
+  expect(screen.getByText("Re-services within 14 days").closest("figure")).toHaveTextContent(/^Re-services within 14 days—$/);
   cleanup();
   show({ reportEngagement: { total: { open_rate_pct: 64 }, reserviceWithin14Days: { pest: { visits: 30, reserviced: 1 }, lawn: { visits: 10, reserviced: 1 } } } });
   expect(screen.queryByText(line)).not.toBeInTheDocument();
-  expect(screen.getByText("2/40 visits, last 30 days · 64% of reports opened")).toBeInTheDocument();
+  expect(screen.getByText("Re-services, last 30 days · 64% of reports opened")).toBeInTheDocument();
 });

@@ -4,7 +4,7 @@ import { BarRows } from "../../../components/dashboard/exhibits";
 import { row } from "../../../components/dashboard/slide-parts";
 import { ReportCard } from "./BusinessChart";
 import DashboardFeed from "./DashboardFeed";
-import { paceHead } from "./section-headlines";
+import { paceHead, unevenDays } from "./section-headlines";
 
 const ROWS = [["revenue", "Revenue", fmtMoney], ["servicesCompleted", "Visits done", fmtInt], ["newCustomers", "New customers", fmtInt]];
 
@@ -16,8 +16,9 @@ function change(delta) {
 // This month so far against the same days last month (/admin/dashboard/compare, the Growth revenue card's feed). Dollars,
 // visits and customers each have a scale of their own.
 export default function PaceCard({ data, pending, onRetry }) {
-  const { period, against, deltas = {} } = data || {};
+  const { period, against } = data || {};
   const ready = period?.totals && against?.totals;
+  const deltas = (ready && !unevenDays(data) && data.deltas) || {};
   return (
     <ReportCard {...paceHead(ready ? data : undefined)}>
       <DashboardFeed value={ready ? data : null} pending={pending} label="this month's pace" onRetry={onRetry}>

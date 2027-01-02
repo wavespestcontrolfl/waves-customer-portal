@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// DRAFT for the owner's picture. The Business number tiles as chart cards: one sentence from fixed rules, then the bars or
+// The Business number tiles as chart cards: one sentence from fixed rules, then the bars or
 // line that prove it. Pure: no React, no fetches.
 import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, CHART_PRIOR, fmtMoney, fmtMoneyCompact } from "../../../components/dashboard/chartPrimitives";
 import { change, row } from "../../../components/dashboard/slide-parts";
@@ -11,7 +11,14 @@ import { resolveTargetDef } from "./kpi-targets";
 const FEW = 5; // fewer than this is no verdict, as on the tiles
 const share = (n) => `${n}%`;
 const facts = (...list) => list.filter(Boolean).join(" · ");
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// The first day whose stored figure was worked out the way today's is. An older one counted other visits, leads, invoices or
+// minutes, so it is no comparison. Every date here is more than two months old from March 2, 2027: this list can go then.
+const COMPARABLE_FROM = {
+  completion_rate: "2026-12-28", callback_rate: "2026-12-22", lead_conversion: "2026-12-24", ar_days: "2026-12-20",
+  revenue_per_job: "2027-01-02", revenue_per_labor_hour: "2027-01-02", stops_per_hour: "2027-01-02",
+};
 
 // The same day of an earlier month, or null. `history` is null unless the period is this month.
 function sameDay(history, key, monthsBack) {
@@ -19,6 +26,7 @@ function sameDay(history, key, monthsBack) {
   const then = new Date(Date.UTC(year, month - 1 - monthsBack, day, 12));
   if (then.getUTCDate() !== day) return null; // no such day that month
   const date = then.toISOString().slice(0, 10);
+  if (date < COMPARABLE_FROM[key]) return null;
   const value = history?.[key]?.find((p) => p.date === date)?.value;
   return value == null ? null : { date, value };
 }
@@ -28,22 +36,21 @@ const unread = (name, ...known) => ({ name, title: name, sub: facts(...known), u
 const group = (label, ...slides) => ({ label, slides: slides.filter(Boolean) });
 const missed = (metric, value, targets) => kpiTargetTone(value, resolveTargetDef(metric, targets)) === "bad";
 
+const SIDES = { [-1]: "under", 0: "right at", 1: "above" };
 // A rate beside the same day last month and the goal.
 function againstGoal({ name, value, metric, historyKey = metric, say, show = share, goalWords = show, whole = 100, count, notes, now, was = "Same day last month" }, { targets, history }) {
   if (value == null) return null;
-  const few = count != null && count < FEW;
-  const goal = few ? null : resolveTargetDef(metric, targets);
-  const before = few ? null : sameDay(history, historyKey, 1);
-  const tone = kpiTargetTone(value, goal);
-  const side = goal && (value === Number(goal.target) ? "right at" : value > Number(goal.target) ? "above" : "under");
+  const few = count < FEW;
+  const [goal, before] = few ? [] : [resolveTargetDef(metric, targets), sameDay(history, historyKey, 1)];
+  const target = Number(goal?.target);
+  const bad = kpiTargetTone(value, goal) === "bad";
   return {
-    name, bad: tone === "bad",
-    title: goal ? `${say}, ${side} your ${goalWords(Number(goal.target))} goal` : say,
-    whole,
+    name, bad, whole,
+    title: goal ? `${say}, ${SIDES[Math.sign(value - target)]} your ${goalWords(target)} goal` : say,
     rows: [
-      row("now", now, value, tone === "bad" ? CHART_ALERT : CHART_BAR, show(value)),
+      row("now", now, value, bad ? CHART_ALERT : CHART_BAR, show(value)),
       before && row("before", was, before.value, CHART_BAR_SOFT, show(before.value)),
-      goal && row("goal", "Goal", Number(goal.target), CHART_PRIOR, show(Number(goal.target))),
+      goal && row("goal", "Goal", target, CHART_PRIOR, show(target)),
     ].filter(Boolean),
     sub: facts(...notes, few && "too few to judge"),
   };
@@ -129,18 +136,19 @@ export function profitCharts({ financial: f, periodLabel: now }, shared) {
   ];
 }
 
+const sign = (mark, n, show = String) => `${n ? mark : ""}${show(n)}`; // a zero has no sign
 const moved = (net, up, down, level) => (net > 0 ? up : net < 0 ? down : level);
 
 function netPlans(mrr, now, { targets }) {
   if (!mrr) return unread("Net plan revenue");
   return { ...sides("Net plan revenue", moved(mrr.net, `Plans bring in ${money(mrr.net)} more a month`, `Plans bring in ${money(-mrr.net)} less a month`, "Plan revenue is level"),
-    [["New", mrr.new, CHART_BAR, `+${money(mrr.new)}`], ["Lost", mrr.churned, CHART_ALERT, `−${money(mrr.churned)}`]], { notes: [now] }), bad: mrr.net < 0 || missed("net_mrr", mrr.net, targets) };
+    [["New", mrr.new, CHART_BAR, sign("+", mrr.new, money)], ["Lost", mrr.churned, CHART_ALERT, sign("−", mrr.churned, money)]], { notes: [now] }), bad: mrr.net < 0 || missed("net_mrr", mrr.net, targets) };
 }
 
 function netCustomers(c, now, { targets }) {
   if (!c) return unread("Net customers");
   return { ...sides("Net customers", moved(c.net, `You gained ${plural(c.net, "customer")}`, `You lost ${plural(-c.net, "customer")} more than you gained`, "You lost as many customers as you gained"),
-    [["New", c.new, CHART_BAR, `+${c.new}`], ["Lost", c.lost, CHART_ALERT, `−${c.lost}`]], { notes: [now] }), bad: c.net < 0 || missed("net_customers", c.net, targets) };
+    [["New", c.new, CHART_BAR, sign("+", c.new)], ["Lost", c.lost, CHART_ALERT, sign("−", c.lost)]], { notes: [now] }), bad: c.net < 0 || missed("net_customers", c.net, targets) };
 }
 
 const BAD_RESERVICE = 5; // percent of visits

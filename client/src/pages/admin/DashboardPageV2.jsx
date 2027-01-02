@@ -10,8 +10,7 @@ import { LayoutDashboard } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import PageSwipe from "../../components/admin/PageSwipe";
 import ChartsTab from "../../components/dashboard/ChartsTab";
-import { FirstCards } from "./dashboard/BusinessChart";
-import { businessSlides } from "./business-slides";
+import { firstCards } from "./dashboard/BusinessChart";
 import DashboardJumpNav from "./dashboard/DashboardJumpNav";
 import KeyNumbers from "./dashboard/KeyNumbers";
 import TodaySection from "./dashboard/sections/TodaySection";
@@ -143,8 +142,8 @@ function DashboardPageV2({ isMobile, mobileTab }) {
       scroller.scrollTo({ top: 0, behavior: "instant" });
     }
   }, [setSearchParams]);
-  // On mobile only the active tab's section mounts (five sections of recharts
-  // is heavy on a phone); on desktop every section renders for the one-page scroll.
+  // On mobile only the active tab's section mounts (five sections of charts
+  // are heavy on a phone); on desktop every section renders for the one-page scroll.
   const sectionVisible = (id) => !isMobile || mobileTab === id;
   // Drill-down: open the Leads list filtered to this attribution source, scoped
   // to the same period window the panel is showing so the list matches the count.
@@ -175,10 +174,7 @@ function DashboardPageV2({ isMobile, mobileTab }) {
     <DashboardAccessState forbidden={forbidden}>
       {/* On a phone the cards lead the first section only, so another section opens at its own top. */}
       {sectionVisible(SECTIONS[0].id) && (
-        <div className="mb-5 [&>div>:empty]:hidden">
-          <ChartsTab path="/admin/dashboard/charts" usual="6m" slides={() => []}
-            below={(value, { waiting, old }) => (value || waiting) && <FirstCards slides={businessSlides({ value })} old={old} />} />
-        </div>
+        <div className="mb-5 [&>div>:empty]:hidden"><ChartsTab path="/admin/dashboard/charts" usual="6m" slides={() => []} below={firstCards} /></div>
       )}
       {/* Sticky jump-nav + period selector. The period drives the KPI tiles
           (distributed across sections) and the Marketing Attribution panels;

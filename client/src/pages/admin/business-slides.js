@@ -22,7 +22,7 @@ function officeCost({ office }) {
   if (!months.length) return null;
   const [first, last] = [months[0], months.at(-1)];
   return {
-    say: `Each stop takes ${money(last.perStop)} of office costs${first === last ? "" : change(Math.round(first.perStop), Math.round(last.perStop), money)}`,
+    say: `Each stop takes ${money(last.perStop)} of office costs${first.ownerTime !== last.ownerTime ? "" : change(Math.round(first.perStop), Math.round(last.perStop), money)}`,
     note: ownerTimeNote(months),
     line: span(office, saved).map((m) => ({ ...timeOf({ start: m.month }, { unit: "month" }), amount: m.perStop, ...(saved(m) ? { value: `${money(m.perStop)} a stop, ${m.stops} stops`, text: money(m.perStop) } : NO_FIGURE) })),
   };
@@ -35,18 +35,28 @@ function withoutYou({ owner: { owner, other, reason } }) {
   return { say: `${share}% of stops are done without you`, whole: all, rows: [row("team", "The team", other, CHART_BAR, `${share}%`), row("owner", "You", owner, CHART_BAR_SOFT, `${100 - share}%`)] };
 }
 
-// Compares the first and the last time with enough stops to judge; without two, it says the average of them all.
+// A visit's minutes are saved with it, and the standard for most services changed up to this day, so an hour from before it is
+// not the same hour. Weeks and months from then on are compared; older ones only make an average.
+const SAME_MINUTES_FROM = "2027-01-01";
+
+// Compares the first and the last time with enough stops to judge, never one still running; without two, it says the average of
+// them all.
 function stopsAnHour(feed) {
   const worked = (b) => b.hours > 0;
-  const buckets = feed.buckets.filter(worked);
-  if (!buckets.length) return null;
+  const known = feed.buckets.filter(worked);
+  if (!known.length) return null;
+  const later = feed.buckets.filter((b) => b.start >= SAME_MINUTES_FROM);
+  const buckets = later.some(worked) ? later.filter(worked) : known;
   const rate = (b) => (b.stops / b.hours).toFixed(1);
-  const enough = buckets.filter((b) => b.stops >= ENOUGH);
-  const all = rate({ stops: sum(buckets, (b) => b.stops), hours: sum(buckets, (b) => b.hours) });
+  const all = { stops: sum(buckets, (b) => b.stops), hours: sum(buckets, (b) => b.hours) };
+  const running = feed.unfinished && feed.buckets.at(-1);
+  const judged = later.filter((b) => b.stops >= ENOUGH && worked(b) && b !== running);
+  const points = span(later, worked).map((b) => ({ ...timeOf(b, feed), ...(worked(b) ? { amount: b.stops / b.hours, value: `${rate(b)} an hour, ${b.stops} stops`, text: rate(b) } : { amount: null, ...NO_FIGURE }) }));
   return {
-    say: enough.length > 1 ? `Routes fit ${rate(enough.at(-1))} stops an hour${change(Number(rate(enough[0])), Number(rate(enough.at(-1))), (n) => n.toFixed(1))}` : `Routes fit ${all} stops an hour`,
-    unfinished: feed.unfinished && buckets.at(-1) === feed.buckets.at(-1),
-    line: span(feed.buckets, worked).map((b) => ({ ...timeOf(b, feed), ...(worked(b) ? { amount: b.stops / b.hours, value: `${rate(b)} an hour, ${b.stops} stops`, text: rate(b) } : { amount: null, ...NO_FIGURE }) })),
+    say: judged.length > 1 ? `Routes fit ${rate(judged.at(-1))} stops an hour${change(Number(rate(judged[0])), Number(rate(judged.at(-1))), (n) => n.toFixed(1))}` : `Routes fit ${rate(all)} stops an hour`,
+    ...(points.length > 1
+      ? { line: points, unfinished: running && worked(running) }
+      : { rows: [row("all", "Stops an hour", all.stops / all.hours, CHART_BAR, `${rate(all)}, ${all.stops} stops in ${Math.round(all.hours)}h`)] }),
   };
 }
 

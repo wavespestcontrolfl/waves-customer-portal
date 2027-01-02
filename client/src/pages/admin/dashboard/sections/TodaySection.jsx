@@ -49,7 +49,7 @@ export default function TodaySection({
       <PaceCard data={compare} pending={pending.compare} onRetry={onRetry} />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
       <div>
-        <KpiStrip gridClassName="charts" section="today" loading={kpisLoading} error={kpisError} ready={!!kpis}>
+        <KpiStrip section="today" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && <TileCharts groups={todayCharts(kpis, { targets: kpiTargets, history: kpiHistory }, leadsCard(kpis, errors.kpis))} figures={[]} />}
         </KpiStrip>
       </div>

@@ -32,15 +32,11 @@ function googleReviewsHero(k) {
   };
 }
 
-function heroTiles(data) {
-  const { kpis: k } = data;
+// The numbers that stay numbers. Reviews and customers wait for their own feed.
+function growthFigures(k, { membershipsSold: sold }) {
   return [
-    {
-      label: "Active customers",
-      value: fmtInt(k.activeCustomers),
-      sub: `+${fmtInt(k.newCustomersThisMonth)} new this month`,
-    },
-    googleReviewsHero(k),
+    ...(k ? [googleReviewsHero(k), { label: "Active customers", value: fmtInt(k.activeCustomers), sub: `+${fmtInt(k.newCustomersThisMonth)} new this month` }] : []),
+    { label: "Memberships sold", value: sold == null ? "—" : fmtInt(sold), sub: sold == null ? null : `new WaveGuard member${sold === 1 ? "" : "s"}` },
   ];
 }
 
@@ -100,34 +96,34 @@ export default function GrowthSection({
 }) {
   const feed = (key, value, label) => ({ value, label, onRetry, pending: pending[key] });
   const stale = (key, value, label) => ({ value, label, onRetry, error: errors[key] });
-  const loaded = !!data?.kpis;
+  const numbers = data?.kpis;
   const [funnelView, setFunnelView] = useState("source"); // kept here: the card reloads with each period
   const attribution = attributionLoading || attributionError ? null : leadsBySource;
   const nothing = [attribution, callsBySource, leadReports?.callsThisMonth].every((report) => report && !report.sources?.length); // only the buttons
   return (
     <DashboardSection id="growth" title="Growth">
-      {!loaded && (
+      {!numbers && (
         <ActionFeedback error={!!errors.data} onRetry={errors.data ? onRetry : undefined}>
           {errors.data ? "Growth data could not be loaded." : "Loading growth…"}
         </ActionFeedback>
       )}
-      <StaleNote {...stale("data", data?.kpis, "Growth data")} />
+      <StaleNote {...stale("data", numbers, "Growth data")} />
 
       <Swipe label="Revenue" cards={[
-        loaded && { key: "revenue", node: <RevenueCard data={data} compare={compare} /> },
+        numbers && { key: "revenue", node: <RevenueCard data={data} compare={compare} /> },
         !hasNone(revenueByCity, "cities") && { key: "city", urgent: !revenueByCity, node: (
-          <Report list="cities" head={cityHead(revenueByCity, periodTag(revenueByCity, kpis))} {...feed("revenueByCity", revenueByCity, "revenue by city")}>
-            <RevenueByCity cities={revenueByCity?.cities} />
-          </Report>
+          <ReportCard {...cityHead(revenueByCity, periodTag(revenueByCity, kpis))}>
+            <DashboardFeed {...feed("revenueByCity", revenueByCity, "revenue by city")}><RevenueByCity {...revenueByCity} /></DashboardFeed>
+          </ReportCard>
         ) },
       ]} />
 
       <NumbersFailed failed={growthFailed(data, kpis)} what="growth" onRetry={onRetry} />
       <div>
-        <KpiStrip gridClassName="charts" section="growth" loading={kpisLoading} error={kpisError} ready={!!kpis}>
+        <KpiStrip section="growth" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
             <TileCharts groups={growthCharts(kpis, { targets: kpiTargets, history: kpiHistory })}
-              figures={[...(loaded ? heroTiles(data).reverse() : []), { label: "Memberships sold", value: kpis.membershipsSold != null ? fmtInt(kpis.membershipsSold) : "—", sub: kpis.membershipsSold != null ? `new WaveGuard member${kpis.membershipsSold === 1 ? "" : "s"}` : null }]} />
+              figures={growthFigures(numbers, kpis)} />
           )}
         </KpiStrip>
       </div>
