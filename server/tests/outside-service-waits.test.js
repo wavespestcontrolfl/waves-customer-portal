@@ -86,7 +86,7 @@ describe('the pest forecast', () => {
     const { ask } = setup({ nwsMs: 1000 });
     const history = require('../services/pest-forecast/history');
     history.historyEnabled.mockReturnValue(true);
-    history.readPreviousForecast.mockImplementation(() => after(700, null));
+    history.readPreviousForecast.mockImplementation(() => after(2600, null));
     const first = await ask();
     expect(first).toMatchObject({ ms: 2500, value: { freshUntil: 0, forecast: { weather: { temp_high_f: 94, recent_rain_in: 1.25 } } } });
   });
@@ -95,9 +95,10 @@ describe('the pest forecast', () => {
     const { waits, ask } = setup({});
     const history = require('../services/pest-forecast/history');
     history.historyEnabled.mockReturnValue(true);
-    history.readPreviousForecast.mockImplementation(async (forecast) => ({
-      ...forecast, as_of_date: history.weekBefore(forecast.as_of_date), generated_at: '2026-07-08T14:00:00Z',
-    }));
+    const { computeForecast } = require('../services/pest-forecast/forecast');
+    const place = require('../services/pest-forecast/locations').BY_SLUG.get('bradenton-fl');
+    const lastWeek = computeForecast(place, { hasWeather: true, tempHighF: 94, precipChance: 60, recentRainIn: 1.25, source: 'nws+mrms' }, new Date('2026-07-08T14:00:00Z'));
+    history.readPreviousForecast.mockImplementation(async () => lastWeek);
     const morning = await ask();
     waits.rain = 2.5;
     waits.nwsMs = 3000;
@@ -129,6 +130,17 @@ describe('the pest forecast', () => {
     expect(first.value.forecast.pests[0].week_over_week).toMatchObject({ previous_date: '2026-07-08', current_date: '2026-07-15' });
     await jest.advanceTimersByTimeAsync(5000);
     expect((await ask()).value.forecast.weather.temp_high_f).toBe(94);
+  });
+
+  test('many visitors at once cost one read of each saved forecast, shared with the live one', async () => {
+    const { ask } = setup({});
+    const history = require('../services/pest-forecast/history');
+    history.historyEnabled.mockReturnValue(true);
+    history.readSnapshot.mockImplementation(() => after(10, null));
+    history.readPreviousForecast.mockImplementation(() => after(10, null));
+    await Promise.all([ask(), ask(), ask()]);
+    expect(history.readSnapshot).toHaveBeenCalledTimes(1);
+    expect(history.readPreviousForecast).toHaveBeenCalledTimes(1);
   });
 
   test.each([['no saved forecast', async () => null], ['a history that cannot be read', async () => { throw new Error('down'); }]])(
