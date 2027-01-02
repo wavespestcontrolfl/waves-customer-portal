@@ -53,5 +53,5 @@ Do not split work between techs by ZIP cluster. Group a day's stops by geography
 
 - Start: 7:30–8:00 AM first stop
 - No lunch break is scheduled (owner 2026-11-24); every clocked minute is paid. Do not hold a midday gap.
-- End: auto-dispatch places no stop that ends after 5:00 PM (`DAY_CLOSE`); the paid day runs to about 6:00 PM
+- End: auto-dispatch places no stop that ends after 5:00 PM (`DAY_CLOSE`), or 6:00 PM with `GATE_SHARED_ARRIVAL_WINDOWS` on (`PACK_CLOSE_MIN`). The route check ends the day at 8:00 PM, drive home included (`DISPATCH_DAY_END`)
 - Estimates/inspections: prefer 9–11 AM or 2–4 PM (customers more available)

@@ -96,7 +96,7 @@ March/May/October/November program decisions remain unresolved. Their
 holds are visible. Talus (residential use prohibited) and Headway (turf-only
 label) were removed from the program on 2026-10-05, with no replacement product. Both LESCO bag prices remain pending, never zero.
 
-The 13-0-13 bag and Sequestar labels were read on 2026-10-22. 13-0-13 is a primary line (only when due) on the Feb, Mar, Apr, May, Oct, Nov and Dec cards, so every visit cadence gets a spring and a fall feeding, at the Waves rate of 0.75 lb per 100 sq ft of bed (below the bag's 1 to 1½ lb because of the county nitrogen limit). Sequestar is a symptom-only secondary line for iron chlorosis. For shrubs and trees its label says to apply annually in the spring before the flush of growth, or when deficiency symptoms appear; the cards and the guide quote that direction as the label gives it (bedding and groundcover doses are listed separately). The label direction is not a hard limit the closeout enforces, so the sheet enforces nothing for it. The 13-0-13 due rule (at most two in 12 months, five months apart, never June 1 to Sept. 30) picks the visit lives in `tree-shrub-completion-defaults.js`. At closeout the June 1 to Sept. 30 blackout stays a hard block; the 7.5 lb per 1,000 sq ft rate cap and the history rules are flagged on the completion and sent to the office (`tree-shrub-ornamental-fertilizer-limits.js`), never blocking, for a hand-added 13-0-13 as well as the suggestion.
+The 13-0-13 bag and Sequestar labels were read on 2026-10-22. 13-0-13 is a primary line (only when due) on the Feb, Mar, Apr, May, Oct, Nov and Dec cards, so every visit cadence can get a spring and a fall feeding, only for a documented plant or site need (timing alone is not one), at the Waves rate of 0.75 lb per 100 sq ft of bed (below the bag's 1 to 1½ lb because of the county nitrogen limit). Sequestar is a symptom-only secondary line for iron chlorosis. For shrubs and trees its label says to apply annually in the spring before the flush of growth, or when deficiency symptoms appear; the cards and the guide quote that direction as the label gives it (bedding and groundcover doses are listed separately). The label direction is not a hard limit the closeout enforces, so the sheet enforces nothing for it. The 13-0-13 due rule (at most two in 12 months, five months apart, never June 1 to Sept. 30) picks the visit lives in `tree-shrub-completion-defaults.js`. At closeout the June 1 to Sept. 30 blackout stays a hard block; the 7.5 lb per 1,000 sq ft rate cap and the history rules are flagged on the completion and sent to the office (`tree-shrub-ornamental-fertilizer-limits.js`), never blocking, for a hand-added 13-0-13 as well as the suggestion.
 
 Label summaries and source URLs live together in
 `server/config/tree-shrub-field-guide.json`. The 8-0-12 bag manufacturer PDF
@@ -108,8 +108,12 @@ is explicitly distinguished from the fertilizer bag directions.
 
 Visits start on the customer's signup date (6 a year about every 60 days,
 4 a year about every 90). Each visit uses the card for
-its calendar month, and all 12 cards now name Snapshot and the season's palm
-feed (8-0-12 October to May, 0-0-16 June to September) as routine lines. The
+its calendar month, and all 12 cards name Snapshot and the season's palm
+feed (8-0-12 October to May, 0-0-16 June to September) as routine lines. Since
+2027-01-01 Snapshot shows only for customers who already had shrub visits
+([why](../design/decisions/2027-01-01-bed-weeds-are-not-in-the-shrub-plan.md)), and the
+4-visit plan's winter visit puts no palm food down
+([why](../design/decisions/2027-01-01-shrubs-are-fed-only-when-they-need-it.md)). The
 existing due gates decide what shows: the palm feed waits until 3 calendar
 months after the last feed, Snapshot waits 60 days and one per quarter, and the
 June 1 to September 30 N/P blackout still blocks 8-0-12.

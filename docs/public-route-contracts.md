@@ -652,6 +652,10 @@ render (gate on or off, every service line) — `report-data.js`'s
 function returns, the same "server-internal, never on `data`" contract
 `completedProtocolActionLabels` uses.
 
+Also mapped since then: Navigator SC (once its catalog row is approved for reports) and Atticus Antapex WSG → non-repellent; LESCO
+Crosscheck Plus and Cyzmic CS → pyrethroid barrier; Gentrol Complete EC3 → IGR. The full map is `PRODUCT_EXPECTATION_CLASS` in
+`server/services/service-report/pest-report-expectations.js`.
+
 Findings in the dynamic context (2026-11-19; no new key): the AI summary card
 (`dynamicContext.aiSummary`, `ai-summary.js`), the premium cards
 (`dynamicContext.premiumExperience`, `premium-experience.js`), the
