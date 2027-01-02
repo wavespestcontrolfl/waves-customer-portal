@@ -149,10 +149,11 @@ const TOLD_LOCK_SELECT = [
   'scheduled_services.customer_asked_time', 'scheduled_services.customer_asked_time_at',
 ];
 
+// `dateStr`: one date, or a list of dates read together (each row carries its scheduled_date).
 async function loadDayStops(conn, dateStr, makeRoomWriteProof = false) {
   const { _internals, CUSTOMER_PREMISE_ALIASES } = require('../route-reorder');
   const query = dayStopsQuery(conn, {
-    dateStr,
+    ...(Array.isArray(dateStr) ? { dates: dateStr } : { dateStr }),
     excludeStatuses: EXCLUDED_STATUSES,
     select: [
       'scheduled_services.id', 'scheduled_services.technician_id', 'scheduled_services.customer_id',

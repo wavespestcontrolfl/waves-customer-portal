@@ -171,6 +171,9 @@ describe('getAvailableSlots — one combined route check per request', () => {
     expect(spy.mock.calls[0][0].surface).toBe('estimate');
     expect(summaryLines()).toHaveLength(1);
     const keys = arrivalRoute.loadArrivalRouteContext.mock.calls.map(([a]) => `${a.date}|${a.technicianId}`);
+    // One list, one set of shared day reads (route-days.js).
+    const shared = new Set(arrivalRoute.loadArrivalRouteContext.mock.calls.map(([a]) => a.routeDays));
+    expect([...shared]).toEqual([expect.objectContaining({ stops: expect.any(Function) })]);
     expect(keys.length).toBeGreaterThan(0);
     expect(new Set(keys).size).toBe(keys.length);
     spy.mockRestore();

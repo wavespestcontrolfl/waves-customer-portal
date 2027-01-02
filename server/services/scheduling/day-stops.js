@@ -79,12 +79,13 @@ async function preloadServiceLocations(conn, serviceIds, { cacheOnly = false } =
  *   select           REQUIRED — the caller's select list (column names and/or
  *                    db.raw expressions; use guardedCoordSelects for coords)
  */
-function dayStopsQuery(db, { dateStr, technicianId = null, excludeStatuses, select, includeTechRamp = false }) {
+function dayStopsQuery(db, { dateStr, dates = null, technicianId = null, excludeStatuses, select, includeTechRamp = false }) {
   if (!Array.isArray(excludeStatuses) || !Array.isArray(select)) {
     throw new Error('dayStopsQuery requires explicit excludeStatuses and select arrays');
   }
-  const q = db('scheduled_services')
-    .where('scheduled_services.scheduled_date', dateStr);
+  // `dates`: several days in one read, for a caller that reads each row's own scheduled_date.
+  const q = dates ? db('scheduled_services').whereIn('scheduled_services.scheduled_date', dates)
+    : db('scheduled_services').where('scheduled_services.scheduled_date', dateStr);
   if (technicianId) q.where('scheduled_services.technician_id', technicianId);
   // GATE_VISIT_HOLD: a held visit is on no route, day view or optimizer run (gate off: no clause).
   require('../visit-hold').excludeHeld(q, 'scheduled_services');

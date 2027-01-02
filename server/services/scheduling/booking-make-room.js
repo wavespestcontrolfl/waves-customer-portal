@@ -96,6 +96,7 @@
  */
 const logger = require('../logger');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
+const { dateOnlyString } = require('../../utils/date-only');
 const { runBoundedPool, effectivePoolConcurrency } = require('../../utils/bounded-pool');
 
 const MIN_SAVING_MIN = 10;
@@ -698,10 +699,11 @@ function datesFor({ dateFrom, dateTo, pool }) {
   return [...dates].sort();
 }
 
-// The days, DAY_READERS at a time, without this estimate's own hold. Null when a day cannot be read in time: a best free time judged on
+// The days, read together (deps.loadDaysStops) or DAY_READERS at a time, without this estimate's own hold. Null when a day cannot be read in time: a best free time judged on
 // part of the list could read a saving that is not there.
 async function loadDays(conn, env, { dates, holdIds, budget, report }) {
-  const reads = await runBoundedPool(effectivePoolConcurrency(conn, DAY_READERS), dates.map((dateStr) => () => budget.race(() => env.loadDayStops(conn, dateStr))));
+  const reads = env.loadDaysStops ? [await budget.race(() => env.loadDaysStops(conn, dates))].flatMap((days) => (days === TIMED_OUT ? [TIMED_OUT] : dates.map((date) => days.get(date))))
+    : await runBoundedPool(effectivePoolConcurrency(conn, DAY_READERS), dates.map((dateStr) => () => budget.race(() => env.loadDayStops(conn, dateStr))));
   if (reads.includes(TIMED_OUT)) {
     report.timedOut = true;
     return null;
@@ -751,6 +753,10 @@ function defaultDeps({ writeProof = false } = {}) {
   const routeOffers = require('./booking-route-offers');
   return {
     loadDayStops: (conn, dateStr) => replan.loadDayStops(conn, dateStr, writeProof),
+    loadDaysStops: async (conn, dates) => {
+      const rows = await replan.loadDayStops(conn, dates, writeProof);
+      return new Map(dates.map((date) => [date, rows.filter((row) => dateOnlyString(row.scheduled_date) === date)]));
+    },
     loadDayContext: async (conn, dateStr, now) => {
       const day = await replan.loadDayContext(conn, dateStr, now, writeProof);
       return day && routeOffers.bookingRouteOffersOn() ? { ...day, makeRoomToldWindow: true } : day;
