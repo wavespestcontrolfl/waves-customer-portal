@@ -120,12 +120,12 @@ test('an hour nobody checked is refused in the transaction', async () => {
     .rejects.toMatchObject({ code: 'NOT_MOVABLE', why: 'not_checked' });
 });
 
-test('past the night\'s limit of paid reads a visit stays where it is', async () => {
-  const w = setup();
-  const full = () => { const check = moveCheck.newMoveCheck(); check.run.proofreader.calls = moveCheck.MAX_CALLS; return check; };
+test.each([[0, 0], [1, 1], [2, 2]])('with %i paid reads left in the night, %i are made and a visit not asked about stays', async (left, made) => {
+  const nearlyFull = () => { const check = moveCheck.newMoveCheck(); check.run.proofreader.calls = moveCheck.MAX_CALLS - left; return check; };
   const { conn, db } = makeDb({ rows: zigzagRows() });
-  const { deps } = makeApplyDeps(db, { now: NOW, over: { newMoveCheck: full, assertMovesApproved: moveCheck.assertMovesApproved } });
+  const before = db.rows.map((r) => r.window_start);
+  const { deps } = makeApplyDeps(db, { now: NOW, over: { newMoveCheck: nearlyFull, assertMovesApproved: moveCheck.assertMovesApproved } });
   await runDayReplanIfEnabled({ now: NOW, conn, deps });
-  expect(proofreader.proofreadMove).not.toHaveBeenCalled();
-  expect(db.rows.map((r) => r.window_start)).toEqual(w.db.rows.map((r) => r.window_start));
+  expect(proofreader.proofreadMove).toHaveBeenCalledTimes(made);
+  if (!left) expect(db.rows.map((r) => r.window_start)).toEqual(before);
 });

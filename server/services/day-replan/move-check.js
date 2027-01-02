@@ -68,8 +68,10 @@ async function settlePlan(conn, check, { plan, dateStr, rows, replan, worthAskin
   while (!settled.skip && settled.verdict.accepted && worthAsking(settled)) {
     const asks = settled.result.changes.filter((c) => !check.approved.has(keyOf(c.id, c.toMin)));
     const heldBefore = check.held.size;
-    for (let i = 0; i < asks.length; i += AT_ONCE) {
-      await Promise.all(asks.slice(i, i + AT_ONCE)
+    while (asks.length) {
+      // Never more at once than the night has reads left: each read is counted only once its record is built.
+      const left = Math.max(1, MAX_CALLS - check.run.proofreader.calls);
+      await Promise.all(asks.splice(0, Math.min(AT_ONCE, left))
         .map((c) => askOne(conn, check, { service: byId.get(String(c.id)), toMin: c.toMin, dateStr })));
     }
     if (check.held.size === heldBefore) return settled;
