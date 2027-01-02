@@ -5297,7 +5297,6 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {/* Legacy field photos render for PDF/static and legacy assessed lawn;
             live non-lawn reports lift them into LiveServicePhotosCard above. */}
         <BottomFieldPhotosCard data={data} mode={mode} isLawnReport={isLawnReport} />
-
         {/* V2 and pest show the review ask up top — don't also render the bottom one (dup CTA + dup events). */}
         {!reviewAskOnTop && <ReviewRequestCard data={data} token={token} mode={mode} placement="bottom" />}
         </LawnLayoutSwitch>
