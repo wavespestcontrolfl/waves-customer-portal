@@ -71,8 +71,9 @@ router.get('/margins', async (req, res, next) => {
     const { TARGET_PCT } = require('../services/customer-margins');
     const { besideMade, plannedServices } = require('../services/planned-margins');
     const { offeredServices } = require('../services/margin-rows');
-    const { byName, madeOver, ...margins } = await getRealMargins(db, { months });
-    res.json({ ...margins, targetPct: TARGET_PCT, planned: await besideMade(db, await plannedServices(db), { byName, madeOver }, await offeredServices(db)) });
+    // `services` and `programs` stay here: the screen shows `planned` in their place, and they are most of the bytes.
+    const { byName, madeOver, services: _services, programs, ...margins } = await getRealMargins(db, { months });
+    res.json({ ...margins, targetPct: TARGET_PCT, planned: await besideMade(db, await plannedServices(db, { known: { buyerRate: margins.buyerRate, programs } }), { byName, madeOver }, await offeredServices(db)) });
   } catch (err) { next(err); }
 });
 

@@ -24,6 +24,7 @@ const { costLineFromUsage } = require('./product-costing');
 const { indexUsageRows, readUsageRows, usageOfRecords, usageOfVisit } = require('./tech-scorecard-siteone-use');
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
+const { yieldToLoop } = require('../utils/yield-to-loop');
 const featureGates = require('../config/feature-gates');
 const { DEFAULT_DRIVE_MINUTES_PER_STOP } = require('./job-costing');
 
@@ -52,7 +53,7 @@ function priceStep(step, products, rows) {
   const targets = engine.parseVisitNutrientTargets(step.notes);
   const priced = names.map((name) => {
     const row = rows.find((stored) => [stored.protocolProductName, stored.productName].includes(name));
-    return { name, id: row?.productId, cost: costPer1000(products.get(row?.productId), row, targets) };
+    return { name, id: row?.productId, role: row?.role, cost: costPer1000(products.get(row?.productId), row, targets) };
   });
   return {
     per1000: priced.reduce((total, { cost }) => total + (cost || 0), 0),
@@ -71,13 +72,28 @@ async function pricedLawnProgram(db) {
   const products = new Map((await engine.getProducts(db, { strict: true })).map((product) => [product.id, product]));
   const steps = new Map();
   const asNeeded = new Set();
+  const reads = new Map(); // the program's rows, read once for all its months
   for (const visit of visits) {
-    const rows = [...(await engine.loadV13RowsForMonth(db, TRACK, visit.month)).values()];
+    const rows = [...(await engine.loadV13RowsForMonth(db, TRACK, visit.month, { reads })).values()];
     for (const row of rows) if (isAsNeededRow(row) && !row.gates?.retired) asNeeded.add(row.productId);
     const variants = [...Object.values(visit.cadenceVariants || {}), ...Object.values(visit.roundVariants || {})];
     for (const step of [visit, ...variants.map((variant) => ({ ...visit, ...variant }))]) steps.set(stepKey(step), { month: visit.month, ...priceStep(step, products, rows) });
   }
   return { visits, steps, asNeeded };
+}
+
+/** The planner's step for booked lawn visits. The applications a year are looked up once for each kind of series, not for each visit. */
+function stepOfVisits(db) {
+  const perYear = new Map();
+  return async (recipe, visit, known = null) => {
+    const kind = JSON.stringify([visit.service_id, visit.recurring_pattern, visit.recurring_interval_days, visit.service_type]);
+    // The planner asks only where the step differs by visits a year, and never for a nine-round visit.
+    const asks = !known && recipe?.cadenceVariants && !engine.roundRouting(visit, TRACK);
+    if (asks && !perYear.has(kind)) perYear.set(kind, await engine.lawnVisitsPerYear(db, visit));
+    const visitsAYear = known || perYear.get(kind);
+    // A series with no known number is not asked about again: with no visit to ask for, the planner takes the step as it is.
+    return (await engine.visitForPlan(db, recipe, asks && !visitsAYear ? null : visit, visitsAYear, { trackKey: TRACK })).visit;
+  };
 }
 
 // `month` is the step the visit was assigned, which stays with it when the visit moves to another month.
@@ -89,15 +105,17 @@ const recordedOn = (db, recordIds) => db('lawn_protocol_service_completions as c
   'c.service_record_id', 'step.month', 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
 
 /** The plan of each lawn visit that has one, by service record: whole cents for its lawn, and which products it covers. */
-async function lawnPlans(db, recordIds) {
-  const program = recordIds.length ? await pricedLawnProgram(db) : null;
+async function lawnPlans(db, recordIds, priced = null) {
+  const program = recordIds.length ? priced || await pricedLawnProgram(db) : null;
   const plans = new Map();
   if (!program) return plans;
   const rows = await recordedOn(db, recordIds);
+  const stepOf = stepOfVisits(db);
   for (const row of rows) {
-    const { visit: step } = await engine.visitForPlan(db, program.visits[row.month - 1], row, null, { trackKey: TRACK });
+    const step = await stepOf(program.visits[row.month - 1], row);
     const { per1000, ids, missing } = program.steps.get(stepKey(step));
     plans.set(row.service_record_id, { sqft: row.lawn_sqft, cents: Math.round((per1000 * row.lawn_sqft) / 10), ids: new Set([...ids, ...row.on_the_day]), missing, asNeeded: program.asNeeded });
+    if (plans.size % 25 === 0) await yieldToLoop();
   }
   return plans;
 }
@@ -113,11 +131,13 @@ async function lawnSteps(db, visitIds, plans = new Map(), priced = null) {
     .where('turf.active', true).where('turf.lawn_sqft', '>', 0).whereNotNull('ss.recurring_pattern')
     .select('ss.id', 'finished.month as finished_step', db.raw('EXTRACT(MONTH FROM ss.scheduled_date)::int AS month'), 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
   const visits = [];
+  const stepOf = stepOfVisits(db);
   for (const row of lawns) {
     const month = row.finished_step || engine.roundRouting(row, TRACK)?.month || row.month;
-    const { visit: step } = await engine.visitForPlan(db, program.visits[month - 1], row, plans.get(row.id) || null, { trackKey: TRACK });
+    const step = await stepOf(program.visits[month - 1], row, plans.get(row.id));
     const { per1000, missing } = program.steps.get(stepKey(step));
     visits.push({ ...row, month, calendarMonth: row.month, cents: missing.length ? null : Math.round((per1000 * row.lawn_sqft) / 10) });
+    if (visits.length % 25 === 0) await yieldToLoop();
   }
   return visits;
 }
@@ -177,10 +197,10 @@ async function quotedProducts(db, quote) {
 const unpricedUsage = async (db) => (await readUsageRows(db)).filter((row) => !costLineFromUsage(row).source);
 
 /** The plan of each finished visit whose service has a list of amounts, by service record. */
-async function listedPlans(db, recordIds) {
+async function listedPlans(db, recordIds, usage = null) {
   const plans = new Map();
   if (!recordIds.length) return plans;
-  for (const { id, service_date: day, rows, areaSqFt } of await usageOfRecords(db, recordIds)) {
+  for (const { id, service_date: day, rows, areaSqFt } of await usageOfRecords(db, recordIds, { usage })) {
     if (!rows.length) continue;
     const since = etDateString(new Date(Math.max(...rows.map((row) => row.list_changed_at))));
     if (dateOnlyString(day) < since) continue;

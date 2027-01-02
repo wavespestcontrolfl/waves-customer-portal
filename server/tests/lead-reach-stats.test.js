@@ -364,7 +364,8 @@ function fakeConn(rowsByTable) {
   const calls = [];
   const queues = {};
   const conn = (table) => {
-    const name = String(table).split(' ')[0];
+    // The estimates read starts from the cohort's own estimates, as a subquery named e.
+    const name = String(table).startsWith('(SELECT own.') ? 'estimates' : String(table).split(' ')[0];
     calls.push(name);
     const scripted = rowsByTable[name];
     const rows = Array.isArray(scripted?.queue) ? (scripted.queue[(queues[name] = (queues[name] ?? -1) + 1)] || []) : (scripted || []);
@@ -649,7 +650,8 @@ describe('loadLeadReachStats', () => {
     await loadLeadReachStats([lead(1, { email: 'pat.fixture@example.invalid' })], { conn });
     const sql = conn.raws.emails.join(' | ');
     expect(sql).toContain('seo_link_prospects');
-    expect(sql).toContain('outreach_thread_ref IN (er.gmail_thread_id, er.gmail_id)');
+    expect(sql).toContain('outreach_thread_ref = er.gmail_thread_id');
+    expect(sql).toContain('outreach_thread_ref = er.gmail_id');
   });
 
   test('a call whose sid another lead originated, read from all leads, credits no one by phone', async () => {

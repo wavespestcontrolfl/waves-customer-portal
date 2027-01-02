@@ -29,7 +29,7 @@ const ICON = { size: 16, strokeWidth: 1.75 };
 
 // The server refuses an in-place edit of a customer's own mint
 // (admin-estimate-persistence.js REVISE_REFUSED_MINT_SOURCES), so the menus
-// never offer one. It refuses any change to the 1× option or invoice mode too.
+// never offer one. It refuses any change to the one-time option or bill by invoice too.
 export const EDIT_REFUSED_SOURCES = ["plan_restart", "plan_start"];
 // An open portal plan-start quote is the customer's own booking: the server
 // refuses a staff accept and an accept-on-book on it (409
@@ -74,7 +74,7 @@ export function canMarkEstimateLost(estimate) {
   );
 }
 
-// Urgent, 1× option and invoice mode: PATCH /admin/estimates/:id, one request
+// Urgent, one-time option and bill by invoice: PATCH /admin/estimates/:id, one request
 // per quote and switch at a time. `applyToRows` takes a rows updater.
 export function useEstimateToggles({
   adminFetch,
@@ -116,13 +116,13 @@ export function useEstimateToggles({
     if (
       !e.billByInvoice &&
       !(await confirm(
-        "Turn on invoice mode? When the customer accepts, an invoice due right away is created and we try to send them the pay link. They aren’t asked for onboarding or a payment method first.",
-        { confirmLabel: "Turn on invoice mode" },
+        "Bill by invoice? When the customer accepts, an invoice due right away is created and we try to send them the pay link. They aren’t asked for onboarding or a payment method first.",
+        { confirmLabel: "Turn on" },
       ))
     )
       return true; // nothing was refused
-    const saved = await patchToggle(e, "billByInvoice", "invoice mode");
-    // Invoice mode decides whether "Send booking link" applies: the list asks the server again.
+    const saved = await patchToggle(e, "billByInvoice", "bill by invoice");
+    // Bill by invoice decides whether "Send booking link" applies: the list asks the server again.
     if (saved) refreshEstimates({ silent: true });
     return saved;
   };
@@ -171,21 +171,21 @@ export function estimateOptionMenuItems(estimate, toggles) {
   return [
     {
       key: "one-time",
-      label: "1× Option",
+      label: "Offer one-time option",
       on: Boolean(oneTime),
       title: oneTime
-        ? "One-time option is visible to the customer"
+        ? "The customer can pick one-time"
         : "Let the customer pick one-time instead of recurring",
       disabled: toggles?.isPending(estimate, "showOneTimeOption"),
       onClick: () => toggles?.toggleOneTimeOption(estimate),
     },
     {
       key: "invoice",
-      label: "Invoice mode",
+      label: "Bill by invoice, due when they accept",
       on: Boolean(invoice),
       title: invoice
-        ? "Customer acceptance creates an invoice immediately"
-        : "Switch to invoice mode (skip onboarding, invoice on accept)",
+        ? "An invoice is made when the customer accepts"
+        : "Skip onboarding and make an invoice when the customer accepts",
       disabled: toggles?.isPending(estimate, "billByInvoice"),
       onClick: () => toggles?.toggleBillByInvoice(estimate),
     },
@@ -315,7 +315,7 @@ export function canExtendEstimate(estimate) {
 export function extendMenuItem(estimate, onExtend) {
   return canExtendEstimate(estimate) && {
     key: "extend",
-    label: estimate.status === "expired" ? "Reopen + extend" : "Extend estimate",
+    label: estimate.status === "expired" ? "Reopen and extend" : "Extend estimate",
     icon: <CalendarCheck size={16} strokeWidth={1.75} />,
     onClick: () => onExtend(estimate),
   };

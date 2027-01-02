@@ -110,6 +110,8 @@ function cardStartRateFields(meta, product) {
   if (!meta || meta.labelRatePerGallon) return null;
   const amount = Number(meta.tankRatePerGallon?.amount);
   const unit = meta.tankRatePerGallon?.unit;
+  // The card itself mixes the product at two strengths (the ant card's Crosscheck, by mound size), whatever unit the catalog keeps it in.
+  if (meta.noOneRate) return { cardStartRate: '' };
   if (!(amount > 0) || !Number.isFinite(amount) || !unit) return null;
   const top = catalogPerGallonTop(product, unit);
   if (top == null) return null;

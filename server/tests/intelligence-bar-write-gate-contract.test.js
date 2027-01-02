@@ -92,6 +92,8 @@ beforeAll(() => {
   process.env.GATE_IB_ADD_VISIT_SERVICE = 'true';
   // quick_move is dark behind GATE_IB_QUICK_MOVE; off, its preview refuses.
   process.env.GATE_IB_QUICK_MOVE = 'true';
+  // change_linked_visits is offered while linked visits go together.
+  process.env.GATE_LINKED_VISITS_TOGETHER = 'true';
   process.env.GATE_CANCEL_FLOW_V2 = 'true';
   process.env.GATE_IB_PLATFORM = 'true';
   process.env.GATE_IB_MERGE_CUSTOMERS = 'true';
@@ -287,6 +289,8 @@ const WRITE_TWO_STEP = [
   'book_plan_visits',
   // quick_move: the Quick Move sheet's own commit behind a card; the unconfirmed call is a preview only.
   'quick_move',
+  // change_linked_visits: the screens' own Move both and Cancel both behind a card.
+  'change_linked_visits',
   'send_estimate',
   'send_invoice',
   'record_payment',
@@ -915,6 +919,8 @@ const UNCONFIRMED_CALLS = [
     }, {
       scheduled_services: [{ id: '00000000-0000-0000-0000-00000000d701', status: 'confirmed', scheduled_date: QM_TODAY, window_start: '09:00:00', window_end: '10:00:00', technician_id: null, service_type: 'Quarterly Pest Control Service', is_recurring: false, first_name: 'Robin', last_name: 'Sample' }],
     }],
+    // change_linked_visits: the links and the board's own plan are spied below (linked-visits-move-postgres.test.js runs them).
+    ['linked-visits-tools', 'executeLinkedVisitsTool', 'change_linked_visits', { appointment_id: STOPS[0].id, action: 'move', new_date: '2099-06-01' }],
     // resend_receipt's preview reads the paid invoice and the receipt resolvers
     // (spied below — their own paths are covered by intelligence-bar-receipt-resend.test.js).
     // create_customer_link's preview reads only the customer (the composer
@@ -1403,6 +1409,12 @@ const UNCONFIRMED_CALLS = [
     // controlled prerequisite here; the real-DB estimate suite tests outages.
     const pricingSync = toolName === 'save_customer_estimate'
       ? jest.spyOn(require('../services/pricing-engine'), 'syncConstantsFromDB').mockResolvedValue(true) : null;
+    const linked = [{ id: STOPS[0].id, service: 'Pest', start: '09:00' }, { id: STOPS[1].id, service: 'Lawn', start: '10:00' }];
+    const linkedMoves = toolName === 'change_linked_visits' ? [
+      jest.spyOn(require('../services/linked-visits-move'), 'moveOffer').mockResolvedValue({ stamp: 'shown', day: '2099-05-31', jobs: linked }),
+      jest.spyOn(require('../services/linked-visits-move'), 'planTogether').mockResolvedValue(linked.map((job) => ({ job, window: { start: job.start } }))),
+      jest.spyOn(require('../services/rebooker'), 'previewMoveConflicts').mockResolvedValue([]),
+    ] : [];
     const closeoutStatus = toolName === 'repair_closeout'
       ? jest.spyOn(require('../services/closeout-status'), 'getCloseoutStatus').mockResolvedValue({
         found: true, packet: null, visit: { customerId: 'cust-1', technicianId: 'tech-1' },
@@ -1643,6 +1655,7 @@ const UNCONFIRMED_CALLS = [
       blogPreview?.mockRestore();
       socialReady?.mockRestore();
       closeoutStatus?.mockRestore();
+      linkedMoves.forEach((spy) => spy.mockRestore());
       receiptResolvers.forEach((spy) => spy.mockRestore());
       autopayPreflight?.mockRestore();
       gateBlackoutSpy?.mockRestore();

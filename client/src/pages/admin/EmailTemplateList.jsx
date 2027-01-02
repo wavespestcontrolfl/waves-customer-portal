@@ -25,8 +25,8 @@ function TemplateRow({ template: t, selected, busy, onSelect, onToggleStatus }) 
       >
         <span className="flex flex-wrap items-center gap-2 text-14 font-medium text-ink-primary">
           {t.name}
-          {active ? null : <Badge tone="neutral">{status}</Badge>}
-          {t.draft_count ? <Badge tone="strong">Draft waiting</Badge> : null}
+          {active ? null : <Badge tone="neutral">{categoryLabel(status)}</Badge>}
+          {t.draft_count && status !== "draft" ? <Badge tone="strong">Draft waiting</Badge> : null}
         </span>
         <span className="mt-0.5 block truncate text-14 text-ink-secondary">{t.description || categoryLabel(t.purpose)}</span>
       </button>
@@ -70,7 +70,7 @@ export function EmailTemplateList({ read, templates, search, onSearch, selectedK
               {categoryLabel(mode)} <span className="font-normal text-ink-tertiary">{rows.length}</span>
             </h3>
             <Card>
-              <ul className="divide-y divide-zinc-200">
+              <ul className="divide-x-0 divide-y divide-solid divide-zinc-200">
                 {rows.map((t) => (
                   <TemplateRow
                     key={t.template_key}

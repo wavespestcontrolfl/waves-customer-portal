@@ -14,7 +14,7 @@ import { useSwipeHold } from "./PageSwipe";
 import { ActionFeedback, Badge, Button, Card, CardBody, Input, Switch } from "../../components/ui";
 import SettingsRead from "../../pages/admin/settings/SettingsRead";
 import StaffCallRingCard from "./StaffCallRingCard";
-import { requestReason } from "../../lib/requestReason";
+import { notDone, requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -59,7 +59,7 @@ function useRoutingConfig(initial) {
 const readStatus = () => adminFetch("/admin/settings/call-routing/status").catch(() => null);
 const readRouting = async () => {
   const [settings, status] = await Promise.all([adminFetch("/admin/settings/call-routing"), readStatus()]);
-  if (!settings?.config) throw new Error("The reply had no settings.");
+  if (!settings?.config) throw new Error("The answer could not be read.");
   return { config: settings.config, gateEnabled: !!settings.gateEnabled, status };
 };
 
@@ -113,7 +113,7 @@ function CallRoutingSettingsV2({ initial, keep }) {
       await settle(r.config);
       showToast("Call routing saved");
     } catch (e) {
-      await inform("Save failed: " + e.message);
+      await inform(notDone("Call routing could not be saved", e.message));
     } finally {
       setSaving(false);
     }
@@ -127,7 +127,7 @@ function CallRoutingSettingsV2({ initial, keep }) {
       await settle(r.config);
       showToast("Reset to defaults");
     } catch (e) {
-      await inform("Reset failed: " + e.message);
+      await inform(notDone("Call routing could not be reset", e.message));
     } finally {
       setSaving(false);
     }
@@ -149,7 +149,7 @@ function CallRoutingSettingsV2({ initial, keep }) {
         </div>
         {toast && <ActionFeedback className="mb-4">{toast}</ActionFeedback>}
 
-        <div className="p-3 mb-4 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
+        <div className="mb-2">
           <div className="flex items-center gap-2">
             <span className="text-14 font-medium text-ink-primary">AI voice agent</span>
             <Badge tone={gateEnabled ? "strong" : "neutral"}>{gateEnabled ? "On" : "Off"}</Badge>
@@ -157,14 +157,13 @@ function CallRoutingSettingsV2({ initial, keep }) {
           {status && <div className="empty:hidden text-14 text-ink-secondary mt-1">{MODE_LABEL[status.effectiveMode]}</div>}
         </div>
 
-        <div className="bg-white border-hairline border-zinc-200 rounded-md divide-y divide-zinc-200">
-          <Row label="AI phone number">
+        <div className="divide-x-0 divide-y divide-solid divide-zinc-200">
+          <Row label="AI phone number or SIP address">
             <Input
               type="text"
-              aria-label="AI phone number"
+              aria-label="AI phone number or SIP address"
               value={config.agentEndpoint || ""}
               onChange={(e) => setField("agentEndpoint", e.target.value)}
-              placeholder="+19415551234 or sip:agent@…"
               className="w-full md:w-72"
             />
           </Row>
@@ -205,7 +204,7 @@ function CallRoutingSettingsV2({ initial, keep }) {
           </Row>
 
           {sched.enabled && (
-            <div className="p-3 bg-zinc-50">
+            <div className="py-3">
               <div className="flex items-center gap-2 flex-wrap mb-3">
                 <span className="text-14 text-ink-tertiary">From</span>
                 <div className="w-20"><Input type="number" min={0} max={23} value={sched.startHourET} aria-label="Start hour, ET"
@@ -239,10 +238,10 @@ function CallRoutingSettingsV2({ initial, keep }) {
           </Row>
 
           {config.spanishMenuEnabled && (
-            <Row label="Spanish voice (optional)" hint="An ElevenLabs voice ID. Blank uses the standard Spanish voice.">
+            <Row label="ElevenLabs Spanish voice ID (blank for the standard voice)">
               <Input
                 type="text"
-                aria-label="Spanish voice (optional)"
+                aria-label="ElevenLabs Spanish voice ID (blank for the standard voice)"
                 value={config.spanishVoice || ""}
                 onChange={(e) => setField("spanishVoice", e.target.value)}
                 className="w-full md:w-72"
@@ -267,13 +266,10 @@ function CallRoutingSettingsV2({ initial, keep }) {
 }
 
 // A switch row keeps its switch on the right at every width; other rows stack on a phone.
-function Row({ label, hint, children, inline = false }) {
+function Row({ label, children, inline = false }) {
   return (
-    <div className={`grid ${inline ? "grid-cols-[1fr_auto] gap-3" : "grid-cols-1 gap-2 md:grid-cols-[1fr_auto]"} md:gap-4 p-3 items-center`}>
-      <div>
-        <div className="text-14 text-ink-primary">{label}</div>
-        {hint && <div className="text-14 text-ink-tertiary mt-0.5 leading-relaxed">{hint}</div>}
-      </div>
+    <div className={`grid ${inline ? "grid-cols-[1fr_auto] gap-3" : "grid-cols-1 gap-2 md:grid-cols-[1fr_auto]"} md:gap-4 py-3 items-center`}>
+      <div className="text-14 text-ink-primary">{label}</div>
       <div className="md:justify-self-end">{children}</div>
     </div>
   );

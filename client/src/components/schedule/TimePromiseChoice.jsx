@@ -30,13 +30,13 @@ export function submitRescheduleBlocked(alreadySending, service, picked) {
 }
 
 export default function MoveNotificationSection({
-  service, notificationType, setNotificationType, locked, setLocked, disabled, picked = true, onPicked = null,
+  service, notificationType, setNotificationType, locked, setLocked, disabled, picked = true, onPicked = null, plain = false,
 }) {
   const waiting = service?.saveTimePromiseGuard === true && !picked;
   return (
     <div>
-      <AutoDispatchLockSwitch checked={locked} onChange={setLocked} disabled={disabled} />
-      <div role="group" aria-label="Text the customer about this move" className="mb-3.5 grid grid-cols-2 gap-2">
+      <AutoDispatchLockSwitch plain={plain} checked={locked} onChange={setLocked} disabled={disabled} />
+      <div role="group" aria-label="Text the customer about this move" className={`${plain ? "mt-2" : "mb-3.5"} grid grid-cols-2 gap-2`}>
         {TEXT_CHOICES.map(({ value, label }) => {
           const selected = !waiting && notificationType === value;
           return (

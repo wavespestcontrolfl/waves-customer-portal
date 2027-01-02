@@ -76,8 +76,8 @@ describe("Station setup on a yearly termite quote", () => {
 
   it("prices and saves the choice, shows $0 beside the regular price, and sends nothing on Standard", async () => {
     const container = await openTermite();
-    fireEvent.change(container.querySelector('input[placeholder="e.g. 2000"]') || screen.getByLabelText(/Home Sq Ft/i), { target: { value: "2000" } });
-    const generate = () => fireEvent.click(screen.getByRole("button", { name: /^Generate Estimate$/i }));
+    fireEvent.change(container.querySelector('input[placeholder="e.g. 2000"]') || screen.getByLabelText(/Home sq ft/i), { target: { value: "2000" } });
+    const generate = () => fireEvent.click(screen.getByRole("button", { name: /^Generate$/i }));
     generate();
     await waitFor(() => expect(bodies.calculate).toBeTruthy());
     expect(bodies.calculate.operatorTermiteTerms).toBeUndefined();

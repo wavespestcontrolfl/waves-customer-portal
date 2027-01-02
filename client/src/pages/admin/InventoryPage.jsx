@@ -943,7 +943,6 @@ function WaveGuardForecastTab({
   const statusLabel = (status) => String(status || "ok").replace(/_/g, " ");
   return (
     <Card className="p-4 mb-3">
-      <h2 className="inv-detail-title">WaveGuard inventory forecast</h2>
       {/* A tap on the selected window reads it again. */}
       <div role="group" aria-label="Forecast window" className="inv-tabs-row u-scroll-strip mb-3">
         {[7, 14, 30, 60].map((window) => (
@@ -954,13 +953,14 @@ function WaveGuardForecastTab({
       {forecast && (
         <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-ui-body u-nums">
           {[
-            ["Visits", forecast.serviceCount],
+            ["WaveGuard visits", forecast.serviceCount],
             ["Products", forecast.productCount],
             ["Short", counts.short, "text-alert-fg font-semibold"],
             ["Warnings", counts.warning, "text-warn-fg font-semibold"],
             ["Unit fixes", counts.unit_mismatch, "text-warn-fg font-semibold"],
-          ].map(([label, value, alarm]) => (
-            <span key={label} className={value > 0 && alarm ? alarm : "text-ink-secondary"}>{label} {value || 0}</span>
+          // A warning count of zero asks for nothing, so it is left out. Visits and products always answer.
+          ].filter(([, value, alarm]) => !alarm || value > 0).map(([label, value, alarm]) => (
+            <span key={label} className={alarm || "text-ink-secondary"}>{label} {value || 0}</span>
           ))}
         </div>
       )}

@@ -569,8 +569,6 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
         <div className="w-52">
           <SearchInput aria-label="Search" value={filters.search} onChange={e => setFilter('search', e.target.value)} />
         </div>
-        <div className="flex-1" />
-        {!loading && !loadError && <span className="text-14 text-zinc-500 u-nums self-end pb-1.5">{total} results</span>}
       </div>
 
       {/* Bulk actions toolbar */}
@@ -640,17 +638,15 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
                   <td className={tdClass}>{s.serviceType}</td>
                   <td className={cn(tdClass, 'u-nums')}>{fmtDate(s.scheduledDate)}</td>
                   <td className={cn(tdClass, 'u-nums')}>{fmtTime(s.windowStart)}{s.windowEnd ? `–${fmtTime(s.windowEnd)}` : ''}</td>
-                  <td className={tdClass}>{s.technicianName || <span className="text-zinc-400">—</span>}</td>
+                  <td className={tdClass}>{s.technicianName || 'Unassigned'}</td>
                   <td className={tdClass}>
                     <StatusBadge status={s.status} />
                   </td>
                   <td className={tdClass}>
-                    {isPrepaid(s) ? (
-                      <Badge density="comfortable">Paid</Badge>
-                    ) : <span className="text-zinc-300">—</span>}
+                    {isPrepaid(s) && <Badge density="comfortable">Paid</Badge>}
                   </td>
                   <td className={cn(tdClass, 'text-right u-nums')}>
-                    {s.estimatedPrice != null ? `$${s.estimatedPrice.toFixed(2)}` : <span className="text-zinc-300">—</span>}
+                    {s.estimatedPrice != null ? `$${s.estimatedPrice.toFixed(2)}` : ''}
                   </td>
                 </tr>
               );

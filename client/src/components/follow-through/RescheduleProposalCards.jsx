@@ -246,6 +246,7 @@ function ProposalCard({ row, ui, busy, selection, onSelection, preview, onPrevie
 export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, openCall = true, onOpenCount, confirm = yes }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [listFailed, setListFailed] = useState(false);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -301,11 +302,9 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
     if (invalidate) replacePreviews({});
     try {
       let next;
-      const firstPage = page;
-      const endPage = page + count;
       const rows = page > 0 ? [...dataRef.current.proposals] : [];
-      let fetchedThrough = firstPage;
-      for (let index = firstPage; index < endPage; index += 1) {
+      let fetchedThrough = page;
+      for (let index = page; index < page + count; index += 1) {
         next = await fetchPage(index);
         if (!mounted.current || seq !== request.current) return;
         fetchedThrough = index + 1;
@@ -313,13 +312,13 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
         if (!next.has_more) break;
       }
       pages.current = Math.max(1, fetchedThrough);
-      const merged = { ...next, proposals: rows };
-      dataRef.current = merged;
-      setData(merged);
+      dataRef.current = { ...next, proposals: rows };
+      setData(dataRef.current);
       reconcile(rows, { invalidate });
       setError('');
-    } catch (err) {
-      if (mounted.current && seq === request.current) setError(err.message || 'Could not load reschedule proposals.');
+      setListFailed(false);
+    } catch {
+      if (mounted.current && seq === request.current) setListFailed(true);
     } finally {
       if (seq === request.current) {
         reading.current = false;
@@ -404,9 +403,8 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
       if (!mounted.current) return;
       replacePreviews((old) => ({ ...old, [row.id]: null }));
       if (result?.outcome === 'skipped') {
-        const message = skipMessage(result.reason);
         await refreshRef.current();
-        if (mounted.current) setError(message);
+        if (mounted.current) setError(skipMessage(result.reason));
       } else {
         const message = resultMessage(result, reviewed.customer);
         if (!message) throw new Error('The server did not confirm the appointment change.');
@@ -466,10 +464,12 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
   };
 
   const { Button, Text } = ui;
-  if (!proposals.length && !error && !notice) return null;
+  if (![proposals.length, error, notice, listFailed].some(Boolean)) return null;
 
   return <section aria-label="Reschedule proposals" className="space-y-3 mb-5">
     <Text tone="title">Reschedule proposals</Text>
+    {listFailed && <div role="alert" className="space-y-2"><Text tone="alert">Reschedule proposals could not load.</Text>
+      <Button secondary disabled={!!busy || loading} onClick={refresh}>Retry</Button></div>}
     {error && <div role="alert"><Text tone="alert">{error}</Text></div>}
     {notice && <div role="status"><Text>{notice}</Text></div>}
     {proposals.map((row) => (row.card_kind === 'cancel_proposal'

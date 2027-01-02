@@ -64,6 +64,7 @@ reason is required: rain or another weather reason, running late, equipment, a t
       reason: { type: 'string', enum: Object.keys(REASONS), description: 'Why it moves (the Quick Move sheet\'s reasons)' },
       new_date: { type: 'string', format: 'date', description: 'Optional YYYY-MM-DD. Leave out for a time later today.' },
       time: { type: 'string', description: 'Optional start on the hour, like "3:00 PM" or "15:00". Leave out to get the open times.' },
+      only_this_one: { type: 'boolean', description: 'true only when they said to move just this job and leave the jobs linked with it. The tool asks when it matters' },
       notify_customer: { type: 'boolean', description: 'Default false. True only when the operator asks to text the customer.' },
     },
     required: ['appointment_id', 'reason'],
@@ -237,8 +238,16 @@ async function readText(c) {
   return null;
 }
 
+// The visit is linked with other jobs: the person says both or only this one first (linked-visits-tools.js).
+async function readLinked(c) {
+  const { linkedQuestion, staysLines } = require('./linked-visits-tools');
+  const { ask, stays } = await linkedQuestion('move', c.id, { onlyThisOne: c.input.only_this_one, actionContext: { technicianId: c.actorId } });
+  c.stays = staysLines(stays, 'move');
+  return ask || null;
+}
+
 async function firstRefusal(c) {
-  return (await readVisitAndOptions(c)) || readTarget(c) || (await readEffects(c)) || (await readText(c));
+  return (await readVisitAndOptions(c)) || (await readLinked(c)) || readTarget(c) || (await readEffects(c)) || (await readText(c));
 }
 
 // Everything the card judged, hashed into its _version. Confirm re-plans and refuses on any difference.
@@ -252,6 +261,7 @@ function pinsFor(c) {
     reason: c.input.reason,
     target: c.target,
     conflicts: c.conflicts,
+    linked_stays: c.stays,
     shift_warning: c.shiftWarning,
     series: c.series ? SeriesMove.seriesPlanFingerprint(c.series) : null,
     probed: c.bound.conflict_snapshot,
@@ -274,6 +284,7 @@ function cardFor(c) {
     new_slot: slotLabel(c.target.date, c.target.window.start, c.target.window.end),
     technician: v.technician_name || null,
     overlaps: c.conflicts,
+    ...(c.stays.length ? { linked_stays: c.stays } : {}),
     ...(c.shiftWarning ? { shift_warning: c.shiftWarning } : {}),
     ...(c.series ? { series_move: c.series } : {}),
     notify_customer: c.notify,
@@ -322,6 +333,7 @@ function cardLines(preview) {
     { kind: 'operational', text: `${preview.service || 'Visit'}: ${preview.old_slot} → ${preview.new_slot}${alsoMoves}` },
     { kind: 'operational', text: `Technician: ${preview.technician || 'none assigned'} (unchanged)` },
     { kind: 'operational', text: `Reason: ${preview.reason}` },
+    ...require('./linked-visits-tools').staysCardLines(preview),
   ];
   for (const o of preview.overlaps || []) lines.push({ kind: 'operational', text: `⚠️ ${o}. The move still saves.` });
   if (preview.shift_warning) lines.push({ kind: 'operational', text: `⚠️ ${preview.shift_warning}` });
@@ -432,4 +444,4 @@ async function executeQuickMoveTool(toolName, input = {}, actionContext = {}) {
   }
 }
 
-module.exports = { QUICK_MOVE_TOOLS, executeQuickMoveTool, cardLines, quickMoveLive: ibQuickMoveLive, _private: { planQuickMove, REASONS } };
+module.exports = { QUICK_MOVE_TOOLS, executeQuickMoveTool, cardLines, conflictLine, quickMoveLive: ibQuickMoveLive, _private: { planQuickMove, REASONS } };

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import useKeptRead from '../../hooks/useKeptRead';
 import { warmLastList } from '../../lib/adminReadCache';
+import { preloadStopSheets } from '../../lib/adminRoutePreload';
 import { adminFetch } from '../../utils/admin-fetch';
 import { readRecurringAlerts, useRecurringAlerts } from '../../components/schedule/RecurringAlertsBannerV2';
 import { readReminders, useReminders } from '../../components/schedule/CalendarRemindersStrip';
@@ -56,5 +57,7 @@ export function useSettledDay(date, { here, ready, reading = false }) {
     const timer = setTimeout(() => setDrawn(date), WAIT_MS);
     return () => clearTimeout(timer);
   }, [date, here, ready, drawn]);
-  return !reading && (ready || drawn === date);
+  const shown = !reading && (ready || drawn === date);
+  useEffect(() => (shown ? preloadStopSheets() : undefined), [shown]);
+  return shown;
 }

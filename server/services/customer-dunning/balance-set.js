@@ -84,6 +84,9 @@ async function readSequences(invoiceIds, database) {
     .whereIn('invoice_id', invoiceIds)
     .select('id', 'invoice_id', 'status');
   for (const r of rows) map.set(String(r.invoice_id), { seqId: r.id, status: String(r.status || '').toLowerCase() });
+  // A bill on a payment plan is paid by its plan: stopped here, whether or not it has reminders.
+  const planned = await database('payment_plans').whereIn('invoice_id', invoiceIds).where({ status: 'active' }).select('invoice_id');
+  for (const plan of planned) map.set(String(plan.invoice_id), { ...map.get(String(plan.invoice_id)), status: 'stopped' });
   return map;
 }
 

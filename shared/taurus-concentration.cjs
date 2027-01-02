@@ -8,25 +8,30 @@
 // recap's recorded row), so the two never read the same application differently.
 //
 // Owner ruling 2026-11-19, "A": the house mix is 1.6 fl oz per 4-gal tank = 0.4 fl oz/gal = 0.03%. Before it
-// the owner mixed 3.2 fl oz per 4 gal (0.06%). In order:
+// the owner mixed 3.2 fl oz per 4 gal (0.06%). Owner ruling 2027-01-01: 0.06% again (0.8 fl oz/gal), two treatments a
+// calendar year and Crosscheck alone on the other visits. A day whose house mix was 0.06% is `strongHouseMix`. In order:
 //   1. A recorded dilution decides, on any date. Only an explicit percentage ("0.06%") is a dilution: the
 //      ledger column is text, and other text ("0.4 fl oz/gal", a range, a bare number) is not read as one.
 //   2. Else a per-gallon rate (a volume of product per gal, or per 100 gal) decides: above 0.4 fl oz/gal is
-//      0.06%. Before the ruling a rate at or under 0.4 is 0.03% only while the recorded amount of product is
+//      0.06%. On a strongHouseMix day a rate at or under 0.4 is 0.03% only while the recorded amount of product is
 //      not above the house mix: the old close-out sheets seeded a per-gallon rate from the catalog, not from
 //      the tank (the old Fast Complete sheet saved its 4 fl oz house total with a 0.2 fl oz/gal spot rate).
-//   3. Else, before the ruling: 0.06%, the owner's mix then.
+//   3. Else, on a strongHouseMix day: 0.06%, the house mix that day.
 //   4. Else an amount of product above the 1.6 fl oz house mix (the recorded amount, or a bare volume rate
 //      that is the tank amount) is the old 0.06% tank: one 4-gal tank per home.
 
-// The first application date counted at 0.03% unless the row says otherwise (the ruling took effect 11-19).
+// The first application date counted at 0.03% unless the row says otherwise (the ruling took effect 11-19), and the first one
+// counted at 0.06% again.
 const TAURUS_LOW_RATE_SINCE = '2026-11-20';
-// 1.6 fl oz per 4 gal: the house concentration and the house amount.
+const TAURUS_HIGH_RATE_SINCE = '2027-01-02';
+/** Whether the house mix of a day (YYYY-MM-DD) was 0.06%. No date reads as the stronger mix. */
+const isStrongHouseMixDay = (day) => !day || day < TAURUS_LOW_RATE_SINCE || day >= TAURUS_HIGH_RATE_SINCE;
+// 1.6 fl oz per 4 gal: the most that is still 0.03%, by rate and by amount.
 const LOW_RATE_MAX_FL_OZ_PER_GAL = 0.4;
 const HOUSE_TAURUS_FL_OZ = 1.6;
-// Since 2026-12-23 Taurus has its own tank, still 0.4 fl oz per gal: the close-out opens on 0.3 fl oz in ¾ gal (pest-default-mix.js); a draft from
-// before 2026-12-26 holds the 0.292 it was rounded to in teaspoons.
-const HOUSE_TAURUS_TANK_FL_OZ = [0.3, 0.292];
+// The house mix since 2027-01-02, and the amount the close-out opens on: 0.6 fl oz in ¾ gal (pest-default-mix.js).
+const HOUSE_FL_OZ_PER_GAL = 0.8;
+const HOUSE_TANK_FL_OZ = 0.6;
 const HIGH_DILUTION_PERCENT = 0.06;
 const TSP_PER_FL_OZ = 6;
 // Float slack for converted amounts (9.6 tsp is 1.5999999999999999 fl oz).
@@ -88,9 +93,9 @@ function dilutionPercent(text) {
   return match ? positive(match[1]) : null;
 }
 
-/** Whether a fl oz amount is the house mix: today's own tank, or the 1.6 fl oz of a draft from before it. */
-const isHouseTaurusFlOz = (flOz) => [HOUSE_TAURUS_FL_OZ, ...HOUSE_TAURUS_TANK_FL_OZ].some((house) => Math.abs(flOz - house) < FL_OZ_EPSILON);
-/** Whether an amount of product is more than the house mix, beyond the ledger's rounding of that column in its unit. */
+/** Whether a fl oz amount is the house mix's. */
+const isHouseTaurusFlOz = (flOz) => Math.abs(flOz - HOUSE_TANK_FL_OZ) < FL_OZ_EPSILON;
+/** Whether an amount of product is more than a 4 gal tank at 0.03%, beyond the ledger's rounding of that column in its unit. */
 function aboveHouse(value, unit, { decimals, nullUnitIsFlOz = false }) {
   const flOz = flOzAmount(value, unit, { nullUnitIsFlOz });
   const flOzPerUnit = (unit == null ? null : FL_OZ_PER_UNIT[unitKey(unit)]) || 1;
@@ -102,12 +107,12 @@ function aboveHouse(value, unit, { decimals, nullUnitIsFlOz = false }) {
  * @param {*} [application.dilution]    the recorded dilution (text)
  * @param {*} [application.rate]        the recorded application rate, with its rateUnit
  * @param {*} [application.amount]      the recorded amount of product, with its amountUnit
- * @param {boolean} [application.beforeRuling]  dated before TAURUS_LOW_RATE_SINCE
+ * @param {boolean} [application.strongHouseMix]  dated on a day whose house mix was 0.06% (isStrongHouseMixDay)
  * @param {boolean} [application.nullAmountUnitIsFlOz]  an amount with no unit is fl oz (see flOzAmount)
  * @returns {'high'|'low'}
  */
 function taurusConcentration({
-  dilution, rate, rateUnit, amount, amountUnit, beforeRuling = false, nullAmountUnitIsFlOz = false,
+  dilution, rate, rateUnit, amount, amountUnit, strongHouseMix = false, nullAmountUnitIsFlOz = false,
 } = {}) {
   const percent = dilutionPercent(dilution);
   if (percent != null) return percent >= HIGH_DILUTION_PERCENT ? 'high' : 'low';
@@ -115,9 +120,9 @@ function taurusConcentration({
   const perGal = flOzPerGal(rate, rateUnit);
   if (perGal != null) {
     if (perGal - LOW_RATE_MAX_FL_OZ_PER_GAL > FL_OZ_EPSILON) return 'high';
-    return beforeRuling && amountAboveHouse ? 'high' : 'low';
+    return strongHouseMix && amountAboveHouse ? 'high' : 'low';
   }
-  if (beforeRuling) return 'high';
+  if (strongHouseMix) return 'high';
   return amountAboveHouse || aboveHouse(rate, rateUnit, { decimals: STORED_DECIMALS.rate }) ? 'high' : 'low';
 }
 
@@ -126,6 +131,9 @@ module.exports = {
   COUNTED_NAME_SOURCE,
   COUNTED_EPA_SOURCE,
   TAURUS_LOW_RATE_SINCE,
+  TAURUS_HIGH_RATE_SINCE,
+  HOUSE_FL_OZ_PER_GAL,
+  isStrongHouseMixDay,
   LOW_RATE_MAX_FL_OZ_PER_GAL,
   HOUSE_TAURUS_FL_OZ,
   HIGH_DILUTION_PERCENT,

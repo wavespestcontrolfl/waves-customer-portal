@@ -39,23 +39,33 @@ function knownAtCall(home, call) {
   return home.updated_at < call.created_at ? 'yes' : 'changed_since';
 }
 
-async function onFile(conn, call) {
-  if (!call.customer_id) return { homes_today: [], visits: [] };
-  const [homes, visits] = await Promise.all([
-    conn('customer_properties').where({ customer_id: call.customer_id })
-      .select('id', 'address_line1', 'address_line2', 'city', 'zip', 'is_primary', 'active', 'created_at', 'updated_at'),
-    conn('scheduled_services').where({ customer_id: call.customer_id }).where('created_at', '>=', call.created_at)
-      .whereRaw(`created_at < ?::timestamptz + interval '${BOOKED_WITHIN}'`, [call.created_at])
-      .select('property_id', 'service_address_line1', 'service_address_line2', 'status', 'created_at').orderBy('created_at'),
-  ]);
-  return { homes_today: homes.map((home) => ({ ...home, known_at_call: knownAtCall(home, call) })), visits };
+/**
+ * The homes and the visits booked after each call of a page, read together, by call id. A call with no customer has neither.
+ * The 7 days are counted by the database from the call's own time, to the millisecond the page shows.
+ */
+async function onFile(conn, calls) {
+  const known = calls.filter((call) => call.customer_id);
+  const homes = known.length ? await conn('customer_properties').whereIn('customer_id', known.map((call) => call.customer_id))
+    .select('customer_id', 'id', 'address_line1', 'address_line2', 'city', 'zip', 'is_primary', 'active', 'created_at', 'updated_at') : [];
+  const heardAt = "date_trunc('milliseconds', call.created_at)";
+  const visits = known.length ? await conn('scheduled_services as visit')
+    .join('call_log as call', 'call.customer_id', 'visit.customer_id')
+    .whereIn('call.id', known.map((call) => call.id))
+    .whereRaw(`visit.created_at >= ${heardAt} AND visit.created_at < ${heardAt} + interval '${BOOKED_WITHIN}'`)
+    .select('call.id as call_id', 'visit.property_id', 'visit.service_address_line1', 'visit.service_address_line2', 'visit.status', 'visit.created_at')
+    .orderBy('visit.created_at') : [];
+  const homesOf = Map.groupBy(homes, (home) => home.customer_id);
+  const visitsOf = Map.groupBy(visits, (visit) => visit.call_id);
+  return new Map(calls.map((call) => [call.id, {
+    homes_today: (homesOf.get(call.customer_id) || []).map(({ customer_id: _owner, ...home }) => ({ ...home, known_at_call: knownAtCall(home, call) })),
+    visits: (visitsOf.get(call.id) || []).map(({ call_id: _call, ...visit }) => visit),
+  }]));
 }
 
-async function readOne(conn, call) {
+function readOne(call, file) {
   const extraction = call.ai_extraction_enriched;
   const property = extraction.property || {};
   const google = call.ai_address_validation || {};
-  const file = await onFile(conn, call);
   const address = property.service_address || {};
   const streets = [address.street_line_1, ...file.homes_today.map((home) => home.address_line1)];
   return {
@@ -86,9 +96,8 @@ async function listCallAddressReads(conn, { offset = 0, practiceOnly = false } =
     .modify((query) => { if (practiceOnly) query.whereRaw("ai_address_validation -> 'second_listen_practice' IS NOT NULL"); })
     .orderBy('created_at', 'desc').orderBy('id').offset(offset).limit(PAGE_SIZE)
     .select('id', 'created_at', 'customer_id', 'ai_extraction_enriched', 'ai_address_validation', 'transcription', 'transcript_structured');
-  const reads = [];
-  for (const call of calls) reads.push(await readOne(conn, call));
-  return { offset, page_size: PAGE_SIZE, reads };
+  const files = await onFile(conn, calls);
+  return { offset, page_size: PAGE_SIZE, reads: calls.map((call) => readOne(call, files.get(call.id))) };
 }
 
 module.exports = { listCallAddressReads };

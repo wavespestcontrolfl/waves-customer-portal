@@ -103,12 +103,12 @@ describe("unsaved text templates", () => {
     open("#tab=templates&key=bill_late");
     await type("Edited");
     await type("Synthetic");
-    fireEvent.click(screen.getByRole("button", { name: "Add Variant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add variant" }));
     pick("Template views", "Automations");
     expect(await screen.findByText("Synthetic automation")).toBeInTheDocument();
     pick("Template views", "Text");
     fireEvent.click(await screen.findByRole("button", { name: "Open Late bill" }));
-    fireEvent.click(screen.getByRole("button", { name: "Add Variant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add variant" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Variant body" }), { target: { value: "Another way to say it" } });
     pick("Template views", "Automations");
     expect(question().getByText("Discard unsaved changes to “Late bill”?")).toBeInTheDocument();

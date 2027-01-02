@@ -809,6 +809,12 @@ describe('product purpose follows recorded pest identity', () => {
     product: { name: 'Gentrol IGR', category: 'IGR', active_ingredient: '(S)-Hydroprene 9.0%' },
   };
 
+  it('a bed weed visit says its granules stop new weeds; the same product on a shrub visit keeps its words', () => {
+    const stonewall = { product: { name: 'LESCO Stonewall 0-0-8', category: 'herbicide' } };
+    expect(applicationPurpose({ ...stonewall, weedBarrier: true }, 'tree_shrub')).toBe('Weed prevention application');
+    expect(applicationPurpose(stonewall, 'tree_shrub')).toBe('Targeted weed treatment');
+  });
+
   it('captions cockroach gel bait as cockroach bait, never ant bait', () => {
     expect(applicationPurpose(roachGel, 'pest')).toBe('Targeted cockroach bait');
     const copy = [

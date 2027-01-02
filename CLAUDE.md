@@ -3,11 +3,12 @@
 ## Dev Workflow
 
 - **Read [What's true now](docs/whats-true-now.md) first, whole.** It lists what is retired, what replaced it and the newest rulings, with sources. Before you act on an old doc, issue or code comment, or ask Adam about one, check it there and in current code. Then run `node scripts/ask-first.js <topic or file>`: it finds the rulings (newest first), merges and open PRs on it.
-- Work directly in the main session for routine lookups; follow global model-routing rules for any delegated subagents (no retired Claude build workers or `xhigh`/`max` defaults). For advice, see [Advisors and Adam's Mac](#advisors-and-adams-mac-owner-2026-12-28).
+- Work directly in the main session for routine lookups; follow global model-routing rules for any delegated subagents (no retired Claude build workers or `xhigh`/`max` defaults).
 - **Before you say "live", "on" or "fixed"**, run `node scripts/live-check.js <PR number or GATE_NAME>` and use the words after SAY. Never name a release time.
 - **Finish the whole goal, and leave nothing out (owner 2026-12-30).** Before you say you are done, go through everything Adam asked in the chat, and each item on any list or picture he shared, not only your last PR. Do what he already said yes to. Tell him, without being asked, what is still open, what you chose not to do and why, and what waits on him. This adds no work he did not ask for (rules 1 and 2). `scripts/agent-finish-check.js` sends you back once if you say nothing is left.
 - **Never sit and wait, and never ask twice (owner 2027-01-01).** While Codex or the tests run on one PR, start the next step Adam already approved, without asking, on its own branch ([how](.claude/skills/waves-ship/SKILL.md#5-merge-and-verify)). Fix a finding on the waiting PR first. If the next step is not approved, ask once, and carry on with what is.
 - **Close a finished chat (owner 2027-01-01).** A chat is finished only when all he asked for is done or he dropped it; what it built is merged and checked live; no question waits on him; and nothing still runs, with no later check or scheduled task of this chat to come. Then write "Finished, safe to archive", say in one line what you checked, and ask once whether to archive, with the Archive button (`WrapUp`, `archive`) if you have it, or point to the chat's menu. If you used his Mac, first remind him to disconnect it. If anything is open, say what, and do not offer to archive. The tap is his: archive a chat yourself only when he asks.
+- **Move before you fill up (owner 2027-01-01):** next job unrelated, or about 80% full ([when and how](docs/chats-move-in-time.md)).
 - **If you tell Adam you will check later,** save it with `promise_check` and its answer with `answer_check` ([how](docs/claude-portal-access.md)). He does not reopen finished chats (owner 2026-12-30). Set its task once: change or delete it only if Adam asks. Repeating jobs go on [the portal's list](docs/claude-jobs.md), not in one account.
 - **When Adam says "continue" some work,** read its note first (`find_notes`). Save yours with `save_note` after each finished step and before a turn ends with work left; mark it finished when done ([how](docs/claude-portal-access.md)). Either of his accounts can then carry it on.
 - **Useful fact?** Save it in the [company brain](docs/company-brain.md). Search it before a blog, post, Brief or protocol.
@@ -23,11 +24,11 @@
 
 ## Project Overview
 
-Waves Pest Control — family-owned, SW Florida (Manatee / Sarasota / Charlotte counties).
+Waves Pest Control — family-owned, SW Florida (Manatee, Sarasota, Charlotte).
 
 Three interfaces:
-- **Admin portal** (`/admin/*`) — owner/operator dashboard, full business management, and all new field technician UI
-- **Customer portal** (`/`) — customer-facing PWA (service tracking, payments, referrals)
+- **Admin portal** (`/admin/*`) — full business management and all new field technician UI
+- **Customer portal** (`/`) — customer-facing PWA
 - **Tech portal** (`/tech/*`) — **deprecated** (owner 2026-10-02): build all new field UI in `/admin/*`
 
 ## Tech Stack
@@ -65,7 +66,7 @@ Three interfaces:
 19. **Remove the code you supersede.** Delete obsolete helpers, flag reads, exports, or branches in the same PR unless compatibility requires keeping them; propose superseded whole-file deletions in the PR body unless already authorized.
 20. **When a complexity or file-size fence fires, delete a branch or case.** Never extract a one-use helper just to pass the count; name observable behavior in tests. For any new test guarding money, billing, or SMS/customer comms, prove it fails on a local production break first before pushing (owner 2026-12-02).
 21. **New or changed admin notifications follow `docs/admin-notifications.md`.** Use `raiseAdminAlert` / `composeAdminAlert` (`admin-alert-compose.js`), never raw `notifyAdmin(` (`admin-alert-raw-callsite-ratchet.test.js`).
-22. **Money code calls the module that computes it.** Call `billing-lane.js` (`completionInvoiceAmount`, `membershipDuesCoverVisit`, `siblingInvoiceCoverageVerdict`), `open-balance.js` (`applyOpenSelfPayPredicates`), `payer.js` (`resolveForInvoice`), and `date-only.js` (`dateOnlyString`) (`billing-rule-home-ratchet.test.js`). Stop and ask if copies disagree.
+22. **Money code calls the module that computes it.** Call `billing-lane.js` (`completionInvoiceAmount`, `membershipDuesCoverVisit`, `siblingInvoiceCoverageVerdict`), `open-balance.js` (`applyOpenSelfPayPredicates`), `payer.js` (`resolveForInvoice`), and `date-only.js` (`dateOnlyString`) (`billing-rule-home-ratchet.test.js`). Stop and ask if copies disagree. [Every fact's home](docs/one-home-per-fact.md).
 23. **Spending money needs the owner's yes, every time** (see "Always ask Adam" below — unit price, $/day, $/mo, free option; never propose or enable Twilio RCS).
 24. **AI code fences (owner 2026-12-06 "fence now"):** Keep new/rewritten functions under complexity `15`, nesting `3`, and `80` lines (`check-changed-complexity.js`), do not grow `>=1,000`-LOC prod files by `>75` net lines (`check-ai-fences.js`), and do not add new polling crons or `_internals` exports (`check:domain-rules` shrink-only `server/tests/fixtures/ai-fence-baselines.json`).
 25. **Findings expire after 14 days.** Check an older finding again in current code, docs and gates before you build it or ask Adam about it. Old or new, count who it affects now and say in the question how you checked ([the rule](docs/sweep-notes.md#findings-expire-after-14-days)).
@@ -84,7 +85,7 @@ Adam's shared rules (owner 2026-12-23 "share rules").
   - Keep working on the rest while you wait. If he says no, do not ask again for that job; say what you could not check.
   - Asking is your job; granting is his. Never go around a block, take a key in chat, or widen access without his yes.
 - **A missing EPA number is yours to add (owner 2026-12-30).** Look it up on the label or EPA's site, check that name, active and strength match, and add it to the catalog in a migration. Do not ask Adam for it.
-- **Look at the shared list first.** Before you ask Adam something or start a job, check [the list of questions and work](docs/questions-for-adam.md). Ask each question once. Record his answer only in his own words, with the message it came from.
+- **Look at the shared list first.** Before you ask Adam something or start a job, search [the portal's list](docs/questions-for-adam.md) (`find_notes`). Save each thing he asks for there. Ask each question once. Record his answer only in his own words, with the message it came from.
 - **Always Adam's decision, even partway through a job:**
   - money or anything paid; prices and bills
   - staff pay, hiring and new duties

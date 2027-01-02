@@ -273,6 +273,14 @@ postgres('what a small service takes off stock', () => {
     expect(visit.left).toBe(5.75);
   });
 
+  // Fails if steel is counted by the sheet: 2 pieces would be 2 sheets.
+  test('a bird box takes its steel by the 12 x 16 piece and fender washers by the ten, once', async () => {
+    for (const [product, amount, left] of [['Galvanized steel, 24 gauge, 12 x 16 in', 2, 7], ['Fender washers, 1-1/4 in', 10, 30]]) {
+      const visit = await stockAfterVisit({ serviceKey: 'rodent_exclusion_only', product, stock: left + amount, unit: 'each', body: exclusion((item) => [{ productId: item.id, amount }]) });
+      expect([visit.left, visit.lines, visit.movements.length]).toEqual([left, [], 1]);
+    }
+  });
+
   test('a material never counted is listed as missed', async () => {
     const visit = await meshVisit(null, exclusion((product) => [{ productId: product.id, amount: 1 }]));
     expect([visit.left, visit.movements]).toEqual([null, []]);
@@ -373,9 +381,9 @@ postgres('what a small service takes off stock', () => {
     const { sheetMaterials } = require('../services/visit-stock-usage');
     const labels = async (serviceKey, findingsType) => (await sheetMaterials(mockPg, { serviceKey, findingsType })).map(({ label }) => label);
     await mockPg('products_catalog').whereIn('name', [MESH, GLUE, TIES]).update({ tech_selectable: false });
-    expect(await labels('rodent_exclusion_only', 'rodent_exclusion')).toEqual(expect.arrayContaining(['Steel wool pads', 'Wire mesh', 'Screws', 'Washers']));
+    expect(await labels('rodent_exclusion_only', 'rodent_exclusion')).toEqual(expect.arrayContaining(['Steel wool pads', 'Wire mesh', 'Screws', 'Rubber-backed washers']));
     expect((await labels('rodent_exclusion_only', 'rodent_exclusion'))[0]).toBe('Steel wool pads');
-    for (const key of ['rodent_trapping', 'rodent_trapping_followup']) expect(await labels(key, 'rodent_trapping')).toEqual(['Screws', 'Washers']);
+    for (const key of ['rodent_trapping', 'rodent_trapping_followup']) expect(await labels(key, 'rodent_trapping')).toEqual(['Screws', 'Rubber-backed washers']);
     expect(await labels('rodent_trapping_exclusion', 'rodent_trapping')).toEqual(expect.arrayContaining(['Steel wool pads', 'Screws']));
     expect(await labels('german_roach', 'cockroach')).toEqual(['Glue boards']);
     for (const key of ['pest_general_quarterly', 'one_time_pest_control', 'pest_re_service']) expect(await labels(key, null)).toEqual(['Glue boards']);

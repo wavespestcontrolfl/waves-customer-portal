@@ -403,7 +403,7 @@ function buildTies({ rows, run, assessment, techFindings = [] }) {
 // The technician's recorded finds that may reach the customer. The echo came from the client, so each find is
 // checked here before it can become a tie, and an unverifiable one stays on the technician record only:
 //   - the card's product ids are really applied on this visit, each of the card's own kind (and not
-//     preventive-locked), the products the card named, not any product of the kind;
+//     preventive-locked), the products the card named, not any product of the kind, and a chinch card's is not recorded for grubs;
 //   - the live guide's own definitions agree (lawn-treatment-guide.js verifyGuideFind): the ids are staged
 //     program rows of that card kind, and a fungus or caterpillar card matches a finding on the confirmed
 //     assessment. The standing chinch tap is offered every month, so it is checked against its rungs alone.
@@ -411,11 +411,13 @@ async function verifiedTechFindings({ taps, rows, assessment, run, knex }) {
   const guide = require('../lawn-treatment-guide');
   const byId = new Map((Array.isArray(rows) ? rows : []).filter((row) => row.product_id).map((row) => [String(row.product_id).toLowerCase(), row]));
   const signals = assessment && assessment.confirmed_by_tech === true ? guide.signalsFromAssessment(assessment, run) : null;
+  const { GRUB_TARGET } = require('../lawn-spot-target');
+  const forGrubs = (id) => (byId.get(id)?.targets || []).includes(GRUB_TARGET);
   const verified = [];
   for (const tap of Array.isArray(taps) ? taps : []) {
     if (!TECH_KINDS.includes(tap.kind) || !Array.isArray(tap.productIds) || !tap.productIds.length) continue;
     const applied = tap.productIds.every((id) => byId.has(id) && rowProductKind(byId.get(id)) === TECH_PRODUCT[tap.kind]);
-    if (applied && await guide.verifyGuideFind({ kind: tap.kind, productIds: tap.productIds, signals, knex })) verified.push({ kind: tap.kind });
+    if (applied && !(tap.kind === 'chinch' && tap.productIds.some(forGrubs)) && await guide.verifyGuideFind({ kind: tap.kind, productIds: tap.productIds, signals, knex })) verified.push({ kind: tap.kind });
   }
   return verified;
 }

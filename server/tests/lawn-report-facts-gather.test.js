@@ -108,6 +108,17 @@ describe('gatherAndFreezeReportFacts', () => {
     ]);
   });
 
+  test('a product recorded for white grubs is no chinch bug find, whatever the guide record says', async () => {
+    const notes = { lawnTreatmentGuide: { v: 1, cards: [{ kind: 'chinch', shown: true, checked: 'found', taken: true, productIds: [UUID(4)] }] } };
+    const kinds = async (targets) => {
+      const { knex } = fakeKnex(tables([productRow(4, 4, 'spot_treatment', { area_value: 100, area_unit: 'sqft', targets })]));
+      const out = await facts.gatherAndFreezeReportFacts({ record: record(notes), knex, withTies: true, now: new Date('2026-10-08T20:00:00Z') });
+      return (out.ties?.items || []).filter((item) => item.source === 'technician').map((item) => item.kind);
+    };
+    expect(await kinds(['White grubs'])).toEqual([]);
+    expect(await kinds(['Southern chinch bugs'])).toEqual(['chinch']);
+  });
+
   test('the freeze is read back by every reader from the record alone', async () => {
     const { knex, state } = fakeKnex(tables([productRow(1, 1, 'spot_treatment', { area_value: 250, area_unit: 'sqft' })]));
     await facts.gatherAndFreezeReportFacts({ record: record({ lawnSpotAreaRecorded: { v: 1, productIds: [UUID(1)] } }), knex });

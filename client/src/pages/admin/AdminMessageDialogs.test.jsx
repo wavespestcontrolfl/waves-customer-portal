@@ -150,7 +150,7 @@ it("leaves routing unchanged on cancel and reports a failed reset", async () => 
   fetch.mockRejectedValueOnce(new Error("Unavailable"));
   fireEvent.click(reset);
   fireEvent.click(question("Reset call routing?").getByRole("button", { name: "Reset routing" }));
-  expect(await screen.findByText("Reset failed: Unavailable")).toBeVisible();
+  expect(await screen.findByText("Call routing could not be reset. Unavailable.")).toBeVisible();
 });
 
 it("shows a missing account phone without opening a conversation on the estimate's old number", async () => {

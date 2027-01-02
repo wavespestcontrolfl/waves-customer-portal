@@ -237,27 +237,19 @@ function ToolHealthContent({ data, stale, expanded, setExpanded }) {
           <CardHeader>
             <CardTitle>Active alerts</CardTitle>
           </CardHeader>
-          <CardBody className="space-y-3">
+          <div className="divide-x-0 divide-y divide-solid divide-zinc-200">
             {alerts.map((alert, index) => (
-              <div
-                key={index}
-                className={cn(
-                  "rounded-md border-hairline p-4",
-                  alert.severity === "critical"
-                    ? "border-alert-fg bg-alert-bg"
-                    : "border-zinc-300 bg-zinc-50",
-                )}
-              >
+              <div key={index} className="px-4 py-3">
                 <div className="mb-1 flex flex-wrap items-center gap-2">
                   <p className="font-medium text-zinc-900">{alert.title}</p>
-                  <Badge tone={alert.severity === "critical" ? "alert" : "neutral"}>
+                  <Badge dot tone={alert.severity === "critical" ? "alert" : "neutral"}>
                     {alert.severity === "critical" ? "Critical" : "Warning"}
                   </Badge>
                 </div>
                 <p className="text-ui-body text-ink-secondary">{alert.detail}</p>
               </div>
             ))}
-          </CardBody>
+          </div>
         </Card>
       )}
 

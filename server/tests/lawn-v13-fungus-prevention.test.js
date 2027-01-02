@@ -46,7 +46,7 @@ describe('fungus prevention: the recipe', () => {
 
   test.each(TRACKS)('%s: February is Celsius, then the Velista large patch spring pass; no other month carries it', (grass) => {
     const feb = lines(grass, 'Feb');
-    expect(feb).toHaveLength(2);
+    expect(feb).toHaveLength(3); // the third is the fire ant mounds line every month has
     expect(feb[0]).toMatch(/^Celsius WG — light weed spots only during green-up/);
     expect(feb[1]).toBe(LARGE_PATCH_SPRING_LINE);
     for (const month of ALL_MONTHS.filter((m) => m !== 'Feb')) expect(visit(grass, month).secondary).not.toContain('spring prevention pass');

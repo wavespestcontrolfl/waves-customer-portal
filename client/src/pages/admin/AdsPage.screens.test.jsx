@@ -114,23 +114,70 @@ it("Services renders stacked buckets, stacked per-service list, and collapsed Fu
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });
 
-it("Services: a recurring bucket with no LTV:CAC shows no verdict about LTV:CAC", async () => {
-  const bucket = { ...SERVICE_LINES.byBucket[0], ltvToCAC: null, verdict: "Monitor: LTV:CAC could improve" };
+it("Services: a recurring bucket with no value against its cost shows no verdict about it", async () => {
+  const bucket = { ...SERVICE_LINES.byBucket[0], ltvToCAC: null, verdict: "Monitor: the 12-month value could be higher for what a booked job costs" };
   const oneTime = { ...SERVICE_LINES.byBucket[0], bucket: "one_time_entry", ltvToCAC: null, verdict: "Profitable entry point" };
   fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ ...SERVICE_LINES, byBucket: [bucket, oneTime] }) }));
   await open("service-lines");
 
   expect(await screen.findByText("Recurring programs")).toBeInTheDocument();
-  expect(screen.queryByText(/LTV:CAC could improve/)).not.toBeInTheDocument();
+  expect(screen.getAllByText("Projected 12-month value")).toHaveLength(2);
+  expect(screen.queryByText(/12-month value could be higher/)).not.toBeInTheDocument();
   // Other buckets are judged on return, so their verdict stays.
   expect(screen.getByText("Profitable entry point")).toBeInTheDocument();
 });
 
 it("Call Bridge sub-view stays reachable via ?tab=call-bridge and renders stacked lists with zero tables", async () => {
   await open("call-bridge");
-  expect(await screen.findByText("Bridge queue")).toBeInTheDocument();
-  expect(screen.getByText("Pest Search")).toBeInTheDocument();
+  expect(await screen.findByText("Matches")).toBeInTheDocument();
+  expect(screen.getByText("Pest Search · Ants")).toBeInTheDocument();
+  expect(screen.getByText("Google Ads")).toBeInTheDocument();
   expect(screen.getByText("Ready · 95%")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
+});
+
+it("Services: figures read in plain words, and one with no number is left out", async () => {
+  const quiet = { service: "Mosquito", leads: 1, booked: 0, closeRate: 0, adSpend: 0, cpa: null, avgTicket: 0, roas: null, ltvROAS: null, margin: null };
+  const bucket = { ...SERVICE_LINES.byBucket[0], bucket: "one_time_entry", costPerLead: null, costPerBookedJob: null, ltvToCAC: null, projectedLTV12mo: 0 };
+  fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ ...SERVICE_LINES, byBucket: [SERVICE_LINES.byBucket[0], bucket], bySpecificService: [...SERVICE_LINES.bySpecificService, quiet] }) }));
+  await open("service-lines");
+
+  expect(await screen.findByText("14x cost/booked job")).toBeInTheDocument();
+  expect(screen.getAllByText(/4x ad spend/)).toHaveLength(2);
+  const row = (name) => screen.getByText(name).closest("li");
+  expect(row("General Pest")).toHaveTextContent("Cost/booked job$60.00Avg ticket$267Return on ads4xProjected 12-month return14xMargin65%");
+  expect(row("Mosquito")).toHaveTextContent(/Ad spend\$0$/);
+  expect(screen.getAllByText("Cost/lead")).toHaveLength(1);
+  expect(document.body).not.toHaveTextContent(/ROAS|CPA|LTV|--/);
+});
+
+const openCalls = async (answer) => {
+  fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ ...CALL_BRIDGE, ...answer }) }));
+  await open("call-bridge");
+};
+const NO_CALLS = { summary: { googleCalls: 0, ready: 0, alreadyBridged: 0, crmMainLineCalls: 0 }, matches: [], recentMainLineCalls: [] };
+
+it("Call matching: a quiet period is one line, with no zero tiles and no empty lists", async () => {
+  await openCalls(NO_CALLS);
+  expect(await screen.findByText("No Google calls in this period.")).toBeInTheDocument();
+  for (const gone of ["Google calls", "Ready to match", "Already matched", "Calls we logged", "Matches"]) expect(screen.queryByText(gone)).not.toBeInTheDocument();
+  expect(screen.queryByText(/^Recent /)).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent(/bridge|--/i);
+});
+
+it("Call matching: with Google Ads not set up, the page never says the period was quiet", async () => {
+  await openCalls({ ...NO_CALLS, configured: false });
+  expect(await screen.findByText(/Google Ads API is not configured/)).toBeInTheDocument();
+  expect(screen.queryByText(/No Google calls/)).not.toBeInTheDocument();
+});
+
+it("Call matching: a call with gaps shows only what is known", async () => {
+  await openCalls({
+    matches: [{ confidence: 0, status: "unmatched", googleCall: { resourceName: "gc/2", startLabel: "Dec 21, 9:00 AM" }, callLog: null }],
+    recentMainLineCalls: [{ id: 2, fromPhone: "(941) 555-0111", customerName: null, durationSeconds: 0, source: null }],
+  });
+  expect((await screen.findByText("Dec 21, 9:00 AM")).closest("li")).toHaveTextContent(/^Dec 21, 9:00 AMUnmatched · 0%No match$/);
+  expect(screen.getByText("(941) 555-0111").closest("li")).toHaveTextContent(/^\(941\) 555-0111No source$/);
+  expect(document.body).not.toHaveTextContent(/bridge|--/i);
 });

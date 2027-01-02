@@ -168,6 +168,7 @@ const DEDICATED_SERVICE_PROFILES = new Map(Object.entries({
   // Area add-ons (20261008200000), generic lane: the lawn writer, never a typed
   // form. The fire-ant broadcast and the web sweep are remaining-service modules.
   area_addon_bed_pre_emergent: ['lawn', null],
+  bed_weed_control: ['lawn', null],
   area_addon_lawn_insect_spot: ['lawn', null],
   area_addon_lawn_insect_preventive: ['lawn', null],
   area_addon_hardscape_weed: ['lawn', null],

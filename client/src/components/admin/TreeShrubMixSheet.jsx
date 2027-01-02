@@ -45,6 +45,7 @@ function CountField({ label, hint, value, onChange }) {
 
 function sizesText({ beds, palms, palmsOnFile, palmSizes }) {
   const bedText = beds.sqft ? `Beds ${beds.confirmed ? "" : "about "}${beds.sqft.toLocaleString("en-US")} sq ft` : beds.confirmed ? "No beds" : "Bed size not set";
+  if (!palmSizes.length) return bedText;
   const counted = palms && palmSizes.filter((size) => palms[size.key]).map((size) => `${palms[size.key]} ${size.label.toLowerCase()}`).join(", ");
   const palmText = palms ? (counted ? `Palms: ${counted}` : "No palms") : palmsOnFile ? `${palmsOnFile} palms on file, sizes not set` : "Palms not set";
   return `${bedText} · ${palmText}`;
@@ -81,10 +82,10 @@ function PropertySizes({ plan, serviceId, request, onSaved }) {
           </>
         ) : <div>{sizesText(plan)}</div>}
         <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-          {form && <Button loading={busy} onClick={() => save({ ...(form.beds ? { bedSqft: Number(form.beds) } : {}), palms: form.palms })}>Save</Button>}
+          {form && <Button loading={busy} onClick={() => save({ ...(form.beds ? { bedSqft: Number(form.beds) } : {}), ...(plan.palmSizes.length ? { palms: form.palms } : {}) })}>Save</Button>}
           {form && <Button variant="ghost" disabled={busy} onClick={() => setForm(null)}>Cancel</Button>}
           {!form && plan.beds.sqft > 0 && !plan.beds.confirmed && <Button loading={busy} onClick={() => save({ bedSqft: plan.beds.sqft })}>Bed size is right</Button>}
-          {!form && <Button variant="ghost" onClick={open}>{plan.palms && plan.beds.confirmed ? "Change" : "Set sizes"}</Button>}
+          {!form && <Button variant="ghost" onClick={open}>{(plan.palms || !plan.palmSizes.length) && plan.beds.confirmed ? "Change" : "Set sizes"}</Button>}
         </div>
         {error && <div role="alert" style={RED}>{error}</div>}
       </Row>

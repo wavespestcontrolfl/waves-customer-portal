@@ -1,0 +1,2025 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`mix card: big tank, 10,000 sq ft 1`] = `
+"Each tank is calibrated on its own.
+heat limit: Do not spray above 90 F.
+heat limit:
+VISIT 3 · MARCH
+Sample tank 110
+2 gal/1K
+[Selected area]
+10,000 sq ft
+Carrier
+2 gal/1K
+[Tank coverage]
+55,000 sq ft
+[Material cost]
+$1,021.46
+1/2 lines priced
+Sample objective for the visit.
+Product
+[Label / safety]
+[Area mix]
+Mat$
+110 gal tank
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+0.85 oz
+0.085 oz/1K
+$21.46
+inventory
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+30.123 fl oz
+3 fl oz/1K
+if triggered
+$0.00
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+—
+—
+—
+—
+Unknown line
+Unknown line
+Unmatched
+—
+—
+—
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+—
+—
+—
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+[Area mix]
+0.85 oz
+0.085 oz/1K
+Mat$
+$21.46
+inventory
+110 gal tank
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+[Area mix]
+30.123 fl oz
+3 fl oz/1K
+if triggered
+Mat$
+$0.00
+110 gal tank
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Unknown line
+Unknown line
+Unmatched
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Mixing order
+1
+SAMPLE Herbicide WG
+Fill half, add 4.675 oz, agitate.
+2
+Spot Product WDG
+Add last.
+Product labels
+Label and SDS documents for every product in this visit
+SAMPLE Herbicide WG
+Sample active p1 · EPA Reg. No. 99999-101
+EPA label (PPLS) ↗
+Example Fungicide SC
+Sample active p2
+No label document on file
+Spot Product WDG
+Sample active p3
+No label document on file"
+`;
+
+exports[`mix card: blocked mix 1`] = `
+"Mix warnings
+SAMPLE Herbicide WG is applied alone.
+Each tank is calibrated on its own.
+heat limit: Do not spray above 90 F.
+heat limit:
+VISIT 3 · MARCH
+Sample tank 110
+2 gal/1K
+[Selected area]
+10,000 sq ft
+Carrier
+2 gal/1K
+[Tank coverage]
+55,000 sq ft
+[Material cost]
+$1,021.46
+1/2 lines priced
+Sample objective for the visit.
+Product
+[Label / safety]
+[Area mix]
+Mat$
+110 gal tank
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+0.85 oz
+0.085 oz/1K
+$21.46
+inventory
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+30.123 fl oz
+3 fl oz/1K
+if triggered
+$0.00
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+—
+—
+—
+—
+Unknown line
+Unknown line
+Unmatched
+—
+—
+—
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+—
+—
+—
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+[Area mix]
+0.85 oz
+0.085 oz/1K
+Mat$
+$21.46
+inventory
+110 gal tank
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+[Area mix]
+30.123 fl oz
+3 fl oz/1K
+if triggered
+Mat$
+$0.00
+110 gal tank
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Unknown line
+Unknown line
+Unmatched
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Mixing order
+SAMPLE Herbicide WG is applied alone.
+Product labels
+Label and SDS documents for every product in this visit
+SAMPLE Herbicide WG
+Sample active p1 · EPA Reg. No. 99999-101
+EPA label (PPLS) ↗
+Example Fungicide SC
+Sample active p2
+No label document on file
+Spot Product WDG
+Sample active p3
+No label document on file"
+`;
+
+exports[`mix card: no area and nothing priced 1`] = `
+"Each tank is calibrated on its own.
+heat limit: Do not spray above 90 F.
+heat limit:
+VISIT 3 · MARCH
+Sample tank 110
+2 gal/1K
+[Selected area]
+0 sq ft
+Carrier
+2 gal/1K
+[Tank coverage]
+55,000 sq ft
+[Material cost]
+—
+0/2 lines priced
+Sample objective for the visit.
+Product
+[Label / safety]
+[Area mix]
+Mat$
+110 gal tank
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+0.85 oz
+0.085 oz/1K
+$21.46
+inventory
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+30.123 fl oz
+3 fl oz/1K
+if triggered
+$0.00
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+—
+—
+—
+—
+Unknown line
+Unknown line
+Unmatched
+—
+—
+—
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+—
+—
+—
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+[Area mix]
+0.85 oz
+0.085 oz/1K
+Mat$
+$21.46
+inventory
+110 gal tank
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+[Area mix]
+30.123 fl oz
+3 fl oz/1K
+if triggered
+Mat$
+$0.00
+110 gal tank
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Unknown line
+Unknown line
+Unmatched
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Mixing order
+1
+SAMPLE Herbicide WG
+Fill half, add 4.675 oz, agitate.
+2
+Spot Product WDG
+Add last.
+Product labels
+Label and SDS documents for every product in this visit
+SAMPLE Herbicide WG
+Sample active p1 · EPA Reg. No. 99999-101
+EPA label (PPLS) ↗
+Example Fungicide SC
+Sample active p2
+No label document on file
+Spot Product WDG
+Sample active p3
+No label document on file"
+`;
+
+exports[`mix card: no area sent 1`] = `
+"Each tank is calibrated on its own.
+heat limit: Do not spray above 90 F.
+heat limit:
+VISIT 3 · MARCH
+Sample tank 110
+2 gal/1K
+[Selected area]
+—
+Carrier
+2 gal/1K
+[Tank coverage]
+55,000 sq ft
+[Material cost]
+—
+0/2 lines priced
+Sample objective for the visit.
+Product
+[Label / safety]
+[Area mix]
+Mat$
+110 gal tank
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+0.85 oz
+0.085 oz/1K
+$21.46
+inventory
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+30.123 fl oz
+3 fl oz/1K
+if triggered
+$0.00
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+—
+—
+—
+—
+Unknown line
+Unknown line
+Unmatched
+—
+—
+—
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+—
+—
+—
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+[Area mix]
+0.85 oz
+0.085 oz/1K
+Mat$
+$21.46
+inventory
+110 gal tank
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+[Area mix]
+30.123 fl oz
+3 fl oz/1K
+if triggered
+Mat$
+$0.00
+110 gal tank
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Unknown line
+Unknown line
+Unmatched
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Mixing order
+1
+SAMPLE Herbicide WG
+Fill half, add 4.675 oz, agitate.
+2
+Spot Product WDG
+Add last.
+Product labels
+Label and SDS documents for every product in this visit
+SAMPLE Herbicide WG
+Sample active p1 · EPA Reg. No. 99999-101
+EPA label (PPLS) ↗
+Example Fungicide SC
+Sample active p2
+No label document on file
+Spot Product WDG
+Sample active p3
+No label document on file"
+`;
+
+exports[`mix card: no sprayer picked 1`] = `
+"Each tank is calibrated on its own.
+heat limit: Do not spray above 90 F.
+heat limit:
+VISIT 3 · MARCH
+No sprayer selected
+[Selected area]
+10,000 sq ft
+Carrier
+—
+[Tank coverage]
+—
+[Material cost]
+$1,021.46
+1/2 lines priced
+Sample objective for the visit.
+[Area mix], [Material cost] and tank amounts appear once a sprayer is selected.
+Product
+[Label / safety]
+Unknown line
+Unknown line
+Unmatched
+—
+Unknown line
+Unknown line
+Unmatched
+Mixing order
+Select a sprayer and products to build a mixing order."
+`;
+
+exports[`mix card: small tank, 2,345.678 sq ft 1`] = `
+"Each tank is calibrated on its own.
+heat limit: Do not spray above 90 F.
+heat limit:
+VISIT 3 · MARCH
+Sample backpack
+1.5 gal/1K
+[Selected area]
+2,345.678 sq ft
+Carrier
+1.5 gal/1K
+[Tank coverage]
+2,666.667 sq ft
+[Material cost]
+$1,021.46
+1/2 lines priced
+Sample objective for the visit.
+Product
+[Label / safety]
+[Area mix]
+Mat$
+4 gal tank
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+0.85 oz
+0.085 oz/1K
+$21.46
+inventory
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+30.123 fl oz
+3 fl oz/1K
+if triggered
+$0.00
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+—
+—
+—
+—
+Unknown line
+Unknown line
+Unmatched
+—
+—
+—
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+—
+—
+—
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+[Area mix]
+0.85 oz
+0.085 oz/1K
+Mat$
+$21.46
+inventory
+4 gal tank
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+[Area mix]
+30.123 fl oz
+3 fl oz/1K
+if triggered
+Mat$
+$0.00
+4 gal tank
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+[Area mix]
+—
+Mat$
+—
+4 gal tank
+—
+Unknown line
+Unknown line
+Unmatched
+[Area mix]
+—
+Mat$
+—
+4 gal tank
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+[Area mix]
+—
+Mat$
+—
+4 gal tank
+—
+Mixing order
+1
+SAMPLE Herbicide WG
+Fill half, add 4.675 oz, agitate.
+2
+Spot Product WDG
+Add last.
+Product labels
+Label and SDS documents for every product in this visit
+SAMPLE Herbicide WG
+Sample active p1 · EPA Reg. No. 99999-101
+EPA label (PPLS) ↗
+Example Fungicide SC
+Sample active p2
+No label document on file
+Spot Product WDG
+Sample active p3
+No label document on file"
+`;
+
+exports[`mix card: technician, no prices 1`] = `
+"Each tank is calibrated on its own.
+heat limit: Do not spray above 90 F.
+heat limit:
+VISIT 3 · MARCH
+Sample tank 110
+2 gal/1K
+[Selected area]
+10,000 sq ft
+Carrier
+2 gal/1K
+[Tank coverage]
+55,000 sq ft
+Sample objective for the visit.
+Product
+[Label / safety]
+[Area mix]
+110 gal tank
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+0.85 oz
+0.085 oz/1K
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+30.123 fl oz
+3 fl oz/1K
+if triggered
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+—
+—
+—
+Unknown line
+Unknown line
+Unmatched
+—
+—
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+—
+—
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+[Area mix]
+0.85 oz
+0.085 oz/1K
+110 gal tank
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+[Area mix]
+30.123 fl oz
+3 fl oz/1K
+if triggered
+110 gal tank
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+[Area mix]
+—
+110 gal tank
+—
+Unknown line
+Unknown line
+Unmatched
+[Area mix]
+—
+110 gal tank
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+[Area mix]
+—
+110 gal tank
+—
+Mixing order
+1
+SAMPLE Herbicide WG
+Fill half, add 4.675 oz, agitate.
+2
+Spot Product WDG
+Add last.
+Product labels
+Label and SDS documents for every product in this visit
+SAMPLE Herbicide WG
+Sample active p1 · EPA Reg. No. 99999-101
+EPA label (PPLS) ↗
+Example Fungicide SC
+Sample active p2
+No label document on file
+Spot Product WDG
+Sample active p3
+No label document on file"
+`;
+
+exports[`the whole Calculator, office: what it asks for and what it prints > 3,250 sq ft, backpack 1`] = `
+"Program
+12 visits
+Lawn
+2 templates
+Pest
+Month
+Jan
+Feb
+Mar
+Apr
+May
+Jun
+Jul
+Aug
+Sep
+Oct
+Nov
+Dec
+Equipment
+Auto-select sprayer
+Sample tank 110 · 2 gal/1K
+Sample backpack · 1.5 gal/1K
+[Treatment area]
+[Tank coverage]
+2,666.667 sq ft
+Safety
+Reference sheet, not a pesticide container label or approval to combine every product. Follow each product label for mixing, PPE, application restrictions and re-entry.
+Products are not approved to be combined in one tank unless their card says so.
+Reference amounts. Yearly and visit limits are checked on the job card, not here.
+Do not spray above 90 F.
+Each tank is calibrated on its own.
+Celsius WG: MAX 3 apps/year/property
+No SpeedZone on any St. Augustine lawn (Waves rule)
+Hold PGR/hot herbicide on stressed turf
+Seasonal & county rules
+N blackout Jun 1 – Sep 30
+Visit
+Sample objective for the visit.
+Carrier: 1.5 gal per 1,000 sq ft · Full-[Tank coverage]: 2,666.667 sq ft
+SAMPLE Herbicide WG
+No amount
+Mixing: follow this card and the label
+Selected.
+Label not verified in the app.
+Mixing directions are not on file. Consult the product label.
+Excluded turf: Bahia
+Active ingredient
+Sample active p1
+Application instruction
+SAMPLE Herbicide WG 0.085 oz/1K
+PPE
+Not on file — consult the product label
+Re-entry
+Consult the product label
+Rainfast timing
+240 minutes
+Product label
+SDS not on file
+Example Fungicide SC
+No amount
+Mixing: follow this card and the label
+Not selected.
+Label not verified in the app.
+Conditional: confirm the trigger first.
+Not selected: yearly and visit limits are not checked here.
+Mixing directions are not on file. Consult the product label.
+Active ingredient
+Sample active p2
+Application instruction
+Example Fungicide SC if disease shows
+PPE
+Not on file — consult the product label
+Re-entry
+Consult the product label
+Product label document not on file
+SDS not on file
+Spot Product WDG
+No amount
+Mixing: follow this card and the label
+Selected.
+Label not verified in the app.
+Mixing directions are not on file. Consult the product label.
+Active ingredient
+Sample active p3
+Application instruction
+Spot Product WDG
+PPE
+Not on file — consult the product label
+Re-entry
+Consult the product label
+Product label document not on file
+SDS not on file
+Hide application details
+Each tank is calibrated on its own.
+heat limit: Do not spray above 90 F.
+heat limit:
+VISIT 3 · MARCH
+Sample backpack
+1.5 gal/1K
+[Selected area]
+3,250 sq ft
+Carrier
+1.5 gal/1K
+[Tank coverage]
+2,666.667 sq ft
+[Material cost]
+$1,021.46
+1/2 lines priced
+Sample objective for the visit.
+Product
+[Label / safety]
+[Area mix]
+Mat$
+4 gal tank
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+0.85 oz
+0.085 oz/1K
+$21.46
+inventory
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+30.123 fl oz
+3 fl oz/1K
+if triggered
+$0.00
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+—
+—
+—
+—
+Unknown line
+Unknown line
+Unmatched
+—
+—
+—
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+—
+—
+—
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+[Area mix]
+0.85 oz
+0.085 oz/1K
+Mat$
+$21.46
+inventory
+4 gal tank
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+[Area mix]
+30.123 fl oz
+3 fl oz/1K
+if triggered
+Mat$
+$0.00
+4 gal tank
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+[Area mix]
+—
+Mat$
+—
+4 gal tank
+—
+Unknown line
+Unknown line
+Unmatched
+[Area mix]
+—
+Mat$
+—
+4 gal tank
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+[Area mix]
+—
+Mat$
+—
+4 gal tank
+—
+Mixing order
+1
+SAMPLE Herbicide WG
+Fill half, add 4.675 oz, agitate.
+2
+Spot Product WDG
+Add last.
+Product labels
+Label and SDS documents for every product in this visit
+SAMPLE Herbicide WG
+Sample active p1 · EPA Reg. No. 99999-101
+EPA label (PPLS) ↗
+Example Fungicide SC
+Sample active p2
+No label document on file
+Spot Product WDG
+Sample active p3
+No label document on file
+[Tier legend]
+included
+not included
+View full calendar"
+`;
+
+exports[`the whole Calculator, office: what it asks for and what it prints > 10,000 sq ft 1`] = `
+"Program
+12 visits
+Lawn
+2 templates
+Pest
+Month
+Jan
+Feb
+Mar
+Apr
+May
+Jun
+Jul
+Aug
+Sep
+Oct
+Nov
+Dec
+Equipment
+Auto-select sprayer
+Sample tank 110 · 2 gal/1K
+Sample backpack · 1.5 gal/1K
+[Treatment area]
+[Tank coverage]
+55,000 sq ft
+Safety
+Reference sheet, not a pesticide container label or approval to combine every product. Follow each product label for mixing, PPE, application restrictions and re-entry.
+Products are not approved to be combined in one tank unless their card says so.
+Reference amounts. Yearly and visit limits are checked on the job card, not here.
+Do not spray above 90 F.
+Each tank is calibrated on its own.
+Celsius WG: MAX 3 apps/year/property
+No SpeedZone on any St. Augustine lawn (Waves rule)
+Hold PGR/hot herbicide on stressed turf
+Seasonal & county rules
+N blackout Jun 1 – Sep 30
+Visit
+Sample objective for the visit.
+Carrier: 2 gal per 1,000 sq ft · Full-[Tank coverage]: 55,000 sq ft
+SAMPLE Herbicide WG
+No amount
+Mixing: follow this card and the label
+Selected.
+Label not verified in the app.
+Mixing directions are not on file. Consult the product label.
+Excluded turf: Bahia
+Active ingredient
+Sample active p1
+Application instruction
+SAMPLE Herbicide WG 0.085 oz/1K
+PPE
+Not on file — consult the product label
+Re-entry
+Consult the product label
+Rainfast timing
+240 minutes
+Product label
+SDS not on file
+Example Fungicide SC
+No amount
+Mixing: follow this card and the label
+Not selected.
+Label not verified in the app.
+Conditional: confirm the trigger first.
+Not selected: yearly and visit limits are not checked here.
+Mixing directions are not on file. Consult the product label.
+Active ingredient
+Sample active p2
+Application instruction
+Example Fungicide SC if disease shows
+PPE
+Not on file — consult the product label
+Re-entry
+Consult the product label
+Product label document not on file
+SDS not on file
+Spot Product WDG
+No amount
+Mixing: follow this card and the label
+Selected.
+Label not verified in the app.
+Mixing directions are not on file. Consult the product label.
+Active ingredient
+Sample active p3
+Application instruction
+Spot Product WDG
+PPE
+Not on file — consult the product label
+Re-entry
+Consult the product label
+Product label document not on file
+SDS not on file
+Hide application details
+Each tank is calibrated on its own.
+heat limit: Do not spray above 90 F.
+heat limit:
+VISIT 3 · MARCH
+Sample tank 110
+2 gal/1K
+[Selected area]
+10,000 sq ft
+Carrier
+2 gal/1K
+[Tank coverage]
+55,000 sq ft
+[Material cost]
+$1,021.46
+1/2 lines priced
+Sample objective for the visit.
+Product
+[Label / safety]
+[Area mix]
+Mat$
+110 gal tank
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+0.85 oz
+0.085 oz/1K
+$21.46
+inventory
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+30.123 fl oz
+3 fl oz/1K
+if triggered
+$0.00
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+—
+—
+—
+—
+Unknown line
+Unknown line
+Unmatched
+—
+—
+—
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+—
+—
+—
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+[Area mix]
+0.85 oz
+0.085 oz/1K
+Mat$
+$21.46
+inventory
+110 gal tank
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+[Area mix]
+30.123 fl oz
+3 fl oz/1K
+if triggered
+Mat$
+$0.00
+110 gal tank
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Unknown line
+Unknown line
+Unmatched
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+[Area mix]
+—
+Mat$
+—
+110 gal tank
+—
+Mixing order
+1
+SAMPLE Herbicide WG
+Fill half, add 4.675 oz, agitate.
+2
+Spot Product WDG
+Add last.
+Product labels
+Label and SDS documents for every product in this visit
+SAMPLE Herbicide WG
+Sample active p1 · EPA Reg. No. 99999-101
+EPA label (PPLS) ↗
+Example Fungicide SC
+Sample active p2
+No label document on file
+Spot Product WDG
+Sample active p3
+No label document on file
+[Tier legend]
+included
+not included
+View full calendar"
+`;
+
+exports[`the whole Calculator, office: what it asks for and what it prints > pest program and its calendar 1`] = `
+"Program
+12 visits
+Lawn
+2 templates
+Pest
+SAFETY
+Keep pets inside until dry.
+Treatment
+Visit 1
+First visit
+Visit 2
+Follow-up
+VISIT 1 · FIRST VISIT
+4x
+6x
+First visit
+Knock down
+[Primary applications]
+SAMPLE Spray SC
+0.8 fl oz/gal
+$4.68
+Example Dust
+$23.70
+[Conditional / spot treatments]
+IF
+Example Bait only if seen
+$2.50est
+est
+!
+Weather below 50 F: wait
+Materials: $28.38
+$28.38
+Spot reserve: $1.25
+$1.25
+Labor: Inspection
+Inspection
+Materials + reserve: $29.63
+Weather below 50 F: wait. Call first.
+[Tier legend]
+included
+not included
+Spot reserve = ¼ gated fungicide/insecticide · ⅛ herbicide spot
+Hide full calendar
+#
+Month
+[Primary applications]
+[Secondary / conditional]
+Mat$
+Lab$
+Tiers
+Notes / SOP
+1
+Any
+SAMPLE Spray SC
+· 0.8 fl oz/gal
+$4.68
+Example Dust
+$23.70
+IF
+Example Bait only if seen
+$2.50est
+est
+$28.38+$1.25 spot
++$1.25 spot
+Inspection
+4x
+6x
+Visit type: First visit Goal: Knock down Weather below 50 F: wait. Call first.
+2
+Any
+SAMPLE Spray SC
+—
+Per palm
+$35.00
+4x
+6x
+Visit type: Follow-up"
+`;
+
+exports[`the whole Calculator, office: what it asks for and what it prints > requests 1`] = `
+[
+  "track=st_augustine&lawnSqft=10000",
+  "track=st_augustine&lawnSqft=3250",
+  "track=st_augustine&lawnSqft=3250&equipmentSystemId=pack",
+]
+`;
+
+exports[`the whole Calculator, technician: what it asks for and what it prints > 3,250 sq ft, backpack 1`] = `
+"Program
+12 visits
+Lawn
+2 templates
+Pest
+Month
+Jan
+Feb
+Mar
+Apr
+May
+Jun
+Jul
+Aug
+Sep
+Oct
+Nov
+Dec
+Equipment
+Auto-select sprayer
+Sample tank 110 · 2 gal/1K
+Sample backpack · 1.5 gal/1K
+[Treatment area]
+[Tank coverage]
+2,666.667 sq ft
+Safety
+Reference sheet, not a pesticide container label or approval to combine every product. Follow each product label for mixing, PPE, application restrictions and re-entry.
+Products are not approved to be combined in one tank unless their card says so.
+Reference amounts. Yearly and visit limits are checked on the job card, not here.
+Do not spray above 90 F.
+Each tank is calibrated on its own.
+Celsius WG: MAX 3 apps/year/property
+No SpeedZone on any St. Augustine lawn (Waves rule)
+Hold PGR/hot herbicide on stressed turf
+Seasonal & county rules
+N blackout Jun 1 – Sep 30
+Visit
+Sample objective for the visit.
+Carrier: 1.5 gal per 1,000 sq ft · Full-[Tank coverage]: 2,666.667 sq ft
+SAMPLE Herbicide WG
+No amount
+Mixing: follow this card and the label
+Selected.
+Label not verified in the app.
+Mixing directions are not on file. Consult the product label.
+Excluded turf: Bahia
+Active ingredient
+Sample active p1
+Application instruction
+SAMPLE Herbicide WG 0.085 oz/1K
+PPE
+Not on file — consult the product label
+Re-entry
+Consult the product label
+Rainfast timing
+240 minutes
+Product label
+SDS not on file
+Example Fungicide SC
+No amount
+Mixing: follow this card and the label
+Not selected.
+Label not verified in the app.
+Conditional: confirm the trigger first.
+Not selected: yearly and visit limits are not checked here.
+Mixing directions are not on file. Consult the product label.
+Active ingredient
+Sample active p2
+Application instruction
+Example Fungicide SC if disease shows
+PPE
+Not on file — consult the product label
+Re-entry
+Consult the product label
+Product label document not on file
+SDS not on file
+Spot Product WDG
+No amount
+Mixing: follow this card and the label
+Selected.
+Label not verified in the app.
+Mixing directions are not on file. Consult the product label.
+Active ingredient
+Sample active p3
+Application instruction
+Spot Product WDG
+PPE
+Not on file — consult the product label
+Re-entry
+Consult the product label
+Product label document not on file
+SDS not on file
+Hide application details
+Each tank is calibrated on its own.
+heat limit: Do not spray above 90 F.
+heat limit:
+VISIT 3 · MARCH
+Sample backpack
+1.5 gal/1K
+[Selected area]
+3,250 sq ft
+Carrier
+1.5 gal/1K
+[Tank coverage]
+2,666.667 sq ft
+Sample objective for the visit.
+Product
+[Label / safety]
+[Area mix]
+4 gal tank
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+0.85 oz
+0.085 oz/1K
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+30.123 fl oz
+3 fl oz/1K
+if triggered
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+—
+—
+—
+Unknown line
+Unknown line
+Unmatched
+—
+—
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+—
+—
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+[Area mix]
+0.85 oz
+0.085 oz/1K
+4 gal tank
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+[Area mix]
+30.123 fl oz
+3 fl oz/1K
+if triggered
+4 gal tank
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+[Area mix]
+—
+4 gal tank
+—
+Unknown line
+Unknown line
+Unmatched
+[Area mix]
+—
+4 gal tank
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+[Area mix]
+—
+4 gal tank
+—
+Mixing order
+1
+SAMPLE Herbicide WG
+Fill half, add 4.675 oz, agitate.
+2
+Spot Product WDG
+Add last.
+Product labels
+Label and SDS documents for every product in this visit
+SAMPLE Herbicide WG
+Sample active p1 · EPA Reg. No. 99999-101
+EPA label (PPLS) ↗
+Example Fungicide SC
+Sample active p2
+No label document on file
+Spot Product WDG
+Sample active p3
+No label document on file
+[Tier legend]
+included
+not included
+View full calendar"
+`;
+
+exports[`the whole Calculator, technician: what it asks for and what it prints > 10,000 sq ft 1`] = `
+"Program
+12 visits
+Lawn
+2 templates
+Pest
+Month
+Jan
+Feb
+Mar
+Apr
+May
+Jun
+Jul
+Aug
+Sep
+Oct
+Nov
+Dec
+Equipment
+Auto-select sprayer
+Sample tank 110 · 2 gal/1K
+Sample backpack · 1.5 gal/1K
+[Treatment area]
+[Tank coverage]
+55,000 sq ft
+Safety
+Reference sheet, not a pesticide container label or approval to combine every product. Follow each product label for mixing, PPE, application restrictions and re-entry.
+Products are not approved to be combined in one tank unless their card says so.
+Reference amounts. Yearly and visit limits are checked on the job card, not here.
+Do not spray above 90 F.
+Each tank is calibrated on its own.
+Celsius WG: MAX 3 apps/year/property
+No SpeedZone on any St. Augustine lawn (Waves rule)
+Hold PGR/hot herbicide on stressed turf
+Seasonal & county rules
+N blackout Jun 1 – Sep 30
+Visit
+Sample objective for the visit.
+Carrier: 2 gal per 1,000 sq ft · Full-[Tank coverage]: 55,000 sq ft
+SAMPLE Herbicide WG
+No amount
+Mixing: follow this card and the label
+Selected.
+Label not verified in the app.
+Mixing directions are not on file. Consult the product label.
+Excluded turf: Bahia
+Active ingredient
+Sample active p1
+Application instruction
+SAMPLE Herbicide WG 0.085 oz/1K
+PPE
+Not on file — consult the product label
+Re-entry
+Consult the product label
+Rainfast timing
+240 minutes
+Product label
+SDS not on file
+Example Fungicide SC
+No amount
+Mixing: follow this card and the label
+Not selected.
+Label not verified in the app.
+Conditional: confirm the trigger first.
+Not selected: yearly and visit limits are not checked here.
+Mixing directions are not on file. Consult the product label.
+Active ingredient
+Sample active p2
+Application instruction
+Example Fungicide SC if disease shows
+PPE
+Not on file — consult the product label
+Re-entry
+Consult the product label
+Product label document not on file
+SDS not on file
+Spot Product WDG
+No amount
+Mixing: follow this card and the label
+Selected.
+Label not verified in the app.
+Mixing directions are not on file. Consult the product label.
+Active ingredient
+Sample active p3
+Application instruction
+Spot Product WDG
+PPE
+Not on file — consult the product label
+Re-entry
+Consult the product label
+Product label document not on file
+SDS not on file
+Hide application details
+Each tank is calibrated on its own.
+heat limit: Do not spray above 90 F.
+heat limit:
+VISIT 3 · MARCH
+Sample tank 110
+2 gal/1K
+[Selected area]
+10,000 sq ft
+Carrier
+2 gal/1K
+[Tank coverage]
+55,000 sq ft
+Sample objective for the visit.
+Product
+[Label / safety]
+[Area mix]
+110 gal tank
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+0.85 oz
+0.085 oz/1K
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+30.123 fl oz
+3 fl oz/1K
+if triggered
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+—
+—
+—
+Unknown line
+Unknown line
+Unmatched
+—
+—
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+—
+—
+SAMPLE Herbicide WG
+SAMPLE Herbicide WG 0.085 oz/1K
+Surfactant Required
+Sample active p1
+HRAC 2
+REI 12h · Rainfast 240m
+Excludes: Bahia
+EPA label (PPLS) ↗
+[Area mix]
+0.85 oz
+0.085 oz/1K
+110 gal tank
+4.675 oz
+110 gal carrier
+Example Fungicide SC
+Example Fungicide SC if disease shows
+Optional
+Sample active p2
+FRAC 3+11
+[Area mix]
+30.123 fl oz
+3 fl oz/1K
+if triggered
+110 gal tank
+1,234.5 fl oz
+99.99 gal carrier
+Scout for chinch bugs
+Scout for chinch bugs
+[Task / scout]
+[Area mix]
+—
+110 gal tank
+—
+Unknown line
+Unknown line
+Unmatched
+[Area mix]
+—
+110 gal tank
+—
+Spot Product WDG
+Spot Product WDG
+Not on hand.
+Label rate 0.29 oz per 1,000 sq ft. Spot: enter the area treated.
+Sample active p3
+REI 4h
+[Area mix]
+—
+110 gal tank
+—
+Mixing order
+1
+SAMPLE Herbicide WG
+Fill half, add 4.675 oz, agitate.
+2
+Spot Product WDG
+Add last.
+Product labels
+Label and SDS documents for every product in this visit
+SAMPLE Herbicide WG
+Sample active p1 · EPA Reg. No. 99999-101
+EPA label (PPLS) ↗
+Example Fungicide SC
+Sample active p2
+No label document on file
+Spot Product WDG
+Sample active p3
+No label document on file
+[Tier legend]
+included
+not included
+View full calendar"
+`;
+
+exports[`the whole Calculator, technician: what it asks for and what it prints > pest program and its calendar 1`] = `
+"Program
+12 visits
+Lawn
+2 templates
+Pest
+SAFETY
+Keep pets inside until dry.
+Treatment
+Visit 1
+First visit
+Visit 2
+Follow-up
+VISIT 1 · FIRST VISIT
+4x
+6x
+First visit
+Knock down
+[Primary applications]
+SAMPLE Spray SC
+0.8 fl oz/gal
+$4.68
+Example Dust
+$23.70
+[Conditional / spot treatments]
+IF
+Example Bait only if seen
+$2.50est
+est
+!
+Weather below 50 F: wait
+Weather below 50 F: wait. Call first.
+[Tier legend]
+included
+not included
+Spot reserve = ¼ gated fungicide/insecticide · ⅛ herbicide spot
+Hide full calendar
+#
+Month
+[Primary applications]
+[Secondary / conditional]
+Tiers
+Notes / SOP
+1
+Any
+SAMPLE Spray SC
+· 0.8 fl oz/gal
+$4.68
+Example Dust
+$23.70
+IF
+Example Bait only if seen
+$2.50est
+est
+4x
+6x
+Visit type: First visit Goal: Knock down Weather below 50 F: wait. Call first.
+2
+Any
+SAMPLE Spray SC
+—
+4x
+6x
+Visit type: Follow-up"
+`;
+
+exports[`the whole Calculator, technician: what it asks for and what it prints > requests 1`] = `
+[
+  "track=st_augustine&lawnSqft=10000",
+  "track=st_augustine&lawnSqft=3250",
+  "track=st_augustine&lawnSqft=3250&equipmentSystemId=pack",
+]
+`;

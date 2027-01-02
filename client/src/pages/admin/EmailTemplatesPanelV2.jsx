@@ -19,16 +19,22 @@ import {
   Select,
   Textarea,
   Table,
+  TBody,
+  TD,
+  TH,
+  THead,
+  TR,
   SearchInput,
 } from "../../components/ui";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
-import { EmailTemplateTabs, EmailWritePane, RenderedEmail, SampleDataCard, asArray } from "./EmailTemplateEditor";
+import { EmailTemplateTabs, EmailWritePane, RenderedEmail, SampleDataCard, asArray, blockWord } from "./EmailTemplateEditor";
 import { EmailTemplateList, EmailTemplatePanes, ViewRows, showEmailTemplateRow } from "./EmailTemplateList";
 import { Plus } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
+import { CompactStatSummary } from "../../components/admin/CompactStatSummary";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { isEmailView } from "./messageTemplateViews";
-import { requestReason } from "../../lib/requestReason";
+import { notDone, requestReason } from "../../lib/requestReason";
 
 // Templates whose preview reports first-visit audience eligibility for an appointment.
 const AUDIENCE_PREVIEW_TEMPLATE_KEYS = ["app_intro"];
@@ -54,12 +60,12 @@ function adminFetch(path, options = {}) {
   });
 }
 
-// The template the address links to, or null.
-// Every failure note says "failed", except a delete blocked by automations and a preview missing data.
-const TOAST_ERROR = /failed|^In use by|^Missing data/i;
+// Every failure note says "could not", except a delete blocked by automations and a preview missing data.
+const TOAST_ERROR = /could not|^In use by|^Missing data/i;
 
 const lastDetailKey = (key) => `email-templates:detail:${key}`;
 
+// The template the address links to, or null.
 function linkedTemplateKey() {
   const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
   return params.get("tab") === "email_templates" ? params.get("key") : null;
@@ -117,7 +123,7 @@ function defaultBlock(type = "paragraph") {
 function ModeBadge({ mode }) {
   return (
     <Badge tone={mode === "marketing" ? "strong" : "neutral"}>
-      {mode || "service"}
+      {plainWords(mode || "service")}
     </Badge>
   );
 }
@@ -132,17 +138,18 @@ function TemplateStatusBadge({ status }) {
   const normalized = String(status || "draft").toLowerCase();
   return (
     <Badge tone={normalized === "active" ? "strong" : "neutral"}>
-      {normalized === "active" ? "on" : normalized}
+      {normalized === "active" ? "On" : plainWords(normalized)}
     </Badge>
   );
 }
 
-function VersionBadge({ version }) {
+// A template that was never published says Draft once, so its version is only a number.
+function VersionBadge({ version, templateStatus }) {
   if (!version) return null;
   const active = version.status === "active";
   return (
     <Badge tone={active ? "strong" : "neutral"}>
-      v{version.version_number} {version.status}
+      v{version.version_number}{version.status === "draft" && templateStatus === "draft" ? "" : ` ${version.status}`}
     </Badge>
   );
 }
@@ -183,6 +190,7 @@ function plainWords(code) {
   const words = String(code || "").replace(/[_.]+/g, " ").trim();
   return words && words[0].toUpperCase() + words.slice(1);
 }
+const templateName = (templates, key) => templates.find((t) => t.template_key === key)?.name || plainWords(key) || "-";
 const statusWords = (status) => STATUS_WORDS[status] || plainWords(status || "queued");
 
 function rateText(value) {
@@ -262,7 +270,7 @@ function useTemplateRows() {
 
 function ReadFailed({ read, what, busy }) {
   if (!read?.error) return null;
-  return <ActionFeedback error onRetry={busy ? undefined : read.reread}>{what}{read.error.message}</ActionFeedback>;
+  return <ActionFeedback error onRetry={busy ? undefined : read.reread}>{notDone(`${what} could not load`, read.error.message)}</ActionFeedback>;
 }
 
 // The list knows the name before the email itself is in.
@@ -274,59 +282,55 @@ function EmailTemplateHeading({ detail, listed, version }) {
         <CardTitle>{template?.name || "Email template"}</CardTitle>
         <TemplateStatusBadge status={template?.status} />
         <ModeBadge mode={template?.mode} />
-        <VersionBadge version={version} />
+        <VersionBadge version={version} templateStatus={template?.status} />
       </div>
       <div className="text-14 text-ink-tertiary mt-1">{template?.template_key}</div>
     </div>
   );
 }
 
-function SendHistoryPanel({ read }) {
+function SendHistoryPanel({ read, templates }) {
   const messages = asArray(read.value?.messages);
   return (
     <Card>
-      <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2">
-          <CardTitle>Send history</CardTitle>
-        </div>
-      </CardHeader>
-      <CardBody>
+      <CardHeader><CardTitle>Send history</CardTitle></CardHeader>
+      <CardBody className="p-0">
         <ViewRows read={read} what="send history">{messages.length ? (
-          <Table aria-label="Email send history" className="min-w-[900px] text-left">
-              <thead>
-                <tr className="border-b border-zinc-200 text-ui-label text-ink-tertiary">
-                  <th className="py-2 pr-4 font-medium">Sent</th>
-                  <th className="py-2 pr-4 font-medium">Recipient</th>
-                  <th className="py-2 pr-4 font-medium">Template</th>
-                  <th className="py-2 pr-4 font-medium">Subject</th>
-                  <th className="py-2 pr-4 font-medium">Status</th>
-                  <th className="py-2 font-medium">Provider</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100">
+          <Table layout="records" aria-label="Email send history">
+              <THead>
+                <TR>
+                  <TH>Sent</TH>
+                  <TH>Recipient</TH>
+                  <TH>Template</TH>
+                  <TH>Subject</TH>
+                  <TH>Status</TH>
+                  <TH>Provider</TH>
+                </TR>
+              </THead>
+              <TBody>
                 {messages.map((m) => (
-                  <tr key={m.id}>
-                    <td className="py-3 pr-4 whitespace-nowrap text-ink-secondary">
+                  <TR key={m.id}>
+                    <TD data-label="Sent" className="min-[1101px]:whitespace-nowrap text-ink-secondary">
                       {formatDateTime(m.sent_at || m.queued_at || m.created_at)}
-                    </td>
-                    <td className="py-3 pr-4 whitespace-nowrap text-zinc-900">
+                    </TD>
+                    <TD data-label="Recipient" className="min-[1101px]:whitespace-nowrap text-zinc-900">
                       {m.recipient_email_snapshot}
-                    </td>
-                    <td className="py-3 pr-4 whitespace-nowrap text-ink-secondary">
-                      {m.template_key || "-"}
-                    </td>
-                    <td className="py-3 pr-4 min-w-[260px] text-zinc-900">
+                    </TD>
+                    <TD data-label="Template" className="min-[1101px]:whitespace-nowrap text-ink-secondary">
+                      {templateName(templates, m.template_key)}
+                    </TD>
+                    <TD data-label="Subject" className="min-[1101px]:min-w-[260px] text-zinc-900">
                       <div className="line-clamp-2">{m.subject_snapshot || "-"}</div>
-                    </td>
-                    <td className="py-3 pr-4 whitespace-nowrap">
+                    </TD>
+                    <TD data-label="Status" className="min-[1101px]:whitespace-nowrap">
                       <Badge tone={statusTone(m.status)}>{statusWords(m.status)}</Badge>
-                    </td>
-                    <td className="py-3 whitespace-nowrap text-ink-tertiary">
+                    </TD>
+                    <TD data-label="Provider" className="break-all text-ink-tertiary">
                       {m.provider_message_id || m.provider || "-"}
-                    </td>
-                  </tr>
+                    </TD>
+                  </TR>
                 ))}
-              </tbody>
+              </TBody>
             </Table>
         ) : null}</ViewRows>
       </CardBody>
@@ -336,59 +340,54 @@ function SendHistoryPanel({ read }) {
 
 // The five views: the second row of the Messages header, plain words with the picked one underlined.
 function TemplateIssuesPanel({ read, templates, onOpenTemplate }) {
-  const nameOf = (key) => templates.find((t) => t.template_key === key)?.name || plainWords(key) || "-";
   const issues = asArray(read.value?.issues);
   return (
     <Card>
-      <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2">
-          <CardTitle>Template issues</CardTitle>
-        </div>
-      </CardHeader>
-      <CardBody>
+      <CardHeader><CardTitle>Template issues</CardTitle></CardHeader>
+      <CardBody className="p-0">
         <ViewRows read={read} what="template issues">{issues.length ? (
-          <Table aria-label="Email issues" className="min-w-[900px] text-left">
-              <thead>
-                <tr className="border-b border-zinc-200 text-ui-label text-ink-tertiary">
-                  <th className="py-2 pr-4 font-medium">When</th>
-                  <th className="py-2 pr-4 font-medium">Template</th>
-                  <th className="py-2 pr-4 font-medium">Issue</th>
-                  <th className="py-2 pr-4 font-medium">About</th>
-                  <th className="py-2 font-medium">Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100">
+          <Table layout="records" aria-label="Email issues">
+              <THead>
+                <TR>
+                  <TH>When</TH>
+                  <TH>Template</TH>
+                  <TH>Issue</TH>
+                  <TH>About</TH>
+                  <TH>Details</TH>
+                </TR>
+              </THead>
+              <TBody>
                 {issues.map((issue) => (
-                  <tr key={issue.id}>
-                    <td className="py-3 pr-4 whitespace-nowrap text-ink-secondary">
+                  <TR key={issue.id}>
+                    <TD data-label="When" className="min-[1101px]:whitespace-nowrap text-ink-secondary">
                       {formatDateTime(issue.created_at)}
-                    </td>
-                    <td className="py-3 pr-4 whitespace-nowrap">
+                    </TD>
+                    <TD data-label="Template" className="min-[1101px]:whitespace-nowrap">
                       <button
                         type="button"
                         className="inline-flex min-h-11 min-w-11 items-center text-left text-zinc-900 hover:text-sky-700"
                         onClick={() => onOpenTemplate(issue.template_key)}
                       >
-                        {nameOf(issue.template_key)}
+                        {templateName(templates, issue.template_key)}
                       </button>
-                    </td>
-                    <td className="py-3 pr-4 whitespace-nowrap">
+                    </TD>
+                    <TD data-label="Issue" className="min-[1101px]:whitespace-nowrap">
                       <Badge tone="alert">{ISSUE_WORDS[issue.event_type] || plainWords(issue.event_type) || "Issue"}</Badge>
-                    </td>
-                    <td className="py-3 pr-4 whitespace-nowrap text-ink-secondary">
+                    </TD>
+                    <TD data-label="About" className="min-[1101px]:whitespace-nowrap text-ink-secondary">
                       {plainWords(issue.entity_type) || "-"}
-                    </td>
-                    <td className="py-3 min-w-[260px] text-zinc-900">
+                    </TD>
+                    <TD data-label="Details" className="min-[1101px]:min-w-[260px] text-zinc-900">
                       <div className="line-clamp-2">{issue.reason || "-"}</div>
                       {Array.isArray(issue.unresolved_placeholders) && issue.unresolved_placeholders.length > 0 && (
                         <div className="mt-1 text-ui-caption text-ink-tertiary">
                           {issue.unresolved_placeholders.join(", ")}
                         </div>
                       )}
-                    </td>
-                  </tr>
+                    </TD>
+                  </TR>
                 ))}
-              </tbody>
+              </TBody>
             </Table>
         ) : (
           <div className="py-10 text-center text-14 text-ink-secondary">No recent template issues.</div>
@@ -413,23 +412,21 @@ function SuppressionsPanel({
   return (
     <div {...swipeHold(form.email || form.reason)} className="space-y-4">
       <Card>
-        <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2">
-            <CardTitle>Preferences & suppressions</CardTitle>
-          </div>
-        </CardHeader>
+        <CardHeader><CardTitle>Preferences & suppressions</CardTitle></CardHeader>
         <CardBody className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-[1fr_208px_180px_auto] gap-2">
             <Input
               value={form.email}
               onChange={(e) => onForm({ ...form, email: e.target.value })}
-              placeholder="customer@example.com"
+              aria-label="Email"
+              placeholder="Email"
             />
             <Select
+              aria-label="Group"
               value={form.groupKey}
               onChange={(e) => onForm({ ...form, groupKey: e.target.value })}
             >
-              <option value="">Global suppression</option>
+              <option value="">Global</option>
               {groups.map((g) => (
                 <option key={g.key} value={g.key}>
                   {g.name}
@@ -437,6 +434,7 @@ function SuppressionsPanel({
               ))}
             </Select>
             <Select
+              aria-label="Type"
               value={form.suppressionType}
               onChange={(e) => onForm({ ...form, suppressionType: e.target.value })}
             >
@@ -462,6 +460,7 @@ function SuppressionsPanel({
               onChange={(e) => onFilter({ ...filter, email: e.target.value })}
             />
             <Select
+              aria-label="Filter by group"
               value={filter.groupKey}
               onChange={(e) => onFilter({ ...filter, groupKey: e.target.value })}
             >
@@ -474,6 +473,7 @@ function SuppressionsPanel({
               ))}
             </Select>
             <Select
+              aria-label="Filter by status"
               value={filter.status}
               onChange={(e) => onFilter({ ...filter, status: e.target.value })}
             >
@@ -485,7 +485,7 @@ function SuppressionsPanel({
           <div className="flex gap-2 flex-wrap">
             {stats.slice(0, 8).map((s) => (
               <Badge key={`${s.group_key || "global"}-${s.suppression_type}`} tone="neutral">
-                {(s.group_key || "global").replace(/_/g, " ")}: {s.count}
+                {groups.find((g) => g.key === s.group_key)?.name || plainWords(s.group_key || "global")}, {plainWords(s.suppression_type).toLowerCase()}: {s.count}
               </Badge>
             ))}
           </div>
@@ -493,27 +493,27 @@ function SuppressionsPanel({
       </Card>
 
       <Card>
-        <CardBody>
+        <CardBody className="p-0">
           <ViewRows read={read} what="suppressions" held={!read.fresh}>{suppressions.length ? (
-            <Table aria-label="Email suppressions" className="min-w-[1100px] text-left">
-                <thead>
-                  <tr className="border-b border-zinc-200 text-ui-label text-ink-tertiary">
-                    <th className="py-2 pr-4 font-medium">Email</th>
-                    <th className="py-2 pr-4 font-medium">Customer</th>
-                    <th className="py-2 pr-4 font-medium">Group</th>
-                    <th className="py-2 pr-4 font-medium">Type</th>
-                    <th className="py-2 pr-4 font-medium">Status</th>
-                    <th className="py-2 pr-4 font-medium">Blocked</th>
-                    <th className="py-2 pr-4 font-medium">Source</th>
-                    <th className="py-2 pr-4 font-medium">Since</th>
-                    <th className="py-2 font-medium">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-100">
+            <Table layout="records" aria-label="Email suppressions">
+                <THead>
+                  <TR>
+                    <TH>Email</TH>
+                    <TH>Customer</TH>
+                    <TH>Group</TH>
+                    <TH>Type</TH>
+                    <TH>Status</TH>
+                    <TH>Blocked</TH>
+                    <TH>Source</TH>
+                    <TH>Since</TH>
+                    <TH>Action</TH>
+                  </TR>
+                </THead>
+                <TBody>
                   {suppressions.map((s) => (
-                    <tr key={s.id}>
-                      <td className="py-3 pr-4 whitespace-nowrap text-zinc-900">{s.email}</td>
-                      <td className="py-3 pr-4 whitespace-nowrap">
+                    <TR key={s.id}>
+                      <TD data-label="Email" className="break-all text-zinc-900">{s.email}</TD>
+                      <TD data-label="Customer" className="min-[1101px]:whitespace-nowrap">
                         {s.customer ? (
                           <div>
                             <AdminLink
@@ -531,38 +531,35 @@ function SuppressionsPanel({
                         ) : (
                           <span className="text-ink-tertiary">No match</span>
                         )}
-                      </td>
-                      <td className="py-3 pr-4 whitespace-nowrap text-ink-secondary">
-                        {s.group_name || s.group_key || "Global"}
-                      </td>
-                      <td className="py-3 pr-4 whitespace-nowrap text-ink-secondary">
-                        {String(s.suppression_type || "").replace(/_/g, " ")}
-                      </td>
-                      <td className="py-3 pr-4 whitespace-nowrap">
-                        <Badge tone={s.status === "active" ? "alert" : "neutral"}>{s.status}</Badge>
-                      </td>
-                      <td
-                        className="py-3 pr-4 whitespace-nowrap text-ink-secondary"
+                      </TD>
+                      <TD data-label="Group" className="min-[1101px]:whitespace-nowrap text-ink-secondary">
+                        {s.group_name || plainWords(s.group_key) || "Global"}
+                      </TD>
+                      <TD data-label="Type" className="min-[1101px]:whitespace-nowrap text-ink-secondary">
+                        {plainWords(s.suppression_type)}
+                      </TD>
+                      <TD data-label="Status" className="min-[1101px]:whitespace-nowrap">
+                        <Badge tone={s.status === "active" ? "alert" : "neutral"}>{plainWords(s.status)}</Badge>
+                      </TD>
+                      <TD data-label="Blocked" className="min-[1101px]:whitespace-nowrap text-ink-secondary"
                         title={s.last_blocked_at ? `Last blocked ${formatDateTime(s.last_blocked_at)}` : undefined}
                       >
                         {s.blocked_count > 0 ? `${s.blocked_count} ${s.blocked_count === 1 ? "send" : "sends"}` : "—"}
-                      </td>
-                      <td className="py-3 pr-4 whitespace-nowrap text-ink-tertiary">{s.source || "-"}</td>
-                      <td className="py-3 pr-4 whitespace-nowrap text-ink-tertiary">
+                      </TD>
+                      <TD data-label="Source" className="min-[1101px]:whitespace-nowrap text-ink-tertiary">{plainWords(s.source) || "-"}</TD>
+                      <TD data-label="Since" className="min-[1101px]:whitespace-nowrap text-ink-tertiary">
                         {formatDateTime(s.suppressed_at || s.created_at)}
-                      </td>
-                      <td className="py-3 whitespace-nowrap">
+                      </TD>
+                      <TD className="min-[1101px]:whitespace-nowrap">
                         {s.status === "active" ? (
                           <Button variant="ghost" size="sm" onClick={() => onRelease(s.id)} disabled={busy}>
                             Release
                           </Button>
-                        ) : (
-                          <span className="text-ink-tertiary">Released</span>
-                        )}
-                      </td>
-                    </tr>
+                        ) : null}
+                      </TD>
+                    </TR>
                   ))}
-                </tbody>
+                </TBody>
               </Table>
           ) : (
             <div className="py-10 text-center text-14 text-ink-secondary">No suppressions match the current filters.</div>
@@ -573,99 +570,73 @@ function SuppressionsPanel({
   );
 }
 
+function FactRow({ label, children }) {
+  return (
+    <div className="flex items-center justify-between gap-3 py-2 text-14 text-ink-primary">
+      <span className="text-ink-secondary">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function GroupId({ value }) {
+  return <Badge tone={value ? "strong" : "alert"}>{value || "Missing"}</Badge>;
+}
+
 function DeliverabilityPanel({ data, read }) {
   // Nothing read means nothing to show: the red line above says it once, and no zero or "Missing" stands in for it.
   if (!data && read.error) return null;
   const { provider = {}, rates = {}, health = {}, status_counts: counts = {} } = data || {};
-  const configItems = [
-    ["Service unsubscribe group", provider.service_asm_group_id || "Missing", !!provider.service_asm_group_id],
-    ["Newsletter unsubscribe group", provider.newsletter_asm_group_id || "Missing", !!provider.newsletter_asm_group_id],
-  ];
+  const statuses = Object.entries(counts);
 
   return (
-    <div className="space-y-4">
-      <Card>
-        <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2">
-            <CardTitle>Deliverability</CardTitle>
-          </div>
-        </CardHeader>
-        <CardBody>
-          <ViewRows read={read} what="deliverability">
-            <div className="space-y-5">
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-                {[
-                  ["30d messages", health.total_messages || 0],
-                  ["Delivery", rateText(rates.delivery_rate)],
-                  ["Bounce", rateText(rates.bounce_rate)],
-                  ["Complaint", rateText(rates.complaint_rate)],
-                  ["Active suppressions", health.active_suppressions || 0],
-                ].map(([label, val]) => (
-                  <div key={label} className="rounded-sm border-hairline border-zinc-200 p-3">
-                    <div className="text-14 text-ink-secondary">{label}</div>
-                    <div className="mt-1 text-22 font-medium text-zinc-900">{val}</div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="space-y-3">
-                  <div className="text-14 text-ink-secondary">Provider Configuration</div>
-                  <div className="divide-y divide-zinc-100 rounded-sm border-hairline border-zinc-200">
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-14 text-ink-secondary">
-                      <span>SendGrid status lives in Settings &gt; Integrations.</span>
-                      <AdminLink href="/admin/settings?tab=integrations&category=messaging" className="font-medium text-[var(--waves-ocean)] underline">Open Integrations</AdminLink>
-                    </div>
-                    {configItems.map(([label, value, ok]) => (
-                      <div key={label} className="flex items-center justify-between gap-3 px-3 py-2">
-                        <span className="text-14 text-ink-secondary">{label}</span>
-                        <Badge tone={ok ? "strong" : "alert"}>{value}</Badge>
-                      </div>
-                    ))}
-                    <div className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-14 text-ink-secondary">Marketing from</span>
-                      <span className="text-14 text-zinc-900">{provider.from_email || "-"}</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-14 text-ink-secondary">Service from</span>
-                      <span className="text-14 text-zinc-900">{provider.service_from_email || "-"}</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-14 text-ink-secondary">Portal URL</span>
-                      <span className="text-14 text-zinc-900 truncate max-w-[320px]">{provider.public_portal_url || "-"}</span>
-                    </div>
-                  </div>
+    <ViewRows read={read} what="deliverability">
+      <div className="space-y-4">
+        <CompactStatSummary
+          ariaLabel="Deliverability"
+          items={[
+            { label: "Messages, 30 days", value: health.total_messages || 0 },
+            { label: "Delivery", value: rateText(rates.delivery_rate) },
+            { label: "Bounce", value: rateText(rates.bounce_rate) },
+            { label: "Complaint", value: rateText(rates.complaint_rate) },
+            { label: "Active suppressions", value: health.active_suppressions || 0 },
+          ]}
+        />
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <Card>
+            <CardHeader><CardTitle>Provider</CardTitle></CardHeader>
+            <CardBody className="divide-x-0 divide-y divide-solid divide-zinc-200">
+              <FactRow label="SendGrid status">
+                <AdminLink href="/admin/settings?tab=integrations&category=messaging" className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] underline">Open Integrations</AdminLink>
+              </FactRow>
+              <FactRow label="Service unsubscribe group"><GroupId value={provider.service_asm_group_id} /></FactRow>
+              <FactRow label="Newsletter unsubscribe group"><GroupId value={provider.newsletter_asm_group_id} /></FactRow>
+              <FactRow label="Marketing from"><span className="min-w-0 break-all text-right">{provider.from_email || "-"}</span></FactRow>
+              <FactRow label="Service from"><span className="min-w-0 break-all text-right">{provider.service_from_email || "-"}</span></FactRow>
+              <FactRow label="Portal address"><span className="min-w-0 break-all text-right">{provider.public_portal_url || "-"}</span></FactRow>
+            </CardBody>
+          </Card>
+          <Card>
+            <CardHeader><CardTitle>Statuses, 30 days</CardTitle></CardHeader>
+            <CardBody className="divide-x-0 divide-y divide-solid divide-zinc-200">
+              {statuses.map(([status, count]) => (
+                <div key={status} className="flex items-center justify-between gap-3 py-2 text-14 text-ink-primary">
+                  <Badge tone={statusTone(status)}>{statusWords(status)}</Badge>
+                  <span className="u-nums">{count}</span>
                 </div>
-
-                <div className="space-y-3">
-                  <div className="text-14 text-ink-secondary">Recent Status Counts</div>
-                  <div className="divide-y divide-zinc-100 rounded-sm border-hairline border-zinc-200">
-                    {Object.keys(counts).length ? Object.entries(counts).map(([status, count]) => (
-                      <div key={status} className="flex items-center justify-between gap-3 px-3 py-2">
-                        <Badge tone={statusTone(status)}>{statusWords(status)}</Badge>
-                        <span className="text-14 text-zinc-900">{count}</span>
-                      </div>
-                    )) : (
-                      <div className="px-3 py-8 text-center text-14 text-ink-secondary">No sends in the last 30 days.</div>
-                    )}
-                    <div className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-14 text-ink-secondary">Last email event</span>
-                      <span className="text-14 text-zinc-900">{formatDateTime(health.last_email_message_event)}</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-14 text-ink-secondary">Last provider webhook</span>
-                      <span className="text-14 text-zinc-900">{formatDateTime(health.last_provider_event)}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </ViewRows>
-        </CardBody>
-      </Card>
-    </div>
+              ))}
+              {statuses.length ? null : <p className="m-0 py-2 text-14 text-ink-secondary">No sends in the last 30 days.</p>}
+              <FactRow label="Last email event"><span>{formatDateTime(health.last_email_message_event)}</span></FactRow>
+              <FactRow label="Last provider webhook"><span>{formatDateTime(health.last_provider_event)}</span></FactRow>
+            </CardBody>
+          </Card>
+        </div>
+      </div>
+    </ViewRows>
   );
 }
+
+const VIEW_NAMES = { history: "Send history", issues: "Template issues", suppressions: "Suppressions", deliverability: "Deliverability" };
 
 // The view the address names: one of the four read-only lists, or the templates themselves.
 function EmailView({ active, views, templates, groups, busy, onOpenTemplate, suppressions, children }) {
@@ -673,9 +644,9 @@ function EmailView({ active, views, templates, groups, busy, onOpenTemplate, sup
   const read = views.open;
   return (
     <>
-      <ReadFailed read={read} what={active === "suppressions" ? "Suppressions load failed: " : ""} busy={busy} />
+      <ReadFailed read={read} what={VIEW_NAMES[active]} busy={busy} />
       {{
-        history: () => <SendHistoryPanel read={read} />,
+        history: () => <SendHistoryPanel read={read} templates={templates} />,
         issues: () => <TemplateIssuesPanel read={read} templates={templates} onOpenTemplate={onOpenTemplate} />,
         suppressions: () => <SuppressionsPanel groups={groups} read={read} busy={busy} {...suppressions} />,
         deliverability: () => <DeliverabilityPanel data={read.value} read={read} />,
@@ -777,11 +748,8 @@ function CreateTemplateCard({ value, busy, onChange, onCreate, onCancel }) {
 function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
   if (!settings) return null;
   return (
-    <div className="space-y-3 rounded-sm border-hairline border-zinc-200 p-3">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div>
-          <div className="text-14 text-ink-secondary">Template Settings</div>
-        </div>
+    <div className="space-y-3">
+      <div className="flex justify-end">
         <Button variant="primary" size="sm" onClick={onSave} disabled={busy}>
           Save settings
         </Button>
@@ -946,7 +914,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
         <div>
-          <label className="text-14 text-ink-secondary">Default CTA label</label>
+          <label className="text-14 text-ink-secondary">Default button label</label>
           <Input
             className="mt-1"
             value={settings.defaultCtaLabel}
@@ -954,7 +922,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
           />
         </div>
         <div>
-          <label className="text-14 text-ink-secondary">Default CTA URL variable</label>
+          <label className="text-14 text-ink-secondary">Default button link variable</label>
           <Input
             className="mt-1"
             value={settings.defaultCtaUrlVariable}
@@ -1019,7 +987,7 @@ function BlockEditor({ blocks, onChange, variables }) {
             variant="primary"
             onClick={() => onChange([...blocks, defaultBlock(type)])}
           >
-            {`Add ${type.replace("_", " ")}`}
+            {`Add ${blockWord(type).toLowerCase()}`}
           </Button>
         ))}
       </div>
@@ -1028,7 +996,7 @@ function BlockEditor({ blocks, onChange, variables }) {
           <CardBody className="p-3">
             <div className="flex flex-wrap items-center justify-between gap-x-3 mb-2">
               <div className="flex items-center gap-2">
-                <Badge tone="neutral">{block.type}</Badge>
+                <Badge tone="neutral">{blockWord(block.type)}</Badge>
                 <span className="whitespace-nowrap text-14 text-ink-tertiary">Block {index + 1}</span>
               </div>
               <div className="flex gap-1">
@@ -1090,11 +1058,10 @@ function BlockEditor({ blocks, onChange, variables }) {
                   onChange={(e) =>
                     updateBlock(index, { ...block, items: e.target.value.split("\n") })
                   }
-                  placeholder={"One check-list item per line."}
+                  aria-label="List items"
                 />
                 <p className="text-14 text-ink-tertiary">
-                  One item per line. Blank lines (and items whose variables resolve empty) are
-                  dropped from the sent email.
+                  One item per line. Empty items are left out of the email.
                 </p>
               </div>
             ) : block.type === "cta" ? (
@@ -1102,7 +1069,7 @@ function BlockEditor({ blocks, onChange, variables }) {
                 <Input
                   value={block.label || ""}
                   onChange={(e) => updateBlock(index, { ...block, label: e.target.value })}
-                  placeholder="CTA label"
+                  placeholder="Button label"
                 />
                 <Select
                   value={block.url_variable || ""}
@@ -1207,6 +1174,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const [detail, setDetail] = useState(null);
   // Which template the server has answered for. Until then the last copy shows, locked.
   const [detailRead, setDetailRead] = useState(null);
+  const [detailError, setDetailError] = useState(null);
   const [templateSettings, setTemplateSettings] = useState(null);
   const [suppressionFilter, setSuppressionFilter] = useState({ email: "", groupKey: "", status: "active" });
   const [suppressionForm, setSuppressionForm] = useState({
@@ -1237,7 +1205,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const loadGroups = useCallback(() => {
     return adminFetch("/admin/email-templates/preference-groups")
       .then((d) => setGroups(d.groups || []))
-      .catch((e) => setToast(`Preference groups failed: ${e.message}`));
+      .catch((e) => setToast(notDone("Suppression groups could not load", e.message)));
   }, []);
 
   const applyFixture = useCallback((fixture) => {
@@ -1263,6 +1231,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const loadDetail = useCallback((key, keep = {}) => {
     if (!key || key !== selectedKeyRef.current) return Promise.resolve(null);
     const seq = ++detailSequence.current;
+    setDetailError(null);
     const keepDetail = startLastList(lastDetailKey(key), { anyWidth: true });
     return adminFetch(`/admin/email-templates/${encodeURIComponent(key)}`)
       .then((d) => {
@@ -1272,9 +1241,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
         setDetailRead(key);
       })
       .catch((e) => {
-        if (seq === detailSequence.current && key === selectedKeyRef.current) {
-          setToast(`Template load failed: ${e.message}`);
-        }
+        if (seq === detailSequence.current && key === selectedKeyRef.current) setDetailError(e);
       });
   }, [showDetail]);
 
@@ -1309,10 +1276,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     () => detail?.versions?.find((v) => v.id === selectedVersionId) || null,
     [detail, selectedVersionId],
   );
-  const variables = useMemo(
-    () => asArray(detail?.template?.allowed_variables),
-    [detail],
-  );
+  const variables = useMemo(() => asArray(detail?.template?.allowed_variables), [detail]);
   const fixtures = useMemo(() => detail?.fixtures || [], [detail]);
   const selectedFixture = useMemo(
     () => fixtures.find((f) => f.id === selectedFixtureId) || null,
@@ -1323,6 +1287,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const detailWriteDisabled = busy || !detailMatchesSelected;
   const canEdit = Boolean(draft && selectedVersion?.status === "draft");
   const { leaveEdits, unsaved } = useUnsavedEmailEdits({ detail, versionId: selectedVersionId, draft, settings: templateSettings, ask });
+  const reloadDetail = () => leaveEdits(() => loadDetail(selectedKey));
   const openTemplate = (key, opened) => {
     const open = () => {
       setSelectedKey(key);
@@ -1340,7 +1305,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     try {
       return JSON.parse(payload || "{}");
     } catch {
-      throw new Error("Preview data must be valid JSON");
+      throw new Error("The sample values are not valid JSON.");
     }
   };
 
@@ -1374,7 +1339,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       setNewTemplateOpen(false);
       setToast("Template created");
     } catch (e) {
-      setToast(`Template create failed: ${e.message}`);
+      setToast(notDone("The template could not be created", e.message));
     } finally {
       setBusy(false);
     }
@@ -1393,7 +1358,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       }
       setToast("Draft created");
     } catch (e) {
-      setToast(`Draft failed: ${e.message}`);
+      setToast(notDone("The draft could not be created", e.message));
     } finally {
       setBusy(false);
     }
@@ -1421,7 +1386,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       await persistDraft();
       setToast("Draft saved");
     } catch (e) {
-      setToast(`Save failed: ${e.message}`);
+      setToast(notDone("The draft could not be saved", e.message));
     } finally {
       setBusy(false);
     }
@@ -1450,7 +1415,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
         setToast(`Missing data: ${d.missingPayload.join(", ")}`);
       }
     } catch (e) {
-      setToast(`Preview failed: ${e.message}`);
+      setToast(notDone("The preview could not be made", e.message));
     } finally {
       setBusy(false);
     }
@@ -1468,7 +1433,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       });
       setToast("Test sent");
     } catch (e) {
-      setToast(`Test failed: ${e.message}`);
+      setToast(notDone("The test email could not be sent", e.message));
     } finally {
       setBusy(false);
     }
@@ -1487,7 +1452,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       await loadDetail(selectedKey, { previewData: true, settings: true });
       setToast("Published");
     } catch (e) {
-      setToast(`Publish failed: ${e.message}`);
+      setToast(notDone("The template could not be published", e.message));
     } finally {
       setBusy(false);
     }
@@ -1526,7 +1491,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       await loadDetail(selectedKey, { draft: true, previewData: true });
       setToast("Template settings saved");
     } catch (e) {
-      setToast(`Settings save failed: ${e.message}`);
+      setToast(notDone("The settings could not be saved", e.message));
     } finally {
       setBusy(false);
     }
@@ -1558,7 +1523,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       );
       setToast(`${updated.name || template?.name || key} ${nextStatus === "active" ? "enabled" : "paused"}`);
     } catch (e) {
-      setToast(`Template toggle failed: ${e.message}`);
+      setToast(notDone(`The template could not be turned ${nextActive ? "on" : "off"}`, e.message));
     } finally {
       setBusy(false);
     }
@@ -1581,8 +1546,8 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       setToast("Email template deleted");
     } catch (e) {
       setToast(e.status === 409 && e.body?.automations?.length
-        ? `In use by automation(s): ${e.body.automations.join(", ")}. Delete those first.`
-        : `Template delete failed: ${e.message}`);
+        ? `In use by these automations: ${e.body.automations.join(", ")}. Delete those first.`
+        : notDone("The template could not be deleted", e.message));
     } finally {
       setBusy(false);
     }
@@ -1605,7 +1570,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       await views.suppressions.reread();
       setToast("Suppression added");
     } catch (e) {
-      setToast(`Suppression failed: ${e.message}`);
+      setToast(notDone("The suppression could not be added", e.message));
     } finally {
       setBusy(false);
     }
@@ -1622,7 +1587,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       await views.suppressions.reread();
       setToast("Suppression released");
     } catch (e) {
-      setToast(`Release failed: ${e.message}`);
+      setToast(notDone("The suppression could not be released", e.message));
     } finally {
       setBusy(false);
     }
@@ -1651,9 +1616,9 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       });
       await loadDetail(selectedKey, { draft: true, previewData: true, settings: true });
       if (selectedKey === selectedKeyRef.current) applyFixture(d.fixture);
-      setToast("Preview fixture created");
+      setToast("Sample created");
     } catch (e) {
-      setToast(`Fixture create failed: ${e.message}`);
+      setToast(notDone("The sample could not be created", e.message));
     } finally {
       setBusy(false);
     }
@@ -1673,9 +1638,9 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
         }),
       });
       await loadDetail(selectedKey, { draft: true, previewData: true, settings: true });
-      setToast("Preview fixture saved");
+      setToast("Sample saved");
     } catch (e) {
-      setToast(`Fixture save failed: ${e.message}`);
+      setToast(notDone("The sample could not be saved", e.message));
     } finally {
       setBusy(false);
     }
@@ -1690,9 +1655,9 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
         method: "POST",
       });
       await loadDetail(selectedKey, { draft: true, previewData: true, settings: true });
-      setToast("Default preview fixture updated");
+      setToast("Default sample changed");
     } catch (e) {
-      setToast(`Default fixture failed: ${e.message}`);
+      setToast(notDone("The default sample could not be changed", e.message));
     } finally {
       setBusy(false);
     }
@@ -1706,9 +1671,9 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     try {
       await adminFetch(`/admin/email-templates/fixtures/${selectedFixtureId}`, { method: "DELETE" });
       await loadDetail(selectedKey, { draft: true, settings: true });
-      setToast("Preview fixture deleted");
+      setToast("Sample deleted");
     } catch (e) {
-      setToast(`Fixture delete failed: ${e.message}`);
+      setToast(notDone("The sample could not be deleted", e.message));
     } finally {
       setBusy(false);
     }
@@ -1719,7 +1684,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     <AdminCommandHeader swipe {...navigation}
       onSectionChange={(key) => leaveEdits(() => navigation.onSectionChange(key))}
       onSecondaryChange={(key) => (isEmailView(key) ? navigation.onSecondaryChange(key) : leaveEdits(() => navigation.onSecondaryChange(key)))}
-      action={{ key: "new-template", label: "Template", "aria-label": "New Template", icon: Plus, onClick: () => { showTemplates(); setNewTemplateOpen(true); } }} />
+      action={{ key: "new-template", label: "Template", "aria-label": "New template", icon: Plus, onClick: () => { showTemplates(); setNewTemplateOpen(true); } }} />
   );
 
   return (
@@ -1729,7 +1694,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       {dialog}
 
       {toast && <ActionFeedback error={TOAST_ERROR.test(toast)}>{toast}</ActionFeedback>}
-      <ReadFailed read={templatesRead} what="Load failed: " busy={busy} />
+      <ReadFailed read={templatesRead} what="Email templates" busy={busy} />
 
       <EmailView
         active={activeView}
@@ -1783,7 +1748,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
               canEdit={canEdit}
               busy={busy || !templatesRead.known}
               disabled={detailWriteDisabled}
-              onReload={() => leaveEdits(() => loadDetail(selectedKey))}
+              onReload={reloadDetail}
               onNewDraft={createDraft}
               onPreview={renderPreview}
               onSave={saveDraft}
@@ -1792,6 +1757,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
             />
           </CardHeader>
           <CardBody>
+            <ReadFailed read={{ error: detailError, reread: reloadDetail }} what="The template" busy={busy} />
             <HoldUntilFresh held={Boolean(detail) && !detailMatchesSelected}><EmailTemplateTabs
               tab={editorTab}
               onTab={setEditorTab}

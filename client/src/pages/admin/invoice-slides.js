@@ -36,7 +36,7 @@ function paidWords(buckets) {
 // A week or month in which nothing was paid has no point.
 function daysToPay(feed) {
   const buckets = feed.buckets.filter((b) => b.paid > 0);
-  if (!buckets.length) return { say: "No invoices paid yet" };
+  if (!buckets.length) return { say: "No sent invoices were paid in this time" };
   return {
     say: paidWords(buckets), unfinished: feed.unfinished && buckets.at(-1) === feed.buckets.at(-1),
     line: buckets.map((b) => ({ ...timeOf(b, feed), amount: b.days, value: `${daysText(b.days)}, ${b.paid} paid`, text: `${Math.round(b.days)}` })),

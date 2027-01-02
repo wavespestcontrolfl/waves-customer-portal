@@ -99,14 +99,11 @@ import CheckDepositsSection from "../../components/admin/CheckDepositsSection";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import {
-  Banknote,
   FileText,
-  ListChecks,
   Loader2,
   Plus,
   Sparkles,
   Trash2,
-  Upload,
 } from "lucide-react";
 import { formatPhone } from "../../lib/formatPhone";
 import { fmtMoney } from "../../lib/money";
@@ -276,11 +273,12 @@ function invoicePayerActions(inv, canCollect, isAdminUser, cardOnFile) {
 }
 
 // What a technician who handles billing may do with a customer's invoice (server/services/tech-invoices.js): send it, take cash or a
-// check, edit or void it. One a third party pays, held for the office, or of a customer with no visit on their route, is only read.
-function technicianInvoiceActions(can, { review_hold: reviewHold, read_only: noVisit }) {
+// check, use account credit, set up a payment plan, make it a prepaid year, edit or void it. One a third party pays, held for the office, or of a customer with no visit on their route, is only read.
+function technicianInvoiceActions(can, { review_hold: reviewHold, read_only: noVisit, active_payment_plan: plan }) {
   const { payerBilled, chemicalReviewHold } = can;
   if (payerBilled || chemicalReviewHold || reviewHold || noVisit) return { payerBilled, chemicalReviewHold, readOnly: true };
-  return { ...can, copyPayLink: false, chargeCard: false, chargeSavedCard: false, tapToPay: false, applyCredit: false, paymentPlan: false };
+  const sending = plan ? { sendAllowed: false, canSendInitial: false, canResend: false } : {}; // A message asks for the whole bill.
+  return { ...can, ...sending, copyPayLink: false, chargeCard: false, chargeSavedCard: false, tapToPay: false };
 }
 
 function annualPrepayInvoiceLabel(inv = {}) {
@@ -301,7 +299,7 @@ function TapButton({ className, ...rest }) {
   return <Button onClickCapture={focusOnTap} className={cn("min-w-11", className)} {...rest} />;
 }
 // A note. With `max` it stops there and says so.
-function NoteField({ label = "Note (optional)", value, onChange, max, rows = 2, disabled }) {
+function NoteField({ label = "Note", value, onChange, max, rows = 2, disabled }) {
   return (
     <Field label={label} help={value.length >= max && `${max} characters is the limit.`} className="min-w-0">
       <Textarea
@@ -1133,7 +1131,6 @@ function invoiceHeaderActions({ office, tab, builderPending, builderDirty, confi
   if (tab === "create") {
     return [{
       label: "Invoice list",
-      icon: ListChecks,
       variant: "ghost",
       disabled: builderPending,
       onClick: async () => {
@@ -1144,7 +1141,7 @@ function invoiceHeaderActions({ office, tab, builderPending, builderDirty, confi
     }];
   }
   const actions = [{ label: "Invoice", icon: Plus, disabled: builderPending, onClick: () => { if (!builderPending) openNew(); } }];
-  return office ? [...actions, { label: "Record check", icon: Banknote, onClick: openCheckModal }] : actions;
+  return office ? [...actions, { label: "Record check", onClick: openCheckModal }] : actions;
 }
 
 const invoiceFormTitle = (editInvoice) =>
@@ -3345,7 +3342,7 @@ function SendInvoiceModal({
 
             {ccOffered && (
               <div style={{ marginTop: 12 }}>
-                <Field label="CC this time (optional)" className="min-w-0">
+                <Field label="CC this time" className="min-w-0">
                   <Input
                     id={`invoice-cc-email-${invoice.id}`}
                     name="invoice_cc_email"
@@ -3594,7 +3591,7 @@ function SendReceiptModal({
         )}
         <div>
           <SwitchRow label="Email" detail={recipientsLoading ? "Loading" : receiptEmail ? `${receiptEmail} · ${contactRoleLabel(receiptEmailRole)}` : "No email on file"} checked={emailOn} disabled={sending || !emailReady} onChange={setSendEmail}>
-            {emailOn && <NoteField label="Note in the email (optional)" value={memo} onChange={setMemo} max={400} rows={3} disabled={sending} />}
+            {emailOn && <NoteField label="Note in the email" value={memo} onChange={setMemo} max={400} rows={3} disabled={sending} />}
           </SwitchRow>
           <SwitchRow label="Text" detail={recipientsLoading ? "Loading" : receiptPhone ? formatPhone(receiptPhone) : "No phone on file"} checked={sendSms && hasPhone} disabled={sending || !hasPhone || recipientsLoading} onChange={setSendSms} />
         </div>
@@ -3653,6 +3650,7 @@ function ApplyCreditModal({
     reportError(message);
   };
   const [loading, setLoading] = useState(true);
+  const office = useIsStaffAdmin();
   const [ctx, setCtx] = useState(null);
   const [readError, setReadError] = useState("");
   const [readAttempt, setReadAttempt] = useState(0);
@@ -3665,9 +3663,10 @@ function ApplyCreditModal({
     setReadError("");
     (async () => {
       try {
-        const data = await adminFetch(
-          `/admin/invoices/${invoice.id}/credit-context`,
-        );
+        // A technician reads the balance as on the customer's Billing tab; the bill says what is owed.
+        const data = office
+          ? await adminFetch(`/admin/invoices/${invoice.id}/credit-context`)
+          : { ...await adminFetch(`/admin/customers/${invoice.customer_id}/credits?only=balance`), amount_due: invoiceStillOwed(invoice) };
         if (!alive) return;
         setCtx(data);
       } catch (err) {
@@ -3679,15 +3678,14 @@ function ApplyCreditModal({
     return () => {
       alive = false;
     };
-  }, [invoice.id, readAttempt]);
+  }, [invoice, office, readAttempt]);
   const balance = Number(ctx?.balance || 0);
   const amountDue = Number(ctx?.amount_due || 0);
   const canCover = amountDue > 0 && balance + 0.005 >= amountDue;
   const shortfall = Math.max(0, amountDue - balance);
   const canApply = !loading && !readError && !saving && canCover;
   const handleApply = async () => {
-    if (savingRef.current) return;
-    if (!canApply) return;
+    if (savingRef.current || !canApply) return;
     savingRef.current = true;
     setActionError("");
     setSaving(true);
@@ -3698,6 +3696,7 @@ function ApplyCreditModal({
           method: "POST",
           body: JSON.stringify({
             waiveSetupFee,
+            customerId: invoice.customer_id, amountDue, // a technician's is held to what this box showed
             note: note.trim() || undefined,
           }),
         },
@@ -3718,9 +3717,7 @@ function ApplyCreditModal({
         <DialogTitle>Apply account credit</DialogTitle>
         {actionError && <ActionFeedback error>{actionError}</ActionFeedback>}
         <div
-          style={{
-            marginBottom: 20,
-          }}
+          style={{ marginBottom: 20 }}
           className="text-ui-body text-ink-secondary"
         >
           Invoice #{invoice.invoice_number} · {invoice.first_name}{" "}
@@ -3794,12 +3791,12 @@ function ApplyCreditModal({
                 {balance <= 0
                   ? "This customer has no account credit. "
                   : `Available credit (${fmtMoney(balance)}) doesn't cover the ${fmtMoney(amountDue)} due, ${fmtMoney(shortfall)} short. `}
-                Credit must cover the whole invoice. Add credit on the
-                customer's profile or lower the invoice, then try again.
+                Credit must cover the whole invoice.
+                <OfficeOnly>{" Add credit on the customer's profile or lower the invoice, then try again."}</OfficeOnly>
               </div>
             ) : (
               <>
-                <SwitchRow label="Record the setup fee as waived" checked={waiveSetupFee} disabled={saving} onChange={setWaiveSetupFee} />
+                <OfficeOnly><SwitchRow label="Record the setup fee as waived" checked={waiveSetupFee} disabled={saving} onChange={setWaiveSetupFee} /></OfficeOnly>
 
                 <NoteField value={note} onChange={setNote} disabled={saving} />
 
@@ -3914,9 +3911,7 @@ function RecordPaymentModal({
           ? "Venmo transaction ID"
           : method === "paypal"
             ? "PayPal transaction ID"
-            : method === "other"
-              ? "Reference"
-              : "Reference (optional)";
+            : "Reference";
   const referencePlaceholder =
     method === "check"
       ? "e.g. 1042"
@@ -4205,6 +4200,12 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
   );
 }
 
+// By whether the office is asking: a technician's year always names its service.
+// The server says of a technician's copy whether this year can be undone by them.
+const canRemoveYear = (office, year) => Boolean(year && (office || year.removable));
+const COVERAGE_PROBLEM = { true: "Enter 1 to 24 visits for this service, or clear the service name.", false: "Enter the service and 1 to 24 visits." };
+const COVERED_SERVICE_LABEL = { true: "Service name on the schedule (optional)", false: "Service name on the schedule" };
+
 // Cadence → default visit count, mirroring the Customer 360 annual-prepay form
 // (and the server's coverageCadence normalization). Picking a cadence presets
 // the visit count; the operator can still override it.
@@ -4391,6 +4392,7 @@ function AnnualPrepayModal({
     const preset = ANNUAL_PREPAY_CADENCE_VISITS[value];
     if (preset) setVisitCount(preset);
   };
+  const office = useIsStaffAdmin();
   const trimmedService = serviceType.trim();
   const parsedVisits = parseInt(visitCount, 10);
   const coverageVisitsValid =
@@ -4398,7 +4400,7 @@ function AnnualPrepayModal({
   // A service type with no valid visit count is incomplete coverage: the server
   // would store the service type but skip stamping (which needs both), leaving
   // an invoice that still re-bills its visits. Block the save in that state.
-  const coverageInvalid = trimmedService !== "" && !coverageVisitsValid;
+  const coverageInvalid = trimmedService ? !coverageVisitsValid : ![office, existing, loading, readError].some(Boolean);
   const handleSave = async () => {
     if (loading || readError) return;
     if (savingRef.current) return;
@@ -4410,7 +4412,7 @@ function AnnualPrepayModal({
       await sendWithNoticedAmountConfirm((ack) => adminFetch(`/admin/invoices/${invoice.id}/annual-prepay`, {
         method: "POST",
         body: JSON.stringify({
-          ...ack,
+          ...ack, customerId: invoice.customer_id, // a technician's is held to the customer this box showed
           termStart: start || undefined,
           months: Number(months) || undefined,
           planLabel: planLabel.trim() || undefined,
@@ -4455,7 +4457,7 @@ function AnnualPrepayModal({
     setRemoving(true);
     try {
       await adminFetch(`/admin/invoices/${invoice.id}/annual-prepay`, {
-        method: "DELETE",
+        method: "DELETE", body: JSON.stringify({ customerId: invoice.customer_id, termStart: start }), // a technician's is held to the year this box showed
       });
       onSaved("Annual prepay removed");
     } catch (err) {
@@ -4465,13 +4467,13 @@ function AnnualPrepayModal({
       setRemoving(false);
     }
   };
-  const locked = loading || !!readError || saving || removing;
+  const moving = saving || removing;
+  const busy = [loading, readError, moving].some(Boolean);
+  // A technician makes the bill a prepaid year as it is, or undoes that. Only the office changes one.
+  const mayChange = office || !existing;
+  const locked = busy || !mayChange;
   return (
-    <Dialog
-      open={true}
-      layer={400}
-      onClose={saving || removing ? undefined : onClose}
-    >
+    <Dialog open={true} layer={400} onClose={moving ? undefined : onClose}>
       {confirmDialog}
       <DialogBody className="space-y-4 text-ui-body text-zinc-900">
         <DialogTitle>
@@ -4515,7 +4517,7 @@ function AnnualPrepayModal({
             disabled={locked}
           />
         </Field>
-        <Field label={<>Service name on the schedule (optional)</>} className="min-w-0">
+        <Field label={COVERED_SERVICE_LABEL[office]} className="min-w-0">
           <Input
             value={serviceType}
             onChange={(e) => setServiceType(e.target.value.slice(0, 100))}
@@ -4572,7 +4574,7 @@ function AnnualPrepayModal({
             }}
             className="text-ui-body text-alert-fg"
           >
-            Enter 1 to 24 visits for this service, or clear the service name.
+            {COVERAGE_PROBLEM[office]}
           </div>
         )}
         <Field label={<>Plan label</>} className="min-w-0">
@@ -4589,22 +4591,22 @@ function AnnualPrepayModal({
             step="0.01"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
-            disabled={locked}
+            disabled={locked || !office}
           />
         </Field>
-        {existing && (
-          <TapButton onClick={handleRemove} disabled={locked} variant="ghost" className="w-full">
+        {canRemoveYear(office, existing) && (
+          <TapButton onClick={handleRemove} disabled={busy} variant="ghost" className="w-full">
             {removing ? "Removing…" : "Remove annual prepay"}
           </TapButton>
         )}
       </DialogBody>
       <DialogFooter>
-        <TapButton onClick={onClose} disabled={saving || removing} variant="ghost">
+        <TapButton onClick={onClose} disabled={moving} variant="ghost">
           Cancel
         </TapButton>
-        <TapButton onClick={handleSave} loading={saving} disabled={locked || coverageInvalid}>
+        {mayChange && <TapButton onClick={handleSave} loading={saving} disabled={busy || coverageInvalid}>
           {existing ? "Update" : "Mark prepaid"}
-        </TapButton>
+        </TapButton>}
       </DialogFooter>
     </Dialog>
   );
@@ -4688,7 +4690,7 @@ function PaymentPlanModal({
   const amount = Number(paymentAmount);
   const validAmount =
     Number.isFinite(amount) &&
-    amount > 0 &&
+    Math.round(amount * 100) > 0 &&
     Math.round(amount * 100) <= Math.round(owed * 100);
   const dateProblem = planDateProblem({ today: startDate, planStartDate, nextPaymentDate });
   const createDisabled =
@@ -4703,7 +4705,7 @@ function PaymentPlanModal({
       const res = await adminFetch(`/admin/invoices/${invoice.id}/payment-plan`, {
         method: "POST",
         body: JSON.stringify({
-          totalBalance: owed,
+          customerId: invoice.customer_id, totalBalance: owed,
           paymentAmount: amount,
           paymentFrequency,
           planStartDate,
@@ -7296,9 +7298,8 @@ function CreateInvoice({
               onClick={() => attachmentInputRef.current?.click()}
               aria-describedby={queuedAttachmentStatusId}
               disabled={builderBusy || !canAddQueuedAttachments}
-              className="w-full gap-2 md:w-auto"
+              className="w-full md:w-auto"
             >
-              <Upload size={18} strokeWidth={1.8} />
               Add files
             </TapButton>
             {queuedAttachments.length > 0 && (
@@ -7390,7 +7391,7 @@ function CreateInvoice({
                 size={38}
               />
             </>}>
-              <Field className="min-w-0" label="Notes (optional)">
+              <Field className="min-w-0" label="Notes">
                 <Textarea
                   data-own-mic="true"
                   value={notes}
@@ -7425,7 +7426,7 @@ function CreateInvoice({
                   size={38}
                 />
               </>}>
-                <Field className="min-w-0" label="Message in the email only (optional)">
+                <Field className="min-w-0" label="Message in the email only">
                   <Textarea
                     data-own-mic="true"
                     value={emailMessage}
@@ -7858,7 +7859,7 @@ export function combinedReminderControls(customerSchedule) {
 const FOLLOWUP_STATUS_WORDS = { paused: "Paused", stopped: "Stopped", completed: "Finished", autopay_hold: "Waiting on autopay" };
 // A reason the system stored as a code reads as words; one the office typed stays as typed.
 const reminderReason = (reason) => (/^[a-z]+(_[a-z]+)+(:\S+)?$/.test(reason) ? reason.replace(/:.*/, "").replaceAll("_", " ") : reason);
-const ASK_REASON = { input: "Reason (optional)", optional: true };
+const ASK_REASON = { input: "Reason", optional: true };
 // The panel's buttons by state. Stopping reminders, and sending one now, is the office's.
 const RESUME_CONTROLS = [
   { control: "resume", label: "Resume", message: "Resume the reminders for this invoice? One that is due goes out on the next run." },

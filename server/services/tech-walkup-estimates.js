@@ -986,6 +986,7 @@ function buildScopedEditSourcePayload({ intake, estimate, estData, block, editVe
     ...require('../config/feature-gates').lawnV2FeatureFlags(),
     priceRaiseAvailable,
     sealSpotPrice: require('./pricing-engine/seal-spot-price').savedSealSpotPrice(estimate),
+    birdBoxRates: require('./pricing-engine/bird-box-prices').savedBirdBoxRates(estimate),
     billByInvoice: false,
     satelliteUrl: estimate.satellite_url || null,
     inputs,

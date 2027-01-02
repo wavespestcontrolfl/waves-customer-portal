@@ -93,7 +93,7 @@ describe('DispatchPageV2 offline day-view fallback', () => {
     expect(screen.queryByTestId('week-grid')).not.toBeInTheDocument();
     // It cannot be booked on, and does not know the day's numbers.
     expect(screen.getByTestId('day-grid').dataset.books).toBe('false');
-    expect(screen.queryByRole('button', { name: 'Block Time' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Block' })).toBeNull();
     expect(screen.queryByText(/revenue/)).toBeNull();
     // A view picked after that stays when the next read finds the same copy.
     fireEvent.click(screen.getByRole('button', { name: 'Week' }));
@@ -128,7 +128,7 @@ describe('DispatchPageV2 offline day-view fallback', () => {
     );
 
     expect(await screen.findByTestId('week-grid')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Block Time' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Block' })).toBeInTheDocument();
 
     offline = true;
     window.dispatchEvent(new Event('online'));

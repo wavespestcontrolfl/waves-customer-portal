@@ -149,16 +149,16 @@ describe("Email workspace feedback and request ownership", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Spam Hold (1)" }));
     // The open email came from Inbox, so it closes and never joins the held rows.
     expect(await screen.findByRole("button", { name: /^Open email:.*Held by mistake/ })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Spam Hold" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Spam Hold" })).toBeInTheDocument();
     expect(screen.queryByText(a.subject)).not.toBeInTheDocument();
     expect(new URLSearchParams(window.location.search).get("id")).toBeNull();
     // An email opened here stays here.
     overrides.set("/api/admin/email/message/held", () => response(held));
     await open(held);
-    expect(screen.getByRole("heading", { name: "Spam Hold" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Spam Hold" })).toBeInTheDocument();
     // A linked email opens in Inbox.
     visit(b.id);
-    expect(await screen.findByRole("heading", { name: "Inbox" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Email inbox" })).toBeInTheDocument();
   });
 
   it("flags an important email in the list, and changes the mark from the open email", async () => {

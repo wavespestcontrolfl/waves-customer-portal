@@ -20,7 +20,7 @@ const constants = require('../services/pricing-engine/constants');
 
 // Taken off the list by the owner, 2026-12-27 and 2026-12-28.
 const REMOVED = [
-  'lawn_care_one_time', 'area_addon_bed_pre_emergent', 'area_addon_lawn_insect_spot', 'area_addon_lawn_insect_preventive',
+  'lawn_care_one_time', 'area_addon_lawn_insect_spot', 'area_addon_lawn_insect_preventive',
   'area_addon_hardscape_weed', 'area_addon_fire_ant_yard', 'fire_ant', 'tick_control',
   'honey_bee_removal', 'termite_monitoring', 'vehicle_roach_addon', 'new_customer_inspection',
   'pest_inspection', 'pest_initial_cleanout', 'rodent_general_one_time', 'area_addon_web_sweep',
@@ -41,7 +41,19 @@ describe('RETIRED_SALE_SERVICE_KEYS', () => {
       'dethatching',
       ...REMOVED,
       'lawn_care_recurring',
+      'area_addon_bed_pre_emergent',
+      'bed_weed_control',
     ]);
+  });
+
+  test('bed weed control is off sale until its switch is on', () => {
+    process.env.GATE_BED_WEEDS = 'true';
+    try {
+      expect(retiredSaleServiceKeys().has('area_addon_bed_pre_emergent')).toBe(false);
+      expect(retiredSaleKeyForLabel('One-Time Bed Weed Control')).toBeNull();
+    } finally { delete process.env.GATE_BED_WEEDS; }
+    expect(retiredSaleServiceKeys().has('area_addon_bed_pre_emergent')).toBe(true);
+    for (const name of ['One-Time Bed Weed Control Service', 'Bed Pre-Emergent Weed Control']) expect(retiredSaleKeyForLabel(name)).toBe('area_addon_bed_pre_emergent');
   });
 
   test('honors LAWN_TIERS.standard.hidden reactivation for lawn_care_recurring while keeping 4x and german_roach_initial retired', () => {
@@ -230,7 +242,8 @@ describe('client mirror of the label matcher (codex r30)', () => {
   test('the client mirror lists the same retired catalog keys, and knows the removed ones by the same names', () => {
     const source = require('fs').readFileSync(require('path').join(__dirname, '../../client/src/constants/retiredSaleLabels.js'), 'utf8');
     const client = new Function(`${source.replace(/^export /gm, '')}; return { RETIRED_SALE_SERVICE_KEYS, retiredSaleKeyForLabel };`)();
-    expect(new Set(client.RETIRED_SALE_SERVICE_KEYS)).toEqual(RETIRED_SALE_SERVICE_KEYS);
+    // Bed weeds follow a server switch, and the server leaves them out of the lists the client reads.
+    expect(new Set([...client.RETIRED_SALE_SERVICE_KEYS, 'area_addon_bed_pre_emergent', 'bed_weed_control'])).toEqual(RETIRED_SALE_SERVICE_KEYS);
     expect(['Fire Ant Treatment Service', 'Rodent Inspection Service'].map(client.retiredSaleKeyForLabel)).toEqual(['fire_ant', null]);
   });
 

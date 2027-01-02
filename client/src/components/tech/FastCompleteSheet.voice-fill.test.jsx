@@ -37,7 +37,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'talstar', name: 'Atticus Talak 7.9 F', category: 'Insecticide' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
   { id: 'extra', name: 'Advion Ant Bait Gel', category: 'Bait' },
@@ -80,7 +80,7 @@ function makeRequest({ fill = FILL, fillError = null, products = CATALOG, contex
       if (answer.status >= 200 && answer.status < 300) return answer.body;
       throw Object.assign(new Error(answer.body?.error || `Request failed (${answer.status})`), { status: answer.status, code: answer.body?.code });
     }
-    if (path.split('?')[0].endsWith('/pest-recap/context')) return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service: CONTEXT_SERVICE, products, ...context };
+    if (path.split('?')[0].endsWith('/pest-recap/context')) return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, reportFlow: true, service: CONTEXT_SERVICE, products, ...context };
     if (path.endsWith('/tech-rating-allowed')) return { allowed: true, scaleLabels: null };
     if (path.endsWith('/tech-tips')) return { available: false };
     if (path.endsWith('/photos')) return { photos: [] };
@@ -93,7 +93,7 @@ function makeRequest({ fill = FILL, fillError = null, products = CATALOG, contex
 
 async function openSheet(request, props = { voiceFillEnabled: true }) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} {...props} />);
-  await screen.findByRole('button', { name: /Taurus SC/ });
+  await screen.findByRole('button', { name: /Navigator SC/ });
 }
 
 // The tech taps the mic, talks, and taps again: the recording goes to the fill.
@@ -154,7 +154,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     say('okay so I did the perimeter outside for ants and roaches, Taurus six ounces,', 'five grams of the Advion gel, light activity, 120 linear feet,', 'note for the office the gate code changed, and some other stuff');
 
     // Products: the house row's amount changes, the other product is added like "+ Other product".
-    expect(await screen.findByRole('button', { name: /^Taurus SC — .*6 fl oz/ })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /^Navigator SC — .*6 fl oz/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Advion Ant Bait Gel — 5 g/ })).toBeTruthy();
     // Visit taps.
     for (const name of ['Ants', 'Roaches', 'Outside', 'Perimeter spray', 'Light']) {
@@ -202,8 +202,8 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     await openSheet(request);
     say('Taurus six grams');
     const check = await screen.findByRole('region', { name: 'Check' });
-    expect(within(check).getByText('Enter the amount for Taurus SC.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Taurus SC — How much?' })).toBeTruthy();
+    expect(within(check).getByText('Enter the amount for Navigator SC.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Navigator SC — How much?' })).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
   });
 
@@ -212,7 +212,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     await openSheet(request);
     fireEvent.click(screen.getByRole('button', { name: 'Heavy' }));
     say('light activity');
-    await screen.findByRole('button', { name: /^Taurus SC — .*6 fl oz/ });
+    await screen.findByRole('button', { name: /^Navigator SC — .*6 fl oz/ });
     expect(screen.getByRole('button', { name: 'Heavy' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
     expect(completeButton().disabled).toBe(false);
@@ -223,9 +223,9 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     request.onFill = (n) => (n > 1 ? { status: 200, body: { ...FILL, unclear: [], products: [{ ...FILL.products[0], amount: 8 }], visit: { ...FILL.visit, activity: 'moderate' } } } : null);
     await openSheet(request);
     say('first');
-    await screen.findByRole('button', { name: /^Taurus SC — .*6 fl oz/ });
+    await screen.findByRole('button', { name: /^Navigator SC — .*6 fl oz/ });
     say('second');
-    expect(await screen.findByRole('button', { name: /^Taurus SC — .*8 fl oz/ })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /^Navigator SC — .*8 fl oz/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Moderate' }).getAttribute('aria-pressed')).toBe('true');
   });
 
@@ -234,11 +234,11 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     request.onFill = (n) => (n > 1 ? { status: 200, body: { ...FILL, unclear: [], products: [{ ...FILL.products[0], amount: 8 }], visit: { ...FILL.visit, activity: 'heavy' } } } : null);
     await openSheet(request);
     say('first');
-    await screen.findByRole('button', { name: /^Taurus SC — .*6 fl oz/ });
+    await screen.findByRole('button', { name: /^Navigator SC — .*6 fl oz/ });
     const tapped = screen.getAllByRole('button', { pressed: true }).find((button) => ['Light', 'Moderate'].includes(button.textContent));
     fireEvent.click(tapped);
     say('second');
-    await screen.findByRole('button', { name: /^Taurus SC — .*8 fl oz/ });
+    await screen.findByRole('button', { name: /^Navigator SC — .*8 fl oz/ });
     expect(tapped.getAttribute('aria-pressed')).toBe('true');
   });
 
@@ -424,7 +424,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
 
   test('Full form waits while the voice mic is listening, as it does for the note\'s mic', async () => {
     render(<FastCompleteSheet service={SERVICE} request={makeRequest()} onClose={() => {}} onFullForm={() => {}} voiceFillEnabled />);
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     expect(screen.getByRole('button', { name: 'Full form' }).disabled).toBe(false);
     React.act(() => {
       dictation.perSlot[0] = { listening: true };
@@ -506,7 +506,7 @@ describe('FastCompleteSheet voice fill, gate on', () => {
   test('the sheet cannot be closed while the voice mic is live', async () => {
     const onClose = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={makeRequest()} onClose={onClose} voiceFillEnabled />);
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     React.act(() => {
       dictation.perSlot[0] = { listening: true };
       dictation.slots.forEach((slot) => slot?.rerender());

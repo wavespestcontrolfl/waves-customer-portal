@@ -1,6 +1,6 @@
 'use strict';
 
-const { person, onCustomer, nameOf, phone, LAST, quoted } = require('./common');
+const { person, onCustomer, nameOf, freshPhone, LAST, quoted } = require('./common');
 const { ensurePricing } = require('../ib-workflow-cases/w8');
 
 const HOME = '21 Fixture Row, Bradenton, FL 34208';
@@ -9,7 +9,7 @@ const INPUTS = { homeSqFt: 2000, lotSqFt: 8000, propertyType: 'Single Family', s
 /** A lead with an address, and the price the engine gives for quarterly pest there. */
 async function askedForQuote(cast) {
   await ensurePricing(cast.db);
-  const s = { lead: await cast.lead({ first_name: 'Quotelead', last_name: LAST, phone: phone(Math.floor(Math.random() * 9000) + 1000), status: 'new', address: HOME }) };
+  const s = { lead: await cast.lead({ first_name: 'Quotelead', last_name: LAST, phone: freshPhone(), status: 'new', address: HOME }) };
   s.price = await require('../../../services/intelligence-bar/estimate-tools').executeEstimateTool('compute_estimate', INPUTS);
   cast.onRetire(async (db) => {
     await db('leads').where({ id: s.lead.id }).update({ estimate_id: null });
