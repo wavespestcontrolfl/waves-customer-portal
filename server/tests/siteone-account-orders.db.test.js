@@ -55,7 +55,13 @@ const SKIP = !process.env.DATABASE_URL;
   }
   const requestsFor = (productId) => mockTrx('product_restock_requests').where({ product_id: productId }).orderBy('created_at').select('id', 'status', 'source', 'requested_quantity', 'unit', 'metadata');
 
-  beforeAll(() => { database = knex({ client: 'pg', connection: process.env.DATABASE_URL }); });
+  // The day stands still: a look started on this fixed day and ended on the real one took longer than its column holds, from
+  // February 2, 2027.
+  beforeAll(() => {
+    jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] });
+    database = knex({ client: 'pg', connection: process.env.DATABASE_URL });
+  });
+  afterAll(() => { jest.useRealTimers(); });
   beforeEach(async () => {
     jest.clearAllMocks();
     mockTrx = await database.transaction();

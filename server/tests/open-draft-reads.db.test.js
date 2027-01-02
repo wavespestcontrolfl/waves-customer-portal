@@ -28,7 +28,8 @@ const { randomBytes } = require('crypto');
     }).returning('id');
     return row.id;
   };
-  // Pages read by the query `match` names, as Postgres counts them.
+  // Pages read by the query `match` names, as Postgres counts them, without what scans of other tables cost: rows other files
+  // left behind, even rolled back, made the bills alone cost over 1,000. A join that unpacks an estimate counts in full.
   const pagesRead = async (match, run) => {
     let seen;
     const note = (q) => { if (match.test(q.sql)) seen = q; };
@@ -36,8 +37,13 @@ const { randomBytes } = require('crypto');
     await run();
     trx.removeListener('query', note);
     const { rows } = await trx.raw(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${seen.sql.replace(/\$\d+/g, '?').replace(/\\\?/g, '?')}`, seen.bindings);
-    const plan = rows[0]['QUERY PLAN'][0].Plan;
-    return plan['Shared Hit Blocks'] + plan['Shared Read Blocks'];
+    const pagesIn = (node) => node['Shared Hit Blocks'] + node['Shared Read Blocks'];
+    const pagesOf = (node) => {
+      const below = node.Plans || [];
+      const own = pagesIn(node) - below.reduce((sum, child) => sum + pagesIn(child), 0);
+      return ([undefined, 'estimates'].includes(node['Relation Name']) ? own : 0) + below.reduce((sum, child) => sum + pagesOf(child), 0);
+    };
+    return pagesOf(rows[0]['QUERY PLAN'][0].Plan);
   };
 
   beforeEach(async () => { trx = await require('../models/db').transaction(); });
