@@ -364,12 +364,13 @@ async function plannedServices(db, { now = new Date(), known } = {}) {
 
 /** The goal of a lawn plan over the lawns it was done on: each visit's price, minutes and products at its own size, in its own month. Null with none.
  * The spot spray goes by the calendar, the whole-lawn products by the step the visit was finished on.
- * Each size is priced once, and other requests get their turn in between. */
-async function ownLawnsGoal(service, steps, { rate, spots, sign }) {
-  const sizes = [...new Set(steps.map(({ lawn_sqft: lawn }) => lawn))];
-  const prices = new Map(await mapInTurns(sizes, (lawn) => [lawn, quoted(service, lawn).price]));
+ * Each size is priced once (`prices`, by plan and size), and other requests get their turn in between. */
+async function ownLawnsGoal(service, steps, { rate, spots, sign }, prices) {
+  const priceKey = (lawn) => `${service.key} ${lawn}`;
+  const sizes = [...new Set(steps.map(({ lawn_sqft: lawn }) => lawn))].filter((lawn) => !prices.has(priceKey(lawn)));
+  await mapInTurns(sizes, (lawn) => prices.set(priceKey(lawn), quoted(service, lawn).price));
   const visits = steps.map(({ id, lawn_sqft: lawn, cents, ...visit }) => ({
-    id, price: prices.get(lawn), minutes: minutesOf(visit, { lawn }), spot: spots.get(visit.calendarMonth), cents,
+    id, price: prices.get(priceKey(lawn)), minutes: minutesOf(visit, { lawn }), spot: spots.get(visit.calendarMonth), cents,
   })).filter(({ price, minutes, spot, cents }) => price > 0 && minutes != null && spot != null && cents != null);
   if (!visits.length) return null;
   const each = (valueOf) => sum(visits, valueOf) / visits.length;
@@ -378,19 +379,27 @@ async function ownLawnsGoal(service, steps, { rate, spots, sign }) {
 
 /** The lines of the screen (margin-rows.js), each lawn plan held to the lawns it was done on. `noGoal` counts its visits with no size or plan on file,
  * which its goal leaves out. `planned` is what the others made, so a shortfall compares the goal with the same visits; null with none of them. */
-async function besideMade(db, planned, { byName, madeOver }, offered) {
-  const lines = marginLines(planned, byName, offered);
+const besideMade = async (db, planned, made, offered) => (await besideMadeIn(db, planned, [made], offered))[0];
+
+/** The same for several periods, as a list of lines for each. Lawn steps are read, and each lawn size is priced, once for them all. */
+async function besideMadeIn(db, planned, periods, offered) {
+  const linesOf = periods.map(({ byName }) => marginLines(planned, byName, offered));
   const plans = new Map(SERVICES.filter(({ lawnFreq }) => lawnFreq).map((service) => [service.key, service]));
-  const yearly = new Map(lines.filter(({ forOwnLawns }) => forOwnLawns).flatMap(({ key, visitIds }) => visitIds.map((id) => [id, plans.get(key).lawnFreq])));
-  const program = lines.find(({ forOwnLawns }) => forOwnLawns)?.forOwnLawns.program;
+  const lawns = linesOf.flat().filter(({ forOwnLawns }) => forOwnLawns);
+  const yearly = new Map(lawns.flatMap(({ key, visitIds }) => visitIds.map((id) => [id, plans.get(key).lawnFreq])));
+  const program = lawns[0]?.forOwnLawns.program;
   const steps = program ? await lawnSteps(db, [...yearly.keys()], yearly, program) : [];
-  return mapInTurns(lines, async ({ forOwnLawns, visitIds, ...line }) => {
+  const prices = new Map();
+  const held = async ({ forOwnLawns, visitIds, ...line }, madeOver) => {
     if (!line.made || !forOwnLawns) return line;
     const ids = new Set(visitIds);
-    const goal = await ownLawnsGoal(plans.get(line.key), steps.filter(({ id }) => ids.has(id)), forOwnLawns);
+    const goal = await ownLawnsGoal(plans.get(line.key), steps.filter(({ id }) => ids.has(id)), forOwnLawns, prices);
     if (!goal) return { ...line, planned: null, made: { ...line.made, noGoal: line.made.visits } };
     return { ...line, should: goal.should, planned: madeOf(madeOver(goal.ids)), made: { ...line.made, noGoal: line.made.visits - goal.ids.size } };
-  });
+  };
+  const beside = [];
+  for (const [i, { madeOver }] of periods.entries()) beside.push(await mapInTurns(linesOf[i], (line) => held(line, madeOver)));
+  return beside;
 }
 
-module.exports = { besideMade, plannedServices, spotSpray };
+module.exports = { besideMade, besideMadeIn, plannedServices, spotSpray };

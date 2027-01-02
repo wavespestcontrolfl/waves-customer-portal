@@ -453,9 +453,10 @@ async function plansOf(db, rows, { lawnProgram, usage }) {
 }
 
 /** Every finished visit between two days, priced on both bases. `buyerOnly`: for the buyer's margin and nothing else, so what only Yours, the plan or
- * the product lists need is not read. `supplies`: whether `noProducts` is read too, which needs the catalog's signs and stickers. */
-async function pricedVisits(db, from, to, { buyerOnly = false, supplies = !buyerOnly, crew = crewOf(db) } = {}) {
-  const programs = buyerOnly ? undefined : await readPrograms(db);
+ * the product lists need is not read. `supplies`: whether `noProducts` is read too, which needs the catalog's signs and stickers.
+ * `known`: an answer of readPrograms, where the caller has read it. */
+async function pricedVisits(db, from, to, { buyerOnly = false, supplies = !buyerOnly, crew = crewOf(db), known } = {}) {
+  const programs = known || (buyerOnly ? undefined : await readPrograms(db));
   // A row typed in by hand can hold anything in its product list.
   const rows = (await visitRows(db, from, to)).map((row) => ({ ...row, products_used: Array.isArray(row.products_used) ? row.products_used.filter((used) => UUID.test(used?.product_id)) : [] }));
   const buyerRate = await marginHour(db);
@@ -474,6 +475,35 @@ async function pricedVisits(db, from, to, { buyerOnly = false, supplies = !buyer
   return { buyerRate, programs, visits: rows.map((row) => priceVisit(row, context)) };
 }
 
+/** What some visits made, for the rows of margin-rows.js. `byName`: the visits of each service by its name today, with the returns they caused.
+ * `madeOver`: the same of some of those visits only, by id, with the returns that correct one of them. */
+function madeBy({ named, causedBy, rest, placed, causes, buyerRate }) {
+  const entryOf = (own, returned) => ({ ...figures(own, buyerRate, returned), unbilled: own.filter((visit) => !(visit.billed > 0)).length, visitIds: own.map((visit) => visit.visitId).filter(Boolean) });
+  return {
+    byName: Object.fromEntries([...named].map(([name, own]) => [name, entryOf(own, causedBy.get(name))])),
+    madeOver: (ids) => entryOf(rest.filter((visit) => ids.has(visit.visitId)), placed.filter((visit) => ids.has(causes.get(visit.visitId).id))),
+  };
+}
+
+const servicesIn = (visits) => Map.groupBy(visits.filter(({ key }) => !FREE.includes(key)), (visit) => visit.serviceType);
+
+/** What each closed month made, the oldest first, on the basis of the screen's Actual: `months` of { month, byName, madeOver }. A free return counts in
+ * the month of the visit it corrects, whose cost it is. One that corrects an older visit than these is in no month. */
+async function monthlyMargins(db, { count = 12, now = new Date() } = {}) {
+  const list = monthsBetween(now, count + 1).slice(0, -1);
+  const programs = await readPrograms(db);
+  const { buyerRate, visits } = await pricedVisits(db, `${list[0]}-01`, etDateString(now), { buyerOnly: true, known: programs });
+  const causes = await causeVisits(db, visits);
+  const monthOf = new Map(visits.map((visit) => [visit.visitId, visit.month]));
+  const [placed, rest] = [true, false].map((known) => visits.filter((visit) => causes.has(visit.visitId) === known));
+  const months = list.map((month) => {
+    const [own, returned] = [rest.filter((visit) => visit.month === month), placed.filter((visit) => monthOf.get(causes.get(visit.visitId).id) === month)];
+    const causedBy = Map.groupBy(returned, (visit) => causes.get(visit.visitId).name);
+    return { month, ...madeBy({ named: servicesIn(own), causedBy, rest: own, placed: returned, causes, buyerRate }) };
+  });
+  return { buyerRate, programs, months };
+}
+
 async function readMargins(db, months, now) {
   const list = monthsBetween(now, months);
   const [from, to] = [`${list[0]}-01`, etDateString(now)];
@@ -483,7 +513,7 @@ async function readMargins(db, months, now) {
   const causes = await causeVisits(db, visits);
   const booked = await closingFigures(db, from, to, now);
   const [placed, rest] = [true, false].map((known) => visits.filter((visit) => causes.has(visit.visitId) === known));
-  const named = Map.groupBy(rest.filter(({ key }) => !FREE.includes(key)), (visit) => visit.serviceType);
+  const named = servicesIn(rest);
   const causedBy = Map.groupBy(placed, (visit) => causes.get(visit.visitId).name);
   const rowOf = (key, name) => {
     const own = rest.filter((visit) => visit.key === key);
@@ -495,7 +525,6 @@ async function readMargins(db, months, now) {
   const services = SERVICES.map(([key, name]) => rowOf(key, name)).filter((row) => row.visits || row.key !== 'other');
   const free = FREE.map((key) => rowOf(key, key === 'returns' ? 'Callbacks, cause unknown' : serviceName(key)));
   const total = figures(visits, buyerRate);
-  const entryOf = (own, returned) => ({ ...figures(own, buyerRate, returned), unbilled: own.filter((visit) => !(visit.billed > 0)).length, visitIds: own.map((visit) => visit.visitId).filter(Boolean) });
   return {
     from,
     to,
@@ -503,10 +532,7 @@ async function readMargins(db, months, now) {
     plannedDriveMinutes: PLANNED_DRIVE_MINUTES,
     services,
     free,
-    // The visits of each service by its name today, with the returns they caused: a row of margin-rows.js.
-    byName: Object.fromEntries([...named].map(([name, own]) => [name, entryOf(own, causedBy.get(name))])),
-    // The same of some of those visits only, by id, with the returns that correct one of them.
-    madeOver: (ids) => entryOf(rest.filter((visit) => ids.has(visit.visitId)), placed.filter((visit) => ids.has(causes.get(visit.visitId).id))),
+    ...madeBy({ named, causedBy, rest, placed, causes, buyerRate }),
     programs,
     total,
     office: await officeLine(db, visits, booked.closed_month, buyerRate),
@@ -529,4 +555,4 @@ function getRealMargins(db, { months = PERIODS[0], now = new Date() } = {}) {
   return db.transaction((trx) => readMargins(trx, months, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 
-module.exports = { basisOf, PERIODS, NO_PRODUCTS_EXPECTED, UNTREATED, finished, getRealMargins, jobMargins, pricedVisits, serviceKeyOf, serviceName, visitsLeftOut };
+module.exports = { basisOf, PERIODS, NO_PRODUCTS_EXPECTED, UNTREATED, finished, getRealMargins, jobMargins, monthlyMargins, pricedVisits, serviceKeyOf, serviceName, visitsLeftOut };

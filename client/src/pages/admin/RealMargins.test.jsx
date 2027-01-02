@@ -383,7 +383,7 @@ it("says Billed $0 where enough visits billed nothing", async () => {
 it("reads three months, and twelve when asked", async () => {
   show();
   await screen.findByRole("group", { name: "Contribution margin" });
-  expect(adminFetch).toHaveBeenLastCalledWith("/admin/job-costs/margins?months=3");
+  expect(adminFetch).toHaveBeenCalledWith("/admin/job-costs/margins?months=3");
   fireEvent.change(screen.getByLabelText("Time"), { target: { value: "12" } });
   await waitFor(() => expect(adminFetch).toHaveBeenLastCalledWith("/admin/job-costs/margins?months=12"));
 });

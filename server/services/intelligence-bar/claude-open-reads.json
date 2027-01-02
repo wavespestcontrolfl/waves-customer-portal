@@ -299,6 +299,7 @@
   {"endpoint":"/admin/job-costs","blocked":[],"query":["customer_id","from","limit","scheduled_service_id","service_type","to"]},
   {"endpoint":"/admin/job-costs/margins","blocked":[],"query":["months"]},
   {"endpoint":"/admin/job-costs/margins/price-check","blocked":[],"query":[]},
+  {"endpoint":"/admin/job-costs/margins/trend","blocked":[],"query":[]},
   {"endpoint":"/admin/job-costs/summary","blocked":[],"query":["from","to"]},
   {"endpoint":"/admin/job-costs/underperforming","blocked":[],"query":["from","threshold","to"]},
   {"endpoint":"/admin/job-expenses","blocked":[],"query":["customer_id","limit","scheduled_service_id","technician_id"]},

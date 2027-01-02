@@ -15,6 +15,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const { randomUUID } = require('node:crypto');
 const { getRealMargins } = require('../services/real-margins');
 const { besideMade, plannedServices } = require('../services/planned-margins');
+const { getMarginTrend } = require('../services/margin-trend');
 const { lineOf, marginLines, offeredServices } = require('../services/margin-rows');
 const logger = require('../services/logger');
 const pricingEngine = require('../services/pricing-engine');
@@ -134,6 +135,51 @@ postgres('planned margins (live Postgres)', () => {
     expect([/from "company_financials"/, /from "pricing_config" where "config_key" = \$1 limit/, /from "products_catalog"$/, /FROM service_product_usage spu/, /from "scheduled_services" as "ps"/].map(times)).toEqual([1, 1, 1, 1, 1]);
     expect(asked.length).toBeLessThanOrEqual(32); // the whole screen
     expect(screen).toEqual(await lines());
+  });
+
+  it('draws each closed month as the rows of the screen have it, with a later return in the month of its visit', async () => {
+    await pestList();
+    const LAWN = 'Monthly Lawn Care Service';
+    const months = ['2026-09', '2026-10', '2026-11', '2026-12'];
+    for (const [i, month] of months.entries()) {
+      for (const service of [PEST, LAWN]) {
+        await visits(6, 100 + i * 10, service);
+        for (const table of ['scheduled_services', 'job_costs', 'service_records']) await trx(table).where({ service_type: service, [table === 'scheduled_services' ? 'scheduled_date' : 'service_date']: '2026-12-10' }).update({ [table === 'scheduled_services' ? 'scheduled_date' : 'service_date']: `${month}-09` });
+      }
+    }
+    await trx('scheduled_services').where({ service_type: LAWN }).update({ recurring_pattern: 'monthly' });
+    const lawns = await trx('job_costs').where({ service_type: LAWN }).distinct('customer_id').orderBy('customer_id').pluck('customer_id');
+    await trx('customer_turf_profiles').insert(lawns.map((customer_id, i) => ({ customer_id, lawn_sqft: 5000 + i * 1000, active: true, grass_type: 'st_augustine' })));
+    await trx('job_costs').update({ charged_on_job_minutes: 47 }); // a time of its own, so it counts as recorded
+    await trx('scheduled_services').update({ estimated_duration_minutes: 30, time_on_site_adjusted_minutes: 47 });
+    const corrected = await trx('job_costs').where({ service_type: PEST, service_date: '2026-11-09' }).first('customer_id', 'scheduled_service_id');
+    const id = randomUUID();
+    await trx('scheduled_services').insert({ id, customer_id: corrected.customer_id, service_type: 'Pest Control Re-Service', status: 'completed', scheduled_date: '2026-12-02', is_callback: true, corrects_visit_id: corrected.scheduled_service_id });
+    await trx('job_costs').insert({ customer_id: corrected.customer_id, scheduled_service_id: id, service_date: '2026-12-02', service_type: 'Pest Control Re-Service', revenue: 0, labor_cost: 0, drive_cost: 14, products_cost: 9,
+      total_cost: 23, products_used: '[]', charged_on_job_minutes: 60, charged_drive_minutes: 24 });
+
+    await plan('pest_quarterly'); // the live prices are read now and then, by whoever asks first
+    const asked = [];
+    const note = ({ sql }) => asked.push(sql);
+    trx.on('query', note);
+    const { lines: trend } = await getMarginTrend(trx, { now: NOW });
+    trx.removeListener('query', note);
+    expect(asked.length).toBeLessThanOrEqual(18);
+    expect(trend.map(({ name, months: drawn }) => [name, drawn.map(({ month }) => month)]).sort()).toEqual([['Recurring lawn', months.slice(0, 3)], ['Recurring pest', months.slice(0, 3)]]);
+
+    // The same month alone on the screen, the return of the last one included.
+    for (const month of months.slice(0, 3)) {
+      const point = (name) => trend.find((line) => line.name === name).months.find((each) => each.month === month);
+      await trx.raw('SAVEPOINT alone');
+      await trx('job_costs').whereRaw("to_char(service_date, 'YYYY-MM') <> ?", [month]).whereNot({ scheduled_service_id: month === '2026-11' ? id : randomUUID() }).del();
+      const screen = await besideMade(trx, await plannedServices(trx, { now: NOW }), await getRealMargins(trx, { now: NOW, months: 12 }), await offeredServices(trx));
+      await trx.raw('ROLLBACK TO SAVEPOINT alone');
+      const [pest, lawn] = ['pest_quarterly', 'lawn_12'].map((key) => screen.find((line) => line.key === key));
+      expect(pest.made.returns).toBe(month === '2026-11' ? 1 : 0);
+      for (const [name, actual, target] of [['Recurring pest', pest.made, pest.should], ['Recurring lawn', lawn.planned, lawn.should]]) {
+        expect(point(name)).toMatchObject({ visits: 6, margin: expect.closeTo(actual.marginPct, 0), target: expect.closeTo(target.marginPct, 0) });
+      }
+    }
   });
 
   it('takes every goal from the price, the target minutes, the planned drive and the plan, never from a visit', async () => {
