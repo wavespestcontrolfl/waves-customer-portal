@@ -432,13 +432,13 @@ async function persistCommunityTracks(trx, memberIds, existingGates, tracks, sta
 
 const near = (a, b) => haversineMeters(Number(a.lat), Number(a.lng), Number(b.lat), Number(b.lng)) <= MERGE_RADIUS_M;
 
-// Gated for sure: a confirmed code or instruction on file (never a customer's unreviewed note), an entrance a person
-// saved or answered, or a guardhouse stop.
-async function knownGated(trx, memberIds, existingGates, candidates) {
-  if (existingGates.some((g) => g.source !== 'bouncie' || g.access_kind === 'guardhouse')) return true;
-  if (candidates.some((c) => c.accessKind === 'guardhouse')) return true;
-  return Boolean(await trx('neighborhood_access').whereIn('neighborhood_id', memberIds).whereNot('status', 'retired').whereNot('access_type', 'open')
-    .where((q) => q.where('status', 'active').orWhereNotNull('code')).first('id'));
+// What proves a neighborhood is gated, or null: a code or confirmed entry on file (never a customer's unreviewed note), or an
+// entrance a person saved or answered. A van's stop is no proof: it can be traffic or a phone call (owner 2027-01-02).
+async function gatedProof(trx, memberIds, existingGates) {
+  if (existingGates.some((g) => g.source !== 'bouncie' || g.verified_by)) return 'saved entrance';
+  const access = await trx('neighborhood_access').whereIn('neighborhood_id', memberIds).whereNot('status', 'retired').whereNot('access_type', 'open')
+    .where((q) => q.where('status', 'active').orWhereNotNull('code')).first('id');
+  return access ? 'code or entry on file' : null;
 }
 
 const scanNote = (trx, hoodId, gate, outcome, note, at) => trx('gate_observations').insert({
@@ -509,20 +509,21 @@ async function persistCommunityPlan(trx, plan, stats) {
   if (!hood) return;
   const { memberIds } = await loadCanonicalFamilies(trx, [hood.id]);
   const existingGates = await trx('community_gates').whereIn('neighborhood_id', memberIds).forUpdate().select('*');
-  const auto = (stats.dry || entranceAutoScanLive()) && await knownGated(trx, memberIds, existingGates, plan.candidates);
+  const auto = (stats.dry || entranceAutoScanLive()) && await gatedProof(trx, memberIds, existingGates);
   const ctx = { hood, existingGates, stats, auto, turnBacks: auto ? plan.turnBacks : [] };
   for (const c of plan.candidates) await upsertCandidate(trx, ctx, c);
   await learnExits(trx, existingGates, plan.candidates);
   await persistTurnBacks(trx, ctx);
   await persistCommunityTracks(trx, memberIds, existingGates, plan.tracks, stats);
+  return auto;
 }
 
 // One neighborhood's share of the scan's counts, for the dry run's log line.
 async function persistCounted(trx, plan, stats) {
   const before = [stats.gatesVerified, stats.gatesBlocked, stats.gatesPaused];
-  await persistCommunityPlan(trx, plan, stats);
+  const proof = await persistCommunityPlan(trx, plan, stats);
   const [live, resident, paused] = [stats.gatesVerified, stats.gatesBlocked, stats.gatesPaused].map((n, i) => n - before[i]);
-  if (live + resident + paused > 0) stats.would.push({ name: plan.name, live, resident, paused });
+  if (live + resident + paused > 0) stats.would.push({ name: plan.name, live, resident, paused, proof });
 }
 
 const DRY_RUN_OVER = new Error('dry run over');
@@ -568,7 +569,7 @@ async function runNightlyGateScan(conn, log) {
   if (!dry && !entranceAutoScanLive()) return null;
   try {
     const out = await mineCommunityGates(conn, { dryRun: dry, dry });
-    if (dry) log.info(`[gate-scan] dry run, nothing saved: ${out.would.map((w) => `${w.name} ${w.live} live ${w.resident} resident ${w.paused} paused`).join('; ') || 'no change'}`);
+    if (dry) log.info(`[gate-scan] dry run, nothing saved: ${out.would.map((w) => `${w.name} ${w.live} live ${w.resident} resident ${w.paused} paused (${w.proof})`).join('; ') || 'no change'}`);
     log.info(`[gate-scan] ${out.communitiesAnalyzed} neighborhood(s): ${out.gatesVerified} live, ${out.gatesBlocked} resident, ${out.gatesPaused} paused, ${out.gatesInserted} new`);
     return out;
   } catch (err) {
