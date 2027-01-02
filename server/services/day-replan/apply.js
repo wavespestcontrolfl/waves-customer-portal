@@ -543,6 +543,7 @@ async function writeDay(trx, deps, { dateStr, techId, fresh, moves, route, env =
   for (const move of moves) {
     await recheckVisit(trx, deps, { id: move.id, dateStr, toStart: move.toStart, allowSameTechSameCustomer: true, lockSameNightAutoDispatch: true, ...preloaded });
   }
+  if (env && env.moveCheck) await deps.assertMovesApproved(trx, env.moveCheck, { moves, rows: fresh.dayContext.allRows });
   const written = await writeMoves(trx, deps, { dateStr, moves });
   await assertNoClash(trx, deps, { dateStr, techId, written, route, fresh, env });
   await writeRouteOrder(trx, deps, {

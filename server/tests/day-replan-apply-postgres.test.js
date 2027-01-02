@@ -303,6 +303,49 @@ maybeDescribe('day re-plan apply (real PostgreSQL, real rebooker and reminders)'
     expect(sentAnything()).toEqual([]);
   });
 
+  // Owner 2027-01-02: AI reads the customer's record before a new hour. Real record, real kept answer; the model is faked.
+  test('a visit the AI holds keeps its hour, the rest of the day is written, and the same question is not paid for twice', async () => {
+    const proofreader = require('../services/auto-dispatch/proofreader');
+    const original = await visitRows();
+    const reset = async () => {
+      for (const row of original) await mockConn('scheduled_services').where({ id: row.id }).update({ window_start: row.window_start, window_end: row.window_end, route_order: row.route_order });
+      await mockConn('reschedule_log').whereIn('scheduled_service_id', visits.map((v) => v.id)).del();
+    };
+    await runDayReplanIfEnabled({ now: NOW, conn: mockConn });
+    const free = await visitRows();
+    const held = visits.find((v) => startOf(free, v.id) !== startOf(original, v.id));
+    await reset();
+    await mockConn('sms_log').insert({
+      customer_id: held.customerId, direction: 'inbound', from_phone: '+19415551000', to_phone: '+19415550000', message_body: 'This hour only please.', status: 'received',
+    });
+
+    const saved = process.env.GATE_AUTO_DISPATCH_PROOFREADER;
+    process.env.GATE_AUTO_DISPATCH_PROOFREADER = 'true';
+    const isHeld = (record) => record.entries.some((e) => /This hour only/.test(e.text));
+    const model = jest.spyOn(proofreader, 'proofreadMove').mockImplementation(async ({ record }) => (isHeld(record)
+      ? { verdict: 'hold', why: 'quoted_statement', entry_id: 'E1', quote: 'This hour only', reason: 'asked' }
+      : { verdict: 'allow', why: 'nothing_breaks' }));
+    const heldAsks = () => model.mock.calls.filter(([{ record }]) => isHeld(record)).length;
+    try {
+      const out = await runDayReplanIfEnabled({ now: NOW, conn: mockConn });
+      expect(out.status).toBe('completed');
+      expect(startOf(await visitRows(), held.id)).toBe(startOf(original, held.id));
+      const plan = await mockConn('day_replan_plans').where({ run_id: out.runId }).first();
+      expect(plan.fixed).toContainEqual({ id: held.id, why: 'proofreader_hold', check: { verdict: 'hold', why: 'quoted_statement', question: expect.any(String) } });
+      expect(heldAsks()).toBe(1);
+
+      await reset();
+      const again = await runDayReplanIfEnabled({ now: NOW, conn: mockConn });
+      const second = await mockConn('day_replan_plans').where({ run_id: again.runId }).first();
+      expect(second.fixed.find((f) => f.id === held.id).check.why).toBe('kept_hold');
+      expect(heldAsks()).toBe(1);
+      expect(startOf(await visitRows(), held.id)).toBe(startOf(original, held.id));
+    } finally {
+      if (saved === undefined) delete process.env.GATE_AUTO_DISPATCH_PROOFREADER; else process.env.GATE_AUTO_DISPATCH_PROOFREADER = saved;
+    }
+    expect(sentAnything()).toEqual([]);
+  });
+
   // Owner 2027-01-01, "use the same rule": nobody told these customers an hour, so their hour may change inside the day.
   test("a plan's first visit and a Waves Assessment change their hour like any other visit, and hold when the customer asked for the time", async () => {
     const [, first, assessment] = visits;
