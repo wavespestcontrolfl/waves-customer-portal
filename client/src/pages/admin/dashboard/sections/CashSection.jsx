@@ -18,7 +18,7 @@ function cashFigures(drafts, buyerView, forecast) {
   const months = (value) => (value == null ? "—" : value.toFixed(1));
   return [
     { label: "Unsent drafts", value: drafts ? fmtMoneyCompact(drafts.total) : "—", sub: drafts ? `${drafts.count} invoice${drafts.count === 1 ? "" : "s"}, 3+ days old` : null, alert: drafts?.count > 0 },
-    (!buyerView || owed != null) && { label: "Prepaid work owed", value: owed != null ? fmtMoneyCompact(owed) : "—", sub: month ? `${fmtMonth(month)} snapshot` : null },
+    (!buyerView || owed != null) && { label: "Prepaid work owed", value: owed != null ? fmtMoneyCompact(owed) : "—", sub: owed == null ? null : month ? `${fmtMonth(month)} snapshot` : "monthly snapshot" },
     forecast && { label: "Months of cash", value: months(cash?.months), sub: cash ? cash.with_hire != null ? `${months(cash.with_hire)} with the planned hire` : null : "balances not fully known" },
   ].filter(Boolean);
 }
@@ -46,7 +46,7 @@ export default function CashSection({
       <div>
         <KpiStrip gridClassName="charts" section="cash" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
-            <TileCharts id="cash" slides={cashCharts(kpis, { targets: kpiTargets, history: kpiHistory })} figures={cashFigures(kpis.billing?.staleDrafts, buyerView, cashForecast)} />
+            <TileCharts groups={cashCharts(kpis, { targets: kpiTargets, history: kpiHistory })} figures={cashFigures(kpis.billing?.staleDrafts, buyerView, cashForecast)} />
           )}
         </KpiStrip>
       </div>

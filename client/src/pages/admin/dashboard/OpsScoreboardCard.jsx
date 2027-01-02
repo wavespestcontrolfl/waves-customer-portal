@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, fmtInt } from "../../../components/dashboard/chartPrimitives";
-import { NumberBoxes, PAIR, ReportCard, Split } from "./BusinessChart";
+import { NumberBoxes, ReportCard, Split, Swipe } from "./BusinessChart";
 import { NumbersFailed } from "./KpiTile";
 import { bookingsHead, callsHead } from "./section-headlines";
 
@@ -69,10 +69,10 @@ export default function OpsScoreboardCard({ data, when, onRetry }) {
   return (
     <>
       <NumbersFailed failed={boxes.some(([, metric]) => metric.failed)} what="weekly" onRetry={onRetry} />
-      <div className={PAIR}>
-        {calls && <ReportCard {...calls.head}>{split("Voicemail", calls.missed, calls.head.bad ? CHART_ALERT : CHART_BAR, "Answered", calls.all - calls.missed)}</ReportCard>}
-        {bookings && <ReportCard {...bookings.head}>{split("Without staff", bookings.alone, CHART_BAR, "By staff", bookings.staff)}</ReportCard>}
-      </div>
+      <Swipe label="Calls and bookings this week" cards={[
+        calls && { key: "calls", urgent: calls.head.bad, node: <ReportCard {...calls.head}>{split("Voicemail", calls.missed, calls.head.bad ? CHART_ALERT : CHART_BAR, "Answered", calls.all - calls.missed)}</ReportCard> },
+        bookings && { key: "bookings", node: <ReportCard {...bookings.head}>{split("Without staff", bookings.alone, CHART_BAR, "By staff", bookings.staff)}</ReportCard> },
+      ]} />
       <NumberBoxes items={boxes.map(([label, { failed: _failed, ...metric }]) => ({ label, ...metric }))} />
     </>
   );

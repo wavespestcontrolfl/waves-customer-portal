@@ -1,11 +1,11 @@
 // admin-ui-standard: v1
-// The headline over each Buyer view chart: the point, in one sentence from the chart's own numbers, with the chart's name
-// and months in the gray line. Too little to say keeps the name as the title.
+// The headline over each Buyer view chart: the point, in one sentence from the chart's own numbers, with the
+// months in the gray line. Too little to say keeps the name as the title.
 import { leader } from "../../../components/dashboard/slide-parts";
 import { formatETDateOnly } from "../../../lib/timezone";
 import { dollars } from "../bookCostHeads";
 
-const headed = (name, months, say) => (say ? { title: say, sub: `${name}, ${months}` } : { title: name, sub: months });
+const headed = (name, months, say) => ({ title: say || name, sub: months });
 export const lastMonths = (counted) => (counted < 12 ? `${counted} of the last 12 months` : "last 12 months");
 
 // Which of the owner's two pays the months counted, and how many months lack it: profit reads high there, so both are said.

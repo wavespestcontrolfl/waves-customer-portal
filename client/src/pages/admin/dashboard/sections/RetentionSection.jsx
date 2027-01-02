@@ -14,11 +14,11 @@ import { cohortHead } from "../section-headlines";
 // From the 1-10 ratings customers give after a visit, not from Google. Hidden without a rating.
 const ratingFigure = (q) => (q?.ratedHighPct == null ? [] : [{ label: "Rated 8 to 10", value: `${q.ratedHighPct}%`, sub: `of ${fmtInt(q.csatResponses)} ratings after a visit` }]);
 
-// In the re-service card's gray line once there are visits to judge; a box of its own until then.
+// In the re-service card's gray line once there are visits to judge, or they could not be read; a box of its own until then.
 function openedFigure(reports) {
-  const { pest, lawn } = reports?.reserviceWithin14Days || {};
+  const both = reports?.reserviceWithin14Days;
   const opened = reports?.total?.open_rate_pct;
-  return opened == null || pest?.visits > 0 || lawn?.visits > 0 ? [] : [{ label: "Reports opened", value: `${opened}%`, sub: "last 30 days" }];
+  return opened == null || !both || both.pest?.visits > 0 || both.lawn?.visits > 0 ? [] : [{ label: "Reports opened", value: `${opened}%`, sub: "last 30 days" }];
 }
 
 // RETENTION: are customers staying? Net movement first, then monthly dues and who stays by signup month. Joined and left,
@@ -45,7 +45,7 @@ export default function RetentionSection({
       <div>
         <KpiStrip gridClassName="charts" section="retention" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
-            <TileCharts id="retention" slides={retentionCharts(kpis, reportEngagement, { targets: kpiTargets, history: kpiHistory })} figures={[...openedFigure(reportEngagement), ...ratingFigure(kpis.quality)]} />
+            <TileCharts groups={retentionCharts(kpis, reportEngagement, { targets: kpiTargets, history: kpiHistory })} figures={[...openedFigure(reportEngagement), ...ratingFigure(kpis.quality)]} />
           )}
         </KpiStrip>
       </div>

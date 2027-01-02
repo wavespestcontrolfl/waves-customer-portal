@@ -9,6 +9,8 @@ import { sum } from "./money-cards";
 
 // Red only for what failed or was lost.
 const red = (head, bad) => (bad ? { ...head, bad: true } : head);
+// The sentence says what is measured, so the gray line holds only the period and the figures. The name is the title without one.
+const said = (name, say, ...facts) => ({ title: say || name, sub: facts.filter(Boolean).join(" · ") || undefined });
 const headed = (name, say, ...facts) => ({ title: say || name, sub: [say && name, ...facts].filter(Boolean).join(" · ") || undefined });
 
 export function revenueHead(revenue, compare) {
@@ -16,23 +18,23 @@ export function revenueHead(revenue, compare) {
   const delta = deltas?.revenue;
   const before = against?.label?.toLowerCase();
   const say = delta === 0 ? `Revenue is level with ${before}` : `Revenue is ${delta > 0 ? "up" : "down"} ${Math.abs(delta)}% on ${before}`;
-  return headed("Revenue", delta != null && before && say, formatETDate(new Date(), { month: "long", year: "numeric" }), money(revenue));
+  return said("Revenue", delta != null && before && say, formatETDate(new Date(), { month: "long", year: "numeric" }), money(revenue));
 }
 
 export function cityHead(feed, when) {
   const top = leader((feed?.cities || []).filter((c) => !["Other", "Unknown"].includes(c.city)), (c) => c.revenue);
-  return headed("Revenue by city", top && `${top.city} brings in the most, ${pct(top.revenue, feed.total)}% of revenue`, feed && money(feed.total || 0), feed && when);
+  return said("Revenue by city", top && `${top.city} brings in the most, ${pct(top.revenue, feed.total)}% of revenue`, feed && money(feed.total || 0), feed && when);
 }
 
 export function serviceLineHead(feed, when) {
   const top = leader((feed?.lines || []).filter((line) => line.close_rate != null && line.resolved >= ENOUGH), (line) => line.close_rate);
-  return headed("By service line", top && `${top.label || top.key} closes the most often, ${top.close_rate}% of the time`, when);
+  return said("By service line", top && `${top.label || top.key} closes the most often, ${top.close_rate}% of the time`, when);
 }
 
 // The card under it lists every channel, however few its customers, so any of them can lead.
 export function leadSourceHead(feed) {
   const top = leader(feed?.channels || [], (c) => c.profitAfterCost);
-  return headed("Lead sources", top && `${top.source} makes the most profit, ${money(top.profitAfterCost)}`, "Last 90 days");
+  return said("Lead sources", top && `${top.source} makes the most profit, ${money(top.profitAfterCost)}`, "Last 90 days");
 }
 
 // One source can have several numbers, each a row of its own.
@@ -41,12 +43,12 @@ export function attributionHead(feed, when) {
   for (const { name, leads } of feed?.sources || []) bySource.set(name, (bySource.get(name) || 0) + (leads || 0));
   const sources = [...bySource].map(([name, leads]) => ({ name, leads }));
   const top = leader(sources.filter(({ name }) => name && name !== "Unattributed"), (s) => s.leads);
-  return headed("Marketing attribution", top && `${top.name} brings in the most leads, ${top.leads} of ${sum(sources, (s) => s.leads)}`, when);
+  return said("Marketing attribution", top && `${top.name} brings in the most leads, ${top.leads} of ${sum(sources, (s) => s.leads)}`, when);
 }
 
 export function funnelHead(feed, when) {
   const { leads, completed } = feed?.totals || {};
-  return headed("Lead funnel", leads >= ENOUGH && `${pct(completed, leads)}% of leads are won, ${completed} of ${leads}`, when, feed && `paid ${fmtInt(feed.paid?.leads || 0)}`, feed && `organic ${fmtInt(feed.organic?.leads || 0)}`);
+  return said("Lead funnel", leads >= ENOUGH && `${pct(completed, leads)}% of leads are won, ${completed} of ${leads}`, when, feed && `paid ${fmtInt(feed.paid?.leads || 0)}`, feed && `organic ${fmtInt(feed.organic?.leads || 0)}`);
 }
 
 // Every booked cost is taken off but interest, depreciation and the owner's home (server/services/book-costs.js).
@@ -55,18 +57,18 @@ export function ebitdaHead(books) {
   let say = null;
   if (ebitda < 0) say = `Costs are ${money(-ebitda)} more than revenue so far this month`;
   else if (revenue > 0) say = `${pct(ebitda, revenue)}% of revenue is left after costs so far this month`;
-  return red(headed("EBITDA", say), ebitda < 0);
+  return red(said("EBITDA", say), ebitda < 0);
 }
 
 export function techHead(techs, when) {
   const top = leader((techs || []).filter((tech) => !tech.unassigned), (tech) => tech.revenue || 0);
-  return headed("Tech leaderboard", top && `${top.name} brings in the most, ${money(top.revenue)}`, when);
+  return said("Tech leaderboard", top && `${top.name} brings in the most, ${money(top.revenue)}`, when);
 }
 
 export function duesHead(trend) {
   const growth = trend?.avg_growth_pct;
   const say = growth === 0 ? "Monthly dues are holding level" : `Monthly dues ${growth > 0 ? "grow" : "shrink"} ${Math.abs(growth)}% a month on average`;
-  return red(headed("Monthly dues trend", growth != null && say, "last 12 months"), growth < 0);
+  return red(said("Monthly dues trend", growth != null && say, "last 12 months"), growth < 0);
 }
 
 // The month picked in the card.
@@ -74,7 +76,7 @@ export function duesMovementHead(month) {
   const net = Math.round(month?.net);
   const about = month?.degraded ? "about " : "";
   const say = net === 0 ? `Dues are level in ${month?.label}` : `Dues are ${net > 0 ? "up" : "down"} ${about}${money(Math.abs(net))} a month in ${month?.label}`;
-  return red(headed("Monthly dues movement", Number.isFinite(net) && say, "last 6 months", month?.inProgress && "in progress"), net < 0);
+  return red(said("Monthly dues movement", Number.isFinite(net) && say, "last 6 months", month?.inProgress && "in progress"), net < 0);
 }
 
 // Of everyone who joined in these months, who is still here. A month's last share is today's, except this month's own,
@@ -83,7 +85,7 @@ export function cohortHead(feed) {
   const cohorts = (feed?.cohorts || []).filter((c) => c.size > 0 && c.retention?.length > 1);
   const joined = sum(cohorts, (c) => c.size);
   const kept = sum(cohorts, (c) => (c.size * c.retention.at(-1)) / 100);
-  return headed("Retention by cohort", joined >= ENOUGH && `${pct(kept, joined)}% of the customers who joined before this month are still active`, "% of each signup month still active", "last 12 months");
+  return said("Retention by cohort", joined >= ENOUGH && `${pct(kept, joined)}% of the customers who joined before this month are still active`, "% of each signup month still active", "last 12 months");
 }
 
 export function billingHead(billing) {
@@ -92,6 +94,7 @@ export function billingHead(billing) {
   return headed("Billing health", plans?.total > 0 && `${pct(plans.autopay_chargeable, plans.total)}% of plans are on autopay, ${plans.autopay_chargeable} of ${plans.total}`, ...(facts || []));
 }
 
+const plural = (n, word) => `${fmtInt(n)} ${word}${n === 1 ? "" : "s"}`;
 const BAD_VOICEMAIL = 20; // percent of calls
 const CALLS = ["aiHandled", "transferred", "humanAnswered", "voicemail"];
 
@@ -101,7 +104,7 @@ export function callsHead(calls, when) {
   if (!all) return null;
   const share = pct(calls.voicemail || 0, all);
   const by = [`${fmtInt(calls.aiHandled || 0)} AI`, `${fmtInt(calls.humanAnswered || 0)} staff`, calls.transferred > 0 && `${fmtInt(calls.transferred)} transferred`];
-  const head = headed("Calls to voicemail", all >= ENOUGH && `${share}% of calls went to voicemail`, all < ENOUGH && `${share}%`, when, ...by);
+  const head = said("Calls to voicemail", all >= ENOUGH ? `${share}% of calls went to voicemail` : `${fmtInt(calls.voicemail || 0)} of ${plural(all, "call")} went to voicemail`, when, ...by);
   return { all, missed: calls.voicemail || 0, head: red(head, share >= BAD_VOICEMAIL) };
 }
 
@@ -110,8 +113,19 @@ export function bookingsHead(bookings, when) {
   const { ai = 0, customerSelfServe: self = 0, staff = 0, aiPendingReview: waiting = 0, share, error } = bookings || {};
   if (!bookings || error || share == null) return null;
   const shown = Math.round(Number(share) * 100);
+  const all = ai + self + staff;
   const by = [`${fmtInt(ai)} AI`, `${fmtInt(self)} self`, waiting > 0 && `${fmtInt(waiting)} pending`];
-  return { alone: ai + self, staff, head: headed("Booked without staff", ai + self + staff >= ENOUGH && `${shown}% of bookings came in without staff`, ai + self + staff < ENOUGH && `${shown}%`, when, ...by) };
+  return { alone: ai + self, staff, head: said("Booked without staff", all >= ENOUGH ? `${shown}% of bookings came in without staff` : all > 0 && `${fmtInt(ai + self)} of ${plural(all, "booking")} came in without staff`, all < ENOUGH && `${shown}%`, when, ...by) };
+}
+
+/** The call system: what failed or is stuck first, then what is under way, then how long one takes. */
+export function pipelineHead(stats) {
+  const count = (key) => Number(stats?.[key]) || 0;
+  const line = (key, one, many) => count(key) > 0 && `${plural(count(key), "call recording")} ${count(key) === 1 ? one : many}`;
+  const bad = line("failed", "failed", "failed") || line("stalledClaims", "is stuck", "are stuck");
+  const now = line("processing", "is being written up", "are being written up") || line("reviewOpen", "waits for review", "wait for review") || line("parkedRecordings", "is set aside", "are set aside");
+  const time = stats?.p50PassMs7d != null && `A call recording takes ${Math.round(stats.p50PassMs7d / 1000)} seconds to write up`;
+  return red(headed("Call processing", bad || now || time), Boolean(bad));
 }
 
 const PACE = [["revenue", "revenue", "is"], ["servicesCompleted", "visits", "are"], ["newCustomers", "new customers", "are"]];
@@ -128,16 +142,16 @@ export function paceHead({ deltas = {} } = {}) {
 }
 
 export function workdayHead({ leads, booked }, when) {
-  return headed("Leads won", leads >= ENOUGH && `${fmtInt(booked)} of ${fmtInt(leads)} leads are won`, when);
+  return said("Leads won", leads > 0 && `${fmtInt(booked)} of ${plural(leads, "lead")} ${leads === 1 ? "is" : "are"} won`, when);
 }
 
 /** `change` is heroChange() in owner-scorecard.js; `facts` are the figure and what it counts. */
 export function recurringHead(change, ...facts) {
-  return red(headed("Recurring revenue", change && `Recurring revenue is ${change.text}`, ...facts), change?.tone === "bad");
+  return red(said("Recurring revenue", change && `Recurring revenue is ${change.text}`, ...facts), change?.tone === "bad");
 }
 
 export function worthHead({ blendedLtv, blendedCac }) {
-  return headed("LTV and cost to win one", `A plan customer is worth ${money(blendedLtv)} in the first year and costs ${money(blendedCac)} to win`, "last 90 days");
+  return said("LTV and cost to win one", `A plan customer is worth ${money(blendedLtv)} in the first year and costs ${money(blendedCac)} to win`, "last 90 days");
 }
 
 export function secondServiceHead(rows) {

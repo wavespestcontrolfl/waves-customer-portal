@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
-import WorkdayOverview from "../WorkdayOverview";
+import WorkdayOverview, { leadsCard } from "../WorkdayOverview";
 import BuyerViewRow from "../BuyerViewRow";
 import OpsScoreboardCard, { hasOps } from "../OpsScoreboardCard";
 import PaidCallbacksCard from "../PaidCallbacksCard";
@@ -20,7 +20,7 @@ function TodayExtraReports({ buyerView, opsScoreboard, pending, onRetry }) {
       {(!opsScoreboard || hasOps(opsScoreboard)) && (
         <section aria-label="Weekly ops scoreboard">
           <DashboardFeed value={opsScoreboard} pending={pending.opsScoreboard} label="weekly ops scoreboard" onRetry={onRetry}>
-            {opsScoreboard && <div className="grid gap-3"><OpsScoreboardCard data={opsScoreboard} when={opsSub} onRetry={onRetry} /></div>}
+            {opsScoreboard && <div className="grid min-w-0 grid-cols-1 gap-3"><OpsScoreboardCard data={opsScoreboard} when={opsSub} onRetry={onRetry} /></div>}
           </DashboardFeed>
         </section>
       )}
@@ -50,7 +50,7 @@ export default function TodaySection({
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
       <div>
         <KpiStrip gridClassName="charts" section="today" loading={kpisLoading} error={kpisError} ready={!!kpis}>
-          {kpis && <TileCharts id="today" slides={todayCharts(kpis, { targets: kpiTargets, history: kpiHistory })} figures={[]} />}
+          {kpis && <TileCharts groups={todayCharts(kpis, { targets: kpiTargets, history: kpiHistory }, leadsCard(kpis, errors.kpis))} figures={[]} />}
         </KpiStrip>
       </div>
       <TodayExtraReports

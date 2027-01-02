@@ -4,6 +4,7 @@ import { UiSurface } from "../../../components/ui";
 import { formatETDateOnly } from "../../../lib/timezone";
 import { ReportCard } from "./BusinessChart";
 import DashboardFeed from "./DashboardFeed";
+import { pipelineHead } from "./section-headlines";
 
 const count = (value) => Number(value) || 0;
 
@@ -79,7 +80,7 @@ export function CallProcessingCard({ reports = {}, feed }) {
   const { callPipeline } = reports;
   if (callPipeline && !pipelineFacts(callPipeline).length) return null;
   return (
-    <ReportCard title="Call processing">
+    <ReportCard {...pipelineHead(callPipeline)}>
       <div className="space-y-5">
         <DashboardFeed {...feed("callPipeline", callPipeline, "call recordings")}>
           {callPipeline && <Facts title="Recordings" facts={pipelineFacts(callPipeline)} />}

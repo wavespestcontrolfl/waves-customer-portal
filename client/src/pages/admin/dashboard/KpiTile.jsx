@@ -9,7 +9,7 @@ import {
   Sparkline,
 } from "../../../components/dashboard/chartPrimitives";
 import { kpiTargetTone } from "@kpi-targets";
-import { ChartCards, NumberBoxes } from "./BusinessChart";
+import { NumberBoxes, Swipe, cardOf } from "./BusinessChart";
 import { resolveTargetDef } from "./kpi-targets";
 
 // Below this sample size a rate is noise, not signal — fade the tile and say
@@ -48,10 +48,10 @@ function KpiTiles({ error, ready, gridClassName, children }) {
 
 // A tile only when there is a number to show. One that could not be read still gets a KpiTile, with its dash.
 // DRAFT: a section's tiles as chart cards, then the figures that stay figures in one group.
-export function TileCharts({ slides, figures }) {
+export function TileCharts({ groups, figures }) {
   return (
-    <div className="grid gap-3">
-      <ChartCards slides={slides} />
+    <div className="grid min-w-0 grid-cols-1 gap-3">
+      {groups.filter(({ slides }) => slides.length > 0).map(({ label, slides }) => <Swipe key={label} label={label} cards={slides.map(cardOf)} />)}
       <NumberBoxes items={figures} />
     </div>
   );

@@ -10,7 +10,7 @@ import {
   fmtInt,
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
-import { PAIR, ReportCard } from "../BusinessChart";
+import { ReportCard, Swipe } from "../BusinessChart";
 import { KpiStrip, NumbersFailed, TileCharts } from "../KpiTile";
 import { growthCharts } from "../tile-charts";
 import FunnelBySource from "../FunnelBySource";
@@ -25,12 +25,10 @@ function googleReviewsHero(k) {
   const rating = k?.googleReviewRating;
   const count = k?.googleReviewCount;
   const unresponded = Number(k?.googleUnresponded) || 0;
-  const unanswered = unresponded > 0 ? ` · ${fmtInt(unresponded)} unanswered` : "";
   return {
     label: "Google reviews",
     value: rating != null ? `${Number(rating).toFixed(1)}★` : "—",
-    sub: count == null ? null : `${fmtInt(count)} reviews${unanswered}`,
-    alert: unresponded > 0,
+    sub: count == null ? null : <>{fmtInt(count)} reviews{unresponded > 0 && <> · <span className="whitespace-nowrap font-medium text-alert-fg">{fmtInt(unresponded)} unanswered</span></>}</>,
   };
 }
 
@@ -73,8 +71,9 @@ function StaleNote({ label, value, error, onRetry }) {
 
 // A report that was read and has nothing in its `list` gets no card. One not read yet, or not readable, keeps its card and
 // says so. So does one with caveats, which name a part that could not be read.
+const hasNone = (feed, list) => feed != null && !feed[list]?.length && !feed.caveats?.length;
 function Report({ head, list, children, ...feed }) {
-  if (feed.value != null && !feed.value[list]?.length && !feed.value.caveats?.length) return null;
+  if (hasNone(feed.value, list)) return null;
   return <ReportCard {...head}><DashboardFeed {...feed}>{children}</DashboardFeed></ReportCard>;
 }
 
@@ -114,18 +113,20 @@ export default function GrowthSection({
       )}
       <StaleNote {...stale("data", data?.kpis, "Growth data")} />
 
-      <div className={PAIR}>
-        {loaded && <RevenueCard data={data} compare={compare} />}
-        <Report list="cities" head={cityHead(revenueByCity, periodTag(revenueByCity, kpis))} {...feed("revenueByCity", revenueByCity, "revenue by city")}>
-          <RevenueByCity cities={revenueByCity?.cities} />
-        </Report>
-      </div>
+      <Swipe label="Revenue" cards={[
+        loaded && { key: "revenue", node: <RevenueCard data={data} compare={compare} /> },
+        !hasNone(revenueByCity, "cities") && { key: "city", urgent: !revenueByCity, node: (
+          <Report list="cities" head={cityHead(revenueByCity, periodTag(revenueByCity, kpis))} {...feed("revenueByCity", revenueByCity, "revenue by city")}>
+            <RevenueByCity cities={revenueByCity?.cities} />
+          </Report>
+        ) },
+      ]} />
 
       <NumbersFailed failed={growthFailed(data, kpis)} what="growth" onRetry={onRetry} />
       <div>
         <KpiStrip gridClassName="charts" section="growth" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
-            <TileCharts id="growth" slides={growthCharts(kpis, { targets: kpiTargets, history: kpiHistory })}
+            <TileCharts groups={growthCharts(kpis, { targets: kpiTargets, history: kpiHistory })}
               figures={[...(loaded ? heroTiles(data).reverse() : []), { label: "Memberships sold", value: kpis.membershipsSold != null ? fmtInt(kpis.membershipsSold) : "—", sub: kpis.membershipsSold != null ? `new WaveGuard member${kpis.membershipsSold === 1 ? "" : "s"}` : null }]} />
           )}
         </KpiStrip>

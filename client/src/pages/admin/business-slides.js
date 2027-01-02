@@ -12,14 +12,19 @@ function ownerTimeNote(months) {
   return counted ? "Your own office time is counted in some of these months only." : "Your own office time is not counted.";
 }
 
+const NO_FIGURE = { value: "no figure", text: "no figure" };
+// From the first to the last one with a figure. One without, in between, stays as a gap in the line.
+const span = (list, has) => list.slice(list.findIndex(has), list.findLastIndex(has) + 1);
+
 function officeCost({ office }) {
-  const months = office.filter((m) => m.perStop !== null);
+  const saved = (m) => m.perStop !== null;
+  const months = office.filter(saved);
   if (!months.length) return null;
   const [first, last] = [months[0], months.at(-1)];
   return {
     say: `Each stop takes ${money(last.perStop)} of office costs${first === last ? "" : change(Math.round(first.perStop), Math.round(last.perStop), money)}`,
     note: ownerTimeNote(months),
-    line: months.map((m) => ({ ...timeOf({ start: m.month }, { unit: "month" }), amount: m.perStop, value: `${money(m.perStop)} a stop, ${m.stops} stops`, text: money(m.perStop) })),
+    line: span(office, saved).map((m) => ({ ...timeOf({ start: m.month }, { unit: "month" }), amount: m.perStop, ...(saved(m) ? { value: `${money(m.perStop)} a stop, ${m.stops} stops`, text: money(m.perStop) } : NO_FIGURE) })),
   };
 }
 
@@ -32,7 +37,8 @@ function withoutYou({ owner: { owner, other, reason } }) {
 
 // Compares the first and the last time with enough stops to judge; without two, it says the average of them all.
 function stopsAnHour(feed) {
-  const buckets = feed.buckets.filter((b) => b.hours > 0);
+  const worked = (b) => b.hours > 0;
+  const buckets = feed.buckets.filter(worked);
   if (!buckets.length) return null;
   const rate = (b) => (b.stops / b.hours).toFixed(1);
   const enough = buckets.filter((b) => b.stops >= ENOUGH);
@@ -40,7 +46,7 @@ function stopsAnHour(feed) {
   return {
     say: enough.length > 1 ? `Routes fit ${rate(enough.at(-1))} stops an hour${change(Number(rate(enough[0])), Number(rate(enough.at(-1))), (n) => n.toFixed(1))}` : `Routes fit ${all} stops an hour`,
     unfinished: feed.unfinished && buckets.at(-1) === feed.buckets.at(-1),
-    line: buckets.map((b) => ({ ...timeOf(b, feed), amount: b.stops / b.hours, value: `${rate(b)} an hour, ${b.stops} stops`, text: rate(b) })),
+    line: span(feed.buckets, worked).map((b) => ({ ...timeOf(b, feed), ...(worked(b) ? { amount: b.stops / b.hours, value: `${rate(b)} an hour, ${b.stops} stops`, text: rate(b) } : { amount: null, ...NO_FIGURE }) })),
   };
 }
 

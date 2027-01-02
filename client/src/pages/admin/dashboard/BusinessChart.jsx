@@ -1,17 +1,34 @@
 // admin-ui-standard: v1
 // DRAFT for the owner's picture. The one look of every card on the Business tab, made of the shared report parts: the point
 // in one sentence, one gray line, the same gap, then the chart. Number boxes with nothing to compare share one row.
+import { Fragment } from "react";
 import { MoneySummaryGrid } from "../../../components/admin/MoneyLayout";
 import { CHART_BAR, CHART_BAR_SOFT, SplitBar } from "../../../components/dashboard/chartPrimitives";
-import { BarRows, Exhibit } from "../../../components/dashboard/exhibits";
+import { BarRows, ChartSlides, Exhibit } from "../../../components/dashboard/exhibits";
 import SmoothLine from "../../../components/dashboard/SmoothLine";
 import { cn } from "../../../components/ui";
 
-export const PAIR = "grid gap-3 empty:hidden md:grid-cols-2 md:[&>:last-child:nth-child(odd)]:col-span-2";
+// Side by side on a computer: three to a row where they fit, and never a hole beside the last one.
+const ROW = "md:gap-3 max-xl:[&>*:last-child:nth-child(odd)]:col-span-full";
+const THREE = "xl:!grid-cols-3";
+
+/** Cards on one subject, swiped on a phone. A card is { key, urgent, node }; an `urgent` one (a loss, a missed goal, a number
+ * that could not be read) is never behind a swipe: it stands above the others. */
+export function Swipe({ label, cards }) {
+  const shown = cards.filter(Boolean);
+  const calm = shown.filter((card) => !card.urgent);
+  const draw = ({ key, node }) => <Fragment key={key}>{node}</Fragment>;
+  return (
+    <div className="grid grid-cols-1 gap-3 empty:hidden">
+      {shown.filter((card) => card.urgent).map(draw)}
+      {calm.length > 0 && <ChartSlides label={label} className={cn(ROW, calm.length === 3 && THREE)}>{calm.map(draw)}</ChartSlides>}
+    </div>
+  );
+}
 
 /** `title`, `sub` and `bad` are what section-headlines.js answers. */
 export function ReportCard({ title, sub, bad, className, children }) {
-  const gray = sub?.replaceAll(" · ", "\u00a0· "); // a wrapped line never starts with a dot
+  const gray = sub && (sub[0].toUpperCase() + sub.slice(1)).replaceAll(" · ", "\u00a0· "); // a wrapped line never starts with a dot
   return <Exhibit headline={{ say: title, sub: gray, bad }} className={cn("min-w-0", className)}>{children}</Exhibit>;
 }
 
@@ -30,7 +47,8 @@ export function PartOfWhole({ pct, label, rest, color = CHART_BAR }) {
 }
 
 /** A slide of tile-charts.js: `line` over time, `parts` of one whole, or `rows` to compare. */
-export function ChartBody({ slide: { name, line, parts, rows, whole, unfinished } }) {
+export function ChartBody({ slide: { name, line, parts, rows, whole, unfinished, unread } }) {
+  if (unread) return <div className="text-22 font-medium leading-tight text-[var(--waves-navy)]">—</div>;
   if (line) return <SmoothLine points={line} label={name} unfinished={unfinished} />;
   if (parts) return <Split parts={parts} />;
   return rows ? <BarRows rows={rows} max={whole} /> : null;
@@ -38,15 +56,23 @@ export function ChartBody({ slide: { name, line, parts, rows, whole, unfinished 
 
 const pointOf = (point) => ({ ...point, value: point.amount, spoken: point.value });
 // business-slides.js writes its cards for the swiping card: the same numbers, in this look. Who did the stops is one whole.
-function fromSlide({ name, say, note, line, rows, ...slide }) {
+function fromSlide({ name, state, say, note, line, rows, ...slide }) {
   const whole = name === "Without you";
-  return { ...slide, name, title: say || name, sub: [say && name, note].filter(Boolean).join(" · "), line: line?.map(pointOf), parts: whole ? rows : undefined, rows: whole ? undefined : rows };
+  return { ...slide, name, title: say || name, sub: state ? name : note, line: line?.map(pointOf), parts: whole ? rows : undefined, rows: whole ? undefined : rows };
 }
 
-/** Chart cards, two to a row on a computer. */
-export const ChartCards = ({ slides }) => <div className={PAIR}>{slides.map((slide) => <ReportCard key={slide.name} {...slide}><ChartBody slide={slide} /></ReportCard>)}</div>;
-/** The first cards of the Business tab. */
-export const FirstCards = ({ slides, old }) => <div aria-busy={old} className={cn(old && "opacity-60")}><ChartCards slides={slides.map(fromSlide)} /></div>;
+export const cardOf = (slide) => ({ key: slide.name, urgent: slide.bad || slide.unread, node: <ReportCard {...slide}><ChartBody slide={slide} /></ReportCard> });
+/** The first cards of the Business tab: the two lines in one row, and the split bar, half as tall, under them. */
+export function FirstCards({ slides, old }) {
+  const cards = slides.map(fromSlide).map(cardOf);
+  const split = cards.filter(({ key }) => key === "Without you");
+  return (
+    <div aria-busy={old} className={cn("grid min-w-0 grid-cols-1 gap-3", old && "opacity-60")}>
+      <Swipe label="Office cost and stops an hour" cards={cards.filter((card) => !split.includes(card))} />
+      {split.map(({ key, node }) => <Fragment key={key}>{node}</Fragment>)}
+    </div>
+  );
+}
 
 // Two to a row on a phone and never cut at the edge, as the Mixing calculator does; a last box alone fills its row.
 const BOXES = cn(

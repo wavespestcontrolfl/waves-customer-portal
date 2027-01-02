@@ -103,7 +103,7 @@ export function RevenueTrendArea({ current = [], prior = [], names = [] }) {
     const before = prior[i]?.total;
     const name = formatETDateOnly(date, { month: 'short', day: 'numeric' });
     return {
-      key: date, name, label: name, value: Number(total) || 0, text: fmtMoneyCompact(total),
+      key: date, name, label: name, value: total ?? null, text: total == null ? "no figure" : fmtMoneyCompact(total),
       spoken: before == null ? fmtMoney(total) : `${fmtMoney(total)}, ${fmtMoney(before)} the month before`,
       ...(prior.length > 0 && { soft: before ?? null }),
     };
