@@ -7,7 +7,7 @@ const {
 } = require('../services/sms-stall-tracker');
 const { OPEN_CALENDAR } = require('../services/followup-sla-watcher');
 
-function makeMockConn({ outbounds = [], calls = [] } = {}) {
+function makeMockConn({ outbounds = [], calls = [], customers = [] } = {}) {
   const whereRaws = [];
   const updates = [];
   const fn = jest.fn((table) => {
@@ -19,7 +19,7 @@ function makeMockConn({ outbounds = [], calls = [] } = {}) {
       whereRaw: (sql, params) => { whereRaws.push({ table, sql: String(sql), params }); return chain; },
       modify: () => chain,
       orderBy: () => chain,
-      select: async () => (table === 'sms_log' ? outbounds : calls),
+      select: async () => ({ sms_log: outbounds, customers })[table] || calls,
       update: async (patch) => { updates.push({ table, patch }); return 1; },
     };
     return chain;
@@ -85,6 +85,20 @@ describe('sms-stall-tracker', () => {
     } finally {
       mockNotif.mockRestore();
     }
+  });
+
+  test('names every waiting customer from one read, and a name the alert rule refuses costs no alert', async () => {
+    const now = new Date('2026-12-15T15:45:00.000Z');
+    const waiting = (id, customer_id, phone) => ({ id, customer_id, to_phone: phone, message_body: 'Checking on it now.', created_at: '2026-12-15T15:00:00.000Z' });
+    const conn = makeMockConn({
+      outbounds: [waiting('s1', 'c-1', '+15555550101'), waiting('s2', 'c-2', '+15555550102'), waiting('s3', 'c-3', '+15555550103')],
+      customers: [{ id: 'c-1', first_name: 'Pat', last_name: 'Example' }, { id: 'c-2', first_name: 'J.', last_name: 'Fixture' }, { id: 'c-3', first_name: 'Moved', last_name: '2026-12-01' }],
+    });
+    const { composeAdminAlert } = require('../services/admin-alert-compose');
+    const raiseAlert = jest.fn(async (_category, spec) => composeAdminAlert(spec));
+    expect(await notifyOverdueStallThreads({ conn, now, openMinutes: 30, calendar: OPEN_CALENDAR, raiseAlert })).toMatchObject({ checked: 3, alerted: 3 });
+    expect(raiseAlert.mock.calls.map(([, spec]) => spec.action)).toEqual(['text Pat Example back', 'text J Fixture back', 'Follow up on waiting text thread']);
+    expect(conn.mock.calls.filter(([table]) => table === 'customers')).toHaveLength(1);
   });
 
   test('does not count closed after-hours minutes toward the 30-minute open SLA', async () => {

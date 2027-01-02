@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { amountText, coversText, spotText } from "../../lib/lawn-doses";
+import { amountText, coversText, spotMixes, spotText } from "../../lib/lawn-doses";
 import { visitProtocolForAsk } from "../../lib/visit-product-rates";
 import LawnMixSheet from "./LawnMixSheet";
 import { VisitRatesContext } from "./useVisitRate";
@@ -46,6 +46,25 @@ describe("the lawn mix sheet", () => {
     cleanup();
     show([artavia]);
     expect(screen.queryByRole("heading", { name: "Only if you see it" })).toBeNull();
+  });
+
+  it("gives a product for two pests each pest's own rate, and no slider where grubs have only one", () => {
+    const steps = [{ label: "Low", ratePer1000: 0.2203 }, { label: "High", ratePer1000: 0.2938 }];
+    show([{ ...ARENA, lawnDose: dose({ sqft: null, waterGal: null, reason: "Chinch bugs or grubs, used first", rate: { ratePer1000: 0.2203, unit: "oz", galPer1000: 4 }, rateSteps: steps, grubRatePer1000: 0.2938 }) }]);
+    const under = (problem) => { const summary = screen.getByText(problem).closest("summary"); fireEvent.click(summary); return within(summary.closest("details")); };
+    const [chinch, grubs] = [under("Chinch bugs"), under("Grubs")];
+    expect(amountBeside(chinch, "Arena")).toHaveTextContent("Add 6.2 g");
+    expect(chinch.getByRole("slider")).toBeInTheDocument();
+    expect(amountBeside(grubs, "Arena")).toHaveTextContent("Add 8.3 g");
+    expect(grubs.queryByRole("slider")).toBeNull();
+  });
+
+  it("lists fire ant mounds by the ounces of a mound in a month its line names crickets first", () => {
+    show([{ ...ARENA, name: "Crosscheck", lawnDose: dose({ sqft: null, waterGal: null, reason: "Small mole crickets on the tunnel areas", conditions: ["Late in the day", "Fire ant mounds only, never the whole lawn"], rate: { ratePer1000: 0.5, unit: "fl oz", galPer1000: 2 }, flOzPerMound: 1 }) }]);
+    const mounds = within(screen.getByText("Fire ant mounds").closest("details"));
+    expect(mounds.getByText("1 fl oz on each mound")).toBeInTheDocument();
+    expect(mounds.queryByText("Late in the day")).toBeNull();
+    expect(amountBeside(within(screen.getByText("Mole crickets").closest("details")), "Crosscheck")).toHaveTextContent("Add 1 fl oz");
   });
 
   it("splits a lawn past one tank into equal fills, never the whole amount in one", () => {
@@ -279,5 +298,19 @@ describe("the yearly limit beside a slider", () => {
     render(<VisitRatesContext.Provider value="v-off"><LawnMixSheet colors={{}} card={cardWith([CERTAINTY])} lawn={{}} /></VisitRatesContext.Provider>);
     fireEvent.change(screen.getByRole("slider", { hidden: true }), { target: { value: "1" } });
     expect(await screen.findByText("Yearly limit could not be checked.")).toBeInTheDocument();
+  });
+});
+
+describe("what goes in the Celsius tank", () => {
+  const named = (name, reason) => ({ id: name, name, lawnDose: { reason, notes: name === "Celsius WG" ? [] : ["Tank mix with Celsius WG."], conditions: [] } });
+  const mixNames = (products) => spotMixes(products).map((mix) => mix.map(({ name }) => name));
+
+  it("is the surfactant, which names no weed; Certainty, for sedge, stands on its own", () => {
+    expect(mixNames([named("Celsius WG", "weed spots"), named("Certainty Turf Herbicide", "only where you see sedge or kyllinga or crowfootgrass"), named("LESCO 90/10 Nonionic Surfactant", null)]))
+      .toEqual([["Celsius WG", "LESCO 90/10 Nonionic Surfactant"], ["Certainty Turf Herbicide"]]);
+  });
+
+  it("keeps a product for the same weeds in the mix", () => {
+    expect(mixNames([named("Celsius WG", "weed spots"), named("Certainty Turf Herbicide", "weed spots")])).toEqual([["Celsius WG", "Certainty Turf Herbicide"]]);
   });
 });

@@ -45,6 +45,41 @@ beforeEach(() => {
   arrivalRoute.evaluateArrivalPlacement.mockReturnValue(feasible);
 });
 
+describe('filterOfferedSlots — the day reads', () => {
+  const week = Array.from({ length: 7 }, (_, i) => slot(addDays(TODAY, i + 1), '09:00'));
+  async function mostAtOnce(conn) {
+    let open = 0;
+    let most = 0;
+    arrivalRoute.loadArrivalRouteContext.mockImplementation(async () => {
+      open += 1;
+      most = Math.max(most, open);
+      await new Promise((resolve) => { setTimeout(resolve, 5); });
+      open -= 1;
+      return { rows: [] };
+    });
+    const { slots: out } = await run([...week, slot(week[0].date, '13:00')], { conn });
+    expect(out).toHaveLength(8);
+    expect(arrivalRoute.loadArrivalRouteContext).toHaveBeenCalledTimes(7); // each technician-day once
+    return most;
+  }
+
+  test('four days are read at once, never more', async () => {
+    expect(await mostAtOnce(undefined)).toBe(4);
+  });
+
+  test('inside a transaction the days are read one at a time', async () => {
+    expect(await mostAtOnce({ isTransaction: true })).toBe(1);
+  });
+
+  test('no day read starts after the time is up', async () => {
+    arrivalRoute.loadArrivalRouteContext.mockImplementation(() => new Promise((resolve) => { setTimeout(() => resolve({ rows: [] }), 60); }));
+    const { slots: out } = await run(week, { budgetMs: 20 });
+    expect(out).toEqual(week);
+    await new Promise((resolve) => { setTimeout(resolve, 90); });
+    expect(arrivalRoute.loadArrivalRouteContext).toHaveBeenCalledTimes(4);
+  });
+});
+
 describe('filterOfferedSlots — which outcomes remove a slot', () => {
   test('removes a slot only when the result is arrival_window', async () => {
     const reasons = ['arrival_window', 'route_unverified', 'return_time', 'arrival_margin', 'day_overcommitted'];

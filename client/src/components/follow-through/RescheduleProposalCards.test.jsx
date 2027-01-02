@@ -512,3 +512,13 @@ it('previews a cancel proposal via /preview-cancel and pins /confirm-cancel to i
   }));
   expect(await screen.findByRole('status')).toHaveTextContent(/Cancelled Synthetic Caller's appointment/);
 });
+
+it('says in plain words that the list could not load, and Retry reads it again', async () => {
+  adminFetch.mockRejectedValueOnce(new Error('column "x" does not exist')).mockResolvedValue(FEED);
+  render(<RescheduleProposalCards ui={ui} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Reschedule proposals could not load.');
+  expect(screen.queryByText(/column/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByText('Reschedule request · Synthetic Caller')).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});

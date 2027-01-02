@@ -52,6 +52,16 @@ async function yearlyAgreement(conn, visit, day, { home, primary }) {
   return null;
 }
 
+// Whether this home's bond pays for repairs: only when the customer signed the repair wording (owner 2026-12-30). A bond signed earlier, or
+// with no signed agreement on record, is not known to. The agreement names the customer's own home, so another home is not either.
+async function bondRepairs(conn, visit, { home, primary }) {
+  if (home !== primary) return false;
+  const signed = await conn('customer_contracts')
+    .where({ customer_id: visit.customer_id, status: 'signed', document_template_key: 'service_agreement.termite_bond_retreatment' })
+    .orderBy('signed_at', 'desc').first('contract_text_snapshot');
+  return /THIS BOND IS FOR REPAIR AND RETREATMENT/.test(signed?.contract_text_snapshot || '');
+}
+
 // What pays for a treatment when termites are back: the home's bond, or the signed yearly agreement, which promises the same. Null: neither.
 async function coverageOf(conn, visit) {
   const day = dateOnlyString(visit.scheduled_date);
@@ -62,16 +72,25 @@ async function coverageOf(conn, visit) {
   const bond = await require('./termite-bond-ask').openBonds(conn).where('b.customer_id', visit.customer_id)
     .whereRaw('coalesce(anchor.property_id, ?::uuid) is not distinct from ?::uuid', [primary, home])
     .orderBy('b.renews_at', 'desc').first('b.term_years', conn.raw("to_char(b.renews_at, 'YYYY-MM-DD') as ends"));
-  if (bond?.ends >= day) return { kind: 'bond', years: bond.term_years, ends: bond.ends };
+  if (bond?.ends >= day) {
+    const repairs = (await read('agreement', visit.id, bondRepairs(conn, visit, { home, primary }))) === true;
+    return { kind: 'bond', years: bond.term_years, ends: bond.ends, repairs };
+  }
   return yearlyAgreement(conn, visit, day, { home, primary });
 }
 
-async function homeFacts(conn, visitId) {
+/** The visit, and what covers its home, still being read. A stop with both termite cards gives them one of these (step-cards.js). */
+async function termiteHome(conn, visitId) {
   const visit = await read('visit', visitId, conn('scheduled_services').where({ id: visitId }).first());
+  return visit ? { visit, coverage: read('bond', visitId, coverageOf(conn, visit)) } : {};
+}
+
+async function homeFacts(conn, visitId, home = termiteHome(conn, visitId)) {
+  const { visit, coverage: covered } = await home;
   if (!visit) return {};
   const [stations, coverage, quoted] = await Promise.all([
     read('stations', visitId, stationFacts(conn, visit.customer_id)),
-    read('bond', visitId, coverageOf(conn, visit)),
+    covered,
     read('quote', visitId, require('./station-placement').quotedCount(visit, 'termite')),
   ]);
   return { ...stations, coverage, quoted };
@@ -93,10 +112,10 @@ async function baitCard(conn, home = {}) {
 }
 
 /** Puts the card on each bait station procedure of a stop. */
-async function attachBaitCards(procedures, visitId, conn) {
+async function attachBaitCards(procedures, visitId, conn, home = () => termiteHome(conn, visitId)) {
   const mine = procedures.filter((procedure) => procedure && isBait(procedure));
   if (!mine.length) return;
-  const card = await baitCard(conn, await homeFacts(conn, visitId));
+  const card = await baitCard(conn, await homeFacts(conn, visitId, home()));
   mine.forEach((procedure) => { procedure.baitStations = card; });
 }
 
@@ -106,4 +125,4 @@ async function withBaitCard(sop, conn, visitId = null) {
   return { ...sop, baitStations: await baitCard(conn, visitId ? await homeFacts(conn, visitId) : {}) };
 }
 
-module.exports = { attachBaitCards, withBaitCard };
+module.exports = { termiteHome, attachBaitCards, withBaitCard };

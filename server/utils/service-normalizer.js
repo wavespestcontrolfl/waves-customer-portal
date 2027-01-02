@@ -216,7 +216,7 @@ function detectServiceCategory(serviceType) {
   // combined names keep their own categories (audit 2026-07-18 P2: a
   // 'Tree & Shrub Fertilization' visit completed as a LAWN record and
   // skipped the typed tree & shrub report flow entirely).
-  const treeShrubToken = s.includes('tree') || s.includes('shrub') || s.includes('ornamental') || s.includes('palm') || s.includes('arborjet');
+  const treeShrubToken = /tree|shrub|ornamental|palm|arborjet|bed weed/.test(s);
   const lawnSurfaceToken = s.includes('lawn') || s.includes('turf') || s.includes('sod') || s.includes('dethatch') || s.includes('top dress') || s.includes('aerat');
   if (treeShrubToken && !lawnSurfaceToken && !s.includes('mosquito') && !s.includes('termite') && !s.includes('wdo')) return 'tree_shrub';
   if (s.includes('lawn') || s.includes('turf') || s.includes('fertil') || s.includes('weed') || s.includes('dethatch') || s.includes('top dress') || s.includes('aerat') || s.includes('sod')) return 'lawn';

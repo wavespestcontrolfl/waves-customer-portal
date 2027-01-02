@@ -30,12 +30,14 @@ const NOT_FINISHED = 'It started but sent no report by its deadline. Open its ch
 const JOBS = [
   { id: 'weekly-flaky-tests', title: 'Weekly flaky test fixes', weekday: 6, time: '01:23', hours: 12 },
   { id: 'docs-daily-check', title: 'Docs: daily check', time: '04:45', hours: 6 },
+  { id: 'facts-nightly', title: 'Facts: what chats could not find or prove', time: '03:12', hours: 3 },
   { id: 'late-checks', title: 'Late checks: each morning', time: '04:52', hours: 3 },
   { id: 'morning-list', title: 'Morning list: waiting on you', time: '06:38', hours: 2 },
   // After the 5:30 AM email and the 7:45 AM alert agent, so it judges what those two left.
   { id: 'alerts-daily-audit', title: 'Alerts: daily check', time: '08:11', hours: 3 },
   { id: 'weekly-ai-mistakes', title: 'Weekly fixes for repeated AI mistakes', weekday: 0, time: '05:23', hours: 12 },
   { id: 'weekly-agent-health', title: 'Weekly: full agent health check', weekday: 1, time: '05:34', hours: 3 },
+  { id: 'weekly-speed', title: 'Weekly: what got slower', weekday: 1, time: '05:52', hours: 3 },
   { id: 'docs-monday-score', title: 'Docs: Monday score', weekday: 1, time: '06:44', hours: 2 },
   { id: 'weekly-unused-code', title: 'Weekly cleanup of unused code', weekday: 2, time: '02:17', hours: 12 },
   { id: 'docs-weekly-area', title: 'Docs: weekly deep check of one area', weekday: 3, time: '03:40', hours: 6 },

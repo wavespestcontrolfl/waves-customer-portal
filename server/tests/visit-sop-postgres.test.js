@@ -157,7 +157,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
       const [bond] = await mockPg('termite_bonds').insert({ customer_id: customerId, scheduled_service_id: anchor.id, service_type: 'Termite Bond Service (5-Year Term)', term_years: 5, started_at: '2024-03-03', renews_at: '2029-03-03' }).returning('id');
       expect((await card()).coverage).toBeNull();
       await mockPg('scheduled_services').where({ id: anchor.id }).update({ property_id: home });
-      expect((await card()).coverage).toEqual({ kind: 'bond', years: 5, ends: '2029-03-03' });
+      expect((await card()).coverage).toEqual({ kind: 'bond', years: 5, ends: '2029-03-03', repairs: false });
       await mockPg('termite_bonds').where({ id: bond.id }).update({ renews_at: '2026-06-10' });
       expect((await card()).coverage).toMatchObject({ kind: 'bond', ends: '2026-06-10' });
       await mockPg('termite_bonds').where({ id: bond.id }).update({ renews_at: '2026-06-09' });
@@ -222,7 +222,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
       const lawn = async (fields) => loadVisitSop(await visit('lawn_care_recurring', { grass: 'st_augustine', scheduled_date: '2027-02-10', ...fields }));
       const rounds = await lawn({ recurring_pattern: 'lawn_rounds_9' });
       expect(rounds).toMatchObject({ available: true, service: { month: 'Apr' } });
-      expect(rounds.primaryLines.join(' ')).toContain('Dimension 0.21% 18-0-10');
+      expect(rounds.primaryLines.join(' ')).toContain('LESCO Stonewall 0.37% 18-0-10');
       expect((await lawn({ recurring_pattern: 'monthly' })).service.month).toBe('Feb');
       expect((await lawn({ recurring_pattern: 'monthly', grass: 'bermuda' })).grass).toContain('Bermuda');
       // A Bahia lawn has the same steps, under its own name, with what stays off it first among the safety rules.

@@ -71,7 +71,7 @@ const mount = (tab) => render(tab === 'calls'
   ? <CallRoutingPanel />
   : <MemoryRouter initialEntries={[`/admin/settings?tab=${tab}`]}><SettingsPage /></MemoryRouter>);
 
-it.each([...Object.entries(PAGES), ['calls', field('AI phone number')]])('%s opens again on what it last held, locked until the server answers', async (tab, row) => {
+it.each([...Object.entries(PAGES), ['calls', field('AI phone number or SIP address')]])('%s opens again on what it last held, locked until the server answers', async (tab, row) => {
   waiting = [];
   mount(tab);
   expect(row()).toBeFalsy();

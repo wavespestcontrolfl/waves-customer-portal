@@ -23,6 +23,7 @@
 
 const logger = require('./logger');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
+const { withoutBedWeeds } = require('../utils/bed-weed-plan-identity');
 
 const TITLE = 'Before you book';
 
@@ -232,6 +233,7 @@ const RESIDENTIAL_SERVICE_KEY_FAMILY = new Map([
   ['palm_injection', 'palm'],
   ['mosquito', 'mosquito'],
   ['one_time_mosquito', 'mosquito'],
+  ['bed_weed_control', 'tree_shrub'],
   ['mosquito_misting', 'mosquito'],
   ['mosquito_misting_installation', 'mosquito'],
   ['termite_bait', 'termite'],
@@ -277,7 +279,7 @@ function familiesForRow(row) {
   if (rawService && RESIDENTIAL_SERVICE_KEY_FAMILY.has(rawService)) {
     matched.add(RESIDENTIAL_SERVICE_KEY_FAMILY.get(rawService));
   }
-  const text = rowTextForFamily(row);
+  const text = withoutBedWeeds(rowTextForFamily(row));
   const patternText = text.replace(/\bfire\s?ants?\b/g, 'fireant');
   if (/\blawn\s+plugging\b|\bsod\s+plugs?\b/.test(text)) matched.add('lawn');
   for (const [family, pattern] of FAMILY_PATTERNS) {

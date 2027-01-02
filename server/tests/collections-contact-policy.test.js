@@ -60,7 +60,7 @@ function chain({ result = [], first } = {}) {
 
 function setDbTables(tables) {
   db.mockImplementation((table) => {
-    const supply = tables[table];
+    const supply = tables[table] || (table === 'payment_plans' ? chain() : undefined);
     if (!supply) throw new Error(`Unexpected db table ${table}`);
     if (Array.isArray(supply)) {
       if (!supply.length) throw new Error(`Exhausted db queue for ${table}`);
@@ -166,6 +166,7 @@ describe('baseline', () => {
       call_log: [chain({ first: undefined })],
       invoice_followup_sequences: [chain({ first: { touches_sent: 2 } })],
       activity_log: [chain({ result: [{ count: '0' }] })],
+      payment_plans: [chain()],
     }));
     const heldDatabase = jest.fn((table) => {
       const queue = tableQueues.get(table);
@@ -186,7 +187,7 @@ describe('baseline', () => {
     expect(isDunningStopped).toHaveBeenCalledWith('inv-1', heldDatabase);
     expect(isDunningStopped).toHaveBeenCalledWith('inv-legacy', heldDatabase);
     expect(heldDatabase.mock.calls.map(([table]) => table)).toEqual([
-      'customers', 'invoices', 'collections_flags', 'messaging_suppression',
+      'customers', 'invoices', 'payment_plans', 'collections_flags', 'messaging_suppression',
       'collections_contact_ledger', 'call_log', 'invoice_followup_sequences',
       'activity_log', 'collections_contact_ledger',
     ]);

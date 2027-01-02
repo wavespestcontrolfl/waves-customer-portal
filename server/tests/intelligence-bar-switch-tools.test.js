@@ -15,7 +15,7 @@ const mockGates = [
   gate('GATE_BONUS_PLAN', { value: 'shadow', summary: 'Counts plans.' }),
   gate('GATE_MYSTERY_BADGE', { set: false, value: null }),
 ];
-jest.mock('../services/gate-list', () => ({ listGates: () => mockGates, mentionedGates: (name, text) => (String(text || '').match(/GATE_[A-Z_]+/g) || []).filter((n) => n !== name) }));
+jest.mock('../services/gate-list', () => ({ prepareGateList: async () => {}, listGates: () => mockGates, mentionedGates: (name, text) => (String(text || '').match(/GATE_[A-Z_]+/g) || []).filter((n) => n !== name) }));
 const { executeSwitchTool } = require('../services/intelligence-bar/switch-tools');
 const ask = (about) => executeSwitchTool('explain_switch', { about });
 

@@ -21,7 +21,7 @@ Adam approved this on 2026-12-23: GitHub refuses a portal merge unless the full 
 
 **Batches (on; seen running 2026-12-30).** Adam asked for this on 2026-12-24. While the repository variable `MERGE_BATCH` is `on`, PRs that Codex has passed share one full `tests` run instead of each having its own.
 
-- Up to 4 PRs that need the same kind of tests go on top of `main` together. At most 3 batches run at once. When it is quiet, a PR goes alone at once.
+- Up to 4 PRs that need the same kind of tests go on top of `main` together. At most 3 batches run at once. When it is quiet, a PR goes alone at once. A PR that clashes with `main` waits outside the line until the clash is fixed.
 - Green: every PR in the batch gets `ready to merge`, and each is merged as before. Nothing merges by itself.
 - Red: each PR in it is tested alone, so one bad PR does not hold the others. To try a red one again without a new commit, re-run its failed jobs in GitHub.
 - Adding or removing `run-ci` still works: it asks for a place in a batch. The label `tests-alone` gives a PR its own run. A draft needs it, because batches skip drafts, and so does a PR that changes a workflow file.

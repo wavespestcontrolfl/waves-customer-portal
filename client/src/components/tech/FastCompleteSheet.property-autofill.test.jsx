@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // PR 3 (GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL): property-sized General Pest
-// tanks, Taurus SC 0.4 fl oz/gal (0.03%) & 4x/yr EPA 53883-279 compliance guards,
+// tanks, Navigator SC 0.8 fl oz/gal (0.06%) & 2x/yr EPA 93182-23 compliance guards,
 // Crosscheck Plus <= 0.64 fl oz/gal EPA 10404-120 ceiling, unknown-size labeling,
 // Mosquito/Fire Ant/Tick auto-fill, TopChoice EPA 432-1217 1x/12-month fail-closed guard,
 // and explicit non-autofill for Termite/Rodent bait station cartridges.
@@ -19,7 +19,7 @@ beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const PRODUCTS = [
-  { id: 'tau', name: 'Taurus SC', epa_reg_number: '53883-279', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'tau', name: 'Navigator SC', epa_reg_number: '93182-23', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'cc', name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120', category: 'Insecticide', default_rate: '0.25-1', default_unit: 'fl_oz/gal' },
   { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
   { id: 'poly', name: 'Adjourn SC', category: 'Insecticide', default_rate: '0.75-1.5', default_unit: 'fl_oz/gal' },
@@ -87,7 +87,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     }
   });
 
-  test('General Pest 3,200 sq ft home opens on its own Taurus and Crosscheck tanks with Taurus stamped 0.4 fl oz/gal (no false over-limit warning on 4th 0.03% visit)', async () => {
+  test('General Pest 3,200 sq ft home opens on its own Taurus and Crosscheck tanks with Taurus stamped 0.8 fl oz/gal (no over-limit warning on the 2nd 0.06% visit)', async () => {
     const svc = {
       id: 'svc-gp6', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest',
       reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed',
@@ -95,37 +95,36 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     const request = mockSheetRequest({
       service: svc,
       dosageHints: { homeSqft: 3200, homeSqftSource: 'lookup' },
-      // 3 low-rate visits already applied this year -> 4th 0.03% fits (eligible=true), 0.06% does NOT fit (eligibleHigh=false).
-      taurusYearly: { count: 3, high: 0, low: 3, eligible: true, eligibleHigh: false, year: 2026 },
+      // One 0.06% visit already this year: the second fits.
+      taurusYearly: { count: 1, high: 1, low: 0, eligible: true, eligibleHigh: true, year: 2026 },
     });
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect(await screen.findByRole('button', { name: /^Taurus SC — ¾ gal/ })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /^Navigator SC — ¾ gal/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^LESCO Crosscheck Plus — 2¼ gal/ })).toBeTruthy();
-    // Must NOT falsely warn over-limit because rateInput='0.4' classifies the tank as 0.03%.
-    expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
+    expect(screen.queryByText(/Over the label's yearly Navigator limit/i)).toBeNull();
 
-    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 0.3 fl oz' })).toBeTruthy();
-    expect(within(productLine('Taurus SC')).getByText('0.4 fl oz per gallon')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Navigator SC — ¾ gal · 0.6 fl oz' })).toBeTruthy();
+    expect(within(productLine('Navigator SC')).getByText('0.8 fl oz per gallon')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'LESCO Crosscheck Plus — 2¼ gal · 1.41 fl oz' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'LESCO 90/10 Nonionic Surfactant — 2¼ gal · 0.14 fl oz' })).toBeTruthy();
 
-    // More gallons at the same mix is still 0.03%.
-    typeGallons('Taurus SC', '8');
-    expect(screen.getByRole('button', { name: 'Taurus SC — 8 gal · 3.2 fl oz' })).toBeTruthy();
-    expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
+    // More gallons at the same mix is still one 0.06% treatment.
+    typeGallons('Navigator SC', '8');
+    expect(screen.getByRole('button', { name: 'Navigator SC — 8 gal · 6.4 fl oz' })).toBeTruthy();
+    expect(screen.queryByText(/Over the label's yearly Navigator limit/i)).toBeNull();
   });
 
-  test('an amount typed on a spray works out its gallons, and stands until gallons are tapped', async () => {
+  test('an amount typed on a spray works out its gallons, and stands when gallons are tapped', async () => {
     const svc = { id: 'svc-typed', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest', reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed' };
     const base = mockSheetRequest({ service: svc, dosageHints: { linearFtPerimeter: 240 } });
     render(<FastCompleteSheet service={svc} request={base} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByRole('button', { name: 'Taurus SC — ¾ gal · 0.3 fl oz' });
-    fireEvent.change(within(productLine('Taurus SC')).getByLabelText('How much?'), { target: { value: '0.6' } });
-    expect(screen.getByRole('button', { name: 'Taurus SC — 1½ gal · 0.6 fl oz' })).toBeTruthy();
-    tapGallons('Taurus SC', '2');
-    expect(screen.getByRole('button', { name: 'Taurus SC — 2 gal · 0.8 fl oz' })).toBeTruthy();
+    await screen.findByRole('button', { name: 'Navigator SC — ¾ gal · 0.6 fl oz' });
+    fireEvent.change(within(productLine('Navigator SC')).getByLabelText('How much?'), { target: { value: '1.2' } });
+    expect(screen.getByRole('button', { name: 'Navigator SC — 1½ gal · 1.2 fl oz' })).toBeTruthy();
+    tapGallons('Navigator SC', '2');
+    expect(screen.getByRole('button', { name: 'Navigator SC — 2 gal · 1.2 fl oz' })).toBeTruthy();
     shownFeetByStop.clear();
     pickedFeetByStop.clear();
   });
@@ -136,10 +135,10 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     const base = mockSheetRequest({ service: svc, dosageHints: { homeSqft: 3200, homeSqftSource: 'lookup' } });
     const request = async (path, opts) => { if (!path.endsWith('/complete')) return base(path, opts); sent = JSON.parse(opts.body); return { success: true, serviceRecordId: 'rec-typed' }; };
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByRole('button', { name: 'Taurus SC — How much?' });
-    fireEvent.click(within(productLine('Taurus SC')).getByRole('button', { name: 'Change amount' }));
-    fireEvent.change(within(productLine('Taurus SC')).getByLabelText('How much?'), { target: { value: '0.45' } });
-    expect(within(productLine('Taurus SC')).getByText(/0\.4 fl oz per gallon/)).toBeTruthy();
+    await screen.findByRole('button', { name: 'Navigator SC — How much?' });
+    fireEvent.click(within(productLine('Navigator SC')).getByRole('button', { name: 'Change amount' }));
+    fireEvent.change(within(productLine('Navigator SC')).getByLabelText('How much?'), { target: { value: '0.45' } });
+    expect(within(productLine('Navigator SC')).getByText(/0\.8 fl oz per gallon/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
@@ -148,10 +147,10 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     await vi.waitFor(() => expect(sent).toBeTruthy());
     expect(sent.products.map((p) => [p.productId, p.totalAmount, p.amountUnit])).toEqual([['tau', 0.45, 'fl_oz']]);
     expect(sent.products[0]).not.toHaveProperty('sprayedGallons');
-    expect(sent.products[0]).toMatchObject({ rate: 0.4, rateUnit: 'fl_oz/gal' });
+    expect(sent.products[0]).toMatchObject({ rate: 0.8, rateUnit: 'fl_oz/gal' });
   });
 
-  test('General Pest perimeter_spray preserves fl_oz/gal rate unit on Taurus SC through warning check and submission', async () => {
+  test('General Pest perimeter_spray preserves fl_oz/gal rate unit on Navigator SC through warning check and submission', async () => {
     const svc = {
       id: 'svc-gp6-perim', customerName: 'Pat Jones', serviceType: 'Pest Re-Service', serviceKey: 'pest_re_service',
       reportFlow: false, laneFlow: false, typedFlow: false, status: 'confirmed', isCallback: true,
@@ -160,7 +159,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     const baseReq = mockSheetRequest({
       service: svc,
       dosageHints: { homeSqft: 3200, homeSqftSource: 'lookup' },
-      taurusYearly: { count: 3, high: 0, low: 3, eligible: true, eligibleHigh: false, year: 2026 },
+      taurusYearly: { count: 1, high: 1, low: 0, eligible: true, eligibleHigh: true, year: 2026 },
     });
     const request = vi.fn(async (path, opts) => {
       if (path.endsWith('/complete')) {
@@ -173,12 +172,12 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
     // A re-service opens blank, whatever home size is on file.
-    await screen.findByRole('button', { name: 'Taurus SC — How much?' });
+    await screen.findByRole('button', { name: 'Navigator SC — How much?' });
     expect(screen.queryByLabelText(/Feet around home/)).toBeNull();
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
-    // Even under perimeter_spray (where catalog prefill falls back to bare 'oz'), 0.4 fl_oz/gal MUST hold (no false over-limit warning).
-    expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
+    // Even under perimeter_spray (where catalog prefill falls back to bare 'oz'), 0.8 fl_oz/gal MUST hold (no over-limit warning).
+    expect(screen.queryByText(/Over the label's yearly Navigator limit/i)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
@@ -189,9 +188,9 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     const taurusLine = submittedPayload.products.find((p) => p.productId === 'tau');
     expect(taurusLine).toMatchObject({
       applicationMethod: 'perimeter_spray',
-      totalAmount: 0.3,
+      totalAmount: 0.6,
       amountUnit: 'fl_oz',
-      rate: 0.4,
+      rate: 0.8,
       rateUnit: 'fl_oz/gal',
     });
     const ccLine = submittedPayload.products.find((p) => p.productId === 'cc');
@@ -204,7 +203,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     });
   });
 
-  test('General Pest with unknown home size asks no feet, opens on the usual amounts and respects Taurus 4x/yr cap', async () => {
+  test('General Pest with unknown home size asks no feet, opens on the usual amounts and respects the yearly Taurus cap', async () => {
     const svc = {
       id: 'svc-gp-unk', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest',
       reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed',
@@ -217,12 +216,12 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect(await screen.findByText(/Skip Taurus: yearly label limit reached/)).toBeTruthy();
+    expect(await screen.findByText(/Skip Navigator and Taurus: yearly label limit reached/)).toBeTruthy();
     expect(screen.queryByText('Linear feet missing')).toBeNull();
     expect(screen.queryByRole('group', { name: 'Feet around the home' })).toBeNull();
 
     // Its Crosscheck and surfactant stay; the capped Taurus is not on the sheet.
-    expect(screen.queryByRole('group', { name: 'Taurus SC' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Navigator SC' })).toBeNull();
     expect(screen.getByRole('button', { name: 'LESCO Crosscheck Plus — 2 gal · 1.25 fl oz' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'LESCO 90/10 Nonionic Surfactant — 2 gal · 0.13 fl oz' })).toBeTruthy();
   });
@@ -467,12 +466,6 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     );
 
     await screen.findByRole('button', { name: 'Generate AI report' });
-    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Checked stations.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    await screen.findByText('Report the customer will see');
-    fireEvent.click(screen.getByRole('button', { name: 'Flag a station' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Station 1' }));
-
     const baitRegion = await screen.findByRole('region', { name: 'Bait used' });
     // Explicitly stays blank (manual entry or 1-tap chip only — never auto-filled).
     expect(within(baitRegion).getByLabelText('Trelona Compressed Termite Bait Cartridges').value).toBe('');

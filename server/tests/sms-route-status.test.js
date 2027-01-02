@@ -38,7 +38,7 @@ describe('routeStatusSentence', () => {
   });
   test('the drafting read uses the no-write peek and fails soft', async () => {
     peekStopsAhead.mockResolvedValueOnce(P(2));
-    expect(await routeStatus.routeStatusFactFor('db', 'svc-1')).toEqual({ sentence: TWO, stop: STOP, memberIds: ['svc-1', 'svc-2'] });
+    expect(await routeStatus.routeStatusFactFor('db', 'svc-1')).toEqual({ sentence: TWO, stop: STOP, memberIds: ['svc-1', 'svc-2'], stopsAhead: 2 });
     expect(peekStopsAhead).toHaveBeenCalledWith('db', 'svc-1');
     peekStopsAhead.mockRejectedValueOnce(new Error('pool'));
     expect(await routeStatus.routeStatusFactFor('db', 'svc-1')).toBeNull();
@@ -229,7 +229,7 @@ describe('context-aggregator loadRouteStatusFacts', () => {
     ];
     const out = await loadRouteStatusFacts(rows, 'c1', TODAY);
     expect(peekStopsAhead).toHaveBeenCalledTimes(1);
-    expect(out.perRow).toEqual([TWO, TWO, null, null, null]);
+    expect(out.perRow.map((fact) => fact && fact.sentence)).toEqual([TWO, TWO, null, null, null]);
     expect(out.groups).toEqual([{ scheduledServiceId: 'a', scheduledServiceIds: ['a', 'b'], sentence: TWO, stop: { ...STOP, date: TODAY } }]);
   });
   test('a route read whose stop identity is not the visit row shown (dispatch moved it in between): no sentence', async () => {

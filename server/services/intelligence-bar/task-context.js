@@ -92,7 +92,10 @@ const ACTION_CLAUSE_SPLIT = new RegExp(`\\b(?:and|then)\\s+(?:(?:also|then|pleas
 const CONTACT_LITERAL_RE = /[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+|(?:\+?1[ .-]*)?(?:\(\d{3}\)|\d{3})[ .-]*\d{3}[ .-]*\d{4}(?!\d)/gi;
 // An explicit email or phone recipient is a contact, never a name or a quantifier.
 const withoutContacts = clause => clause.replace(CONTACT_LITERAL_RE, ' ');
-const setQuantified = prompt => SET_QUANTIFIER_RE.test(normalizeName(withoutContacts(targetClause(prompt))));
+// "Both" of one customer's linked visits ("both", "cancel both jobs", "move both to Friday") is one target (owner 2026-12-30:
+// linked jobs are one visit). Only as a whole answer, before a word for visits, or as what is moved or canceled.
+const BOTH_VISITS_RE = /^(?:yes )?both(?: of them)?(?: please)?$|\bboth(?: of)?(?: the| these| those| his| her| their)?(?: linked)? (?:jobs|visits|appointments|services|stops)\b|\b(?:move|reschedule|push|cancel) both(?: of them)?(?= (?:to|on|at|please)\b|$)/g;
+const setQuantified = prompt => SET_QUANTIFIER_RE.test(normalizeName(withoutContacts(targetClause(prompt))).replace(BOTH_VISITS_RE, ' '));
 const PAGE_REFERENCE_RE = /\b(?:(?:this|that|current|selected|viewed|open)\s+(?:customer|account|property|appointment|stop|visit|estimate|invoice|review|email|call|lead)|his|her|their)\b/i;
 const CUSTOMER_LOOKUP_LIMIT = 10;
 // Owner 2026-10-20: a same-name lookup lists up to 25

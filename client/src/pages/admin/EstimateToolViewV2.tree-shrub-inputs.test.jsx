@@ -81,16 +81,16 @@ describe("tree & shrub access select", () => {
     fireEvent.change(accessSelect(), { target: { value: "moderate" } });
     expect(accessSelect().value).toBe("moderate");
 
-    // Clear All resets it, so a moderate pick never rides into the next property's quote.
-    const clearAll = Array.from(container.querySelectorAll("button")).find((b) => /^\s*Clear All\s*$/i.test(b.textContent || ""));
+    // Clear all resets it, so a moderate pick never rides into the next property's quote.
+    const clearAll = Array.from(container.querySelectorAll("button")).find((b) => /^\s*Clear all\s*$/i.test(b.textContent || ""));
     fireEvent.click(clearAll);
     await waitFor(() => expect(accessSelect()?.value).toBe("easy"));
 
     // The commercial ornamental pricer has a fixed cadence and no access term.
-    const commercial = findSelectWithOption(container, "YES");
-    fireEvent.change(commercial, { target: { value: "YES" } });
+    const commercial = findCheckboxByLabel(container, /^\s*Commercial\s*$/);
+    fireEvent.click(commercial);
     await waitFor(() => expect(accessSelect()).toBeUndefined());
-    fireEvent.change(commercial, { target: { value: "NO" } });
+    fireEvent.click(commercial);
     await waitFor(() => expect(accessSelect()).toBeTruthy());
 
     // Deselecting the service hides it again.

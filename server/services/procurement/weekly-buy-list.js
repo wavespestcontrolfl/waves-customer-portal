@@ -14,7 +14,7 @@
  *     buildWaveGuardInventoryForecast over the week's explicit date range. Each
  *     forecast appointment is mapped to its visit's technician.
  *   - pest house mix: the three-product tank mix every general-pest visit records
- *     (pest-house-mix.js, a tested copy of the client's mix). Taurus SC stays on a
+ *     (pest-house-mix.js, a tested copy of the client's mix). Navigator SC stays on a
  *     visit only where the home's yearly label limit leaves room, judged as the
  *     close-out judges it (taurus-yearly-count.js, one batched read, visits in date
  *     order); an unknown count leaves it off.
@@ -40,7 +40,7 @@
  * line names the vendor that row is from, which may not be the technician's store.
  * Spare floor (a volume, not a container count: stock is one number, and nothing here can show
  * that a container is unopened): after the week's booked need, at least one full container's
- * worth of each everyday pest liquid (CrossCheck, Taurus) should remain. Remaining = on hand +
+ * worth of each everyday pest liquid (CrossCheck, Navigator) should remain. Remaining = on hand +
  * on order + the volume bought - the week's need; under one pack size, one more pack is bought.
  * N/P fertilizer is held June 1 - Sept 30 (fertilizer-blackout.js): listed, not bought.
  */
@@ -196,8 +196,8 @@ function addPlannedDemand(g, v, { line, mix, planned }) {
   } else if (!idle && isPestHouseMixVisit(v)) {
     g.mixVisit = true;
     for (const m of mix.matched) {
-      // The close-out drops Taurus SC where the home's label limit is reached or its history is unknown.
-      if (m.entry.key === 'taurus_sc' && v.taurus_ok === false) g.taurusLeft += 1;
+      // The close-out drops it where the home's label limit is reached or its history is unknown.
+      if (m.entry.key === 'navigator_sc' && v.taurus_ok === false) g.taurusLeft += 1;
       else if (m.perVisit == null) g.unitProblems.add(String(m.product.id));
       else addDemand(g, m.product.id, m.perVisit, m.product.inventory_unit, 'pest_mix');
     }
@@ -355,7 +355,7 @@ function planGroups({ groups, products, techs, trucks = new Map() }) {
     notes.get(key).push(...lineNotes(product, line));
   }
   for (const key of order) {
-    if (groups.get(key).taurusLeft) notes.get(key).push(`Taurus SC is left out of ${groups.get(key).taurusLeft} ${plural(groups.get(key).taurusLeft, 'visit', 'visits')}: the home reached the label's yearly limit, or its count is unavailable.`);
+    if (groups.get(key).taurusLeft) notes.get(key).push(`Navigator SC is left out of ${groups.get(key).taurusLeft} ${plural(groups.get(key).taurusLeft, 'visit', 'visits')}: the home reached the label's yearly limit, or its count is unavailable.`);
   }
   applySpareFloor({ order, lines, groups });
   // Short on one truck and not on this one: said, so nobody buys it for both.
@@ -741,7 +741,7 @@ function onOrderByProduct(orderRows, units, problems, unsettled) {
 
 // Returns { products, onOrderProblems, onOrderUnsettled }. Callers read it inside ONE snapshot (inSnapshot): stock and what is on order
 // must be the same moment, or a receive between the two reads is counted twice (or missed).
-async function readCatalog(knex, { ids, mixRows, now }) {
+async function readCatalog(knex, { ids, mixRows, now, deals = true }) {
   const rows = ids.length
     ? await knex('products_catalog as pc')
       .leftJoin('vendors as v', 'v.id', 'pc.auto_reorder_vendor_id')
@@ -760,7 +760,7 @@ async function readCatalog(knex, { ids, mixRows, now }) {
       'pv.name as vendor_name', 'pv.code as vendor_code')
     : [];
   const pricingOf = (id) => pricing.filter((p) => String(p.product_id) === String(id));
-  const dealEmails = await readRecentDealEmails(knex, rows.map(({ id, name }) => ({ id, name, stores: pricingOf(id).map((p) => p.vendor_name).filter(Boolean) })), now);
+  const dealEmails = await readRecentDealEmails(knex, (deals ? rows : []).map(({ id, name }) => ({ id, name, stores: pricingOf(id).map((p) => p.vendor_name).filter(Boolean) })), now);
   const onOrderProblems = new Set();
   const onOrderUnsettled = new Set();
   const onOrder = onOrderByProduct(await readOnOrder(knex, ids), new Map(rows.map((r) => [String(r.id), r.inventory_unit])), onOrderProblems, onOrderUnsettled);
@@ -772,8 +772,9 @@ async function readCatalog(knex, { ids, mixRows, now }) {
   return { products, onOrderProblems, onOrderUnsettled };
 }
 
-async function readPlanProducts({ knex = db, ids, now }) {
-  return (await inSnapshot(knex, (conn) => readCatalog(conn, { ids, mixRows: { matched: [] }, now }))).products;
+// `deals: false` for a reader that shows no sale note: finding one reads and parses a month of store sale emails.
+async function readPlanProducts({ knex = db, ids, now, deals = true }) {
+  return (await inSnapshot(knex, (conn) => readCatalog(conn, { ids, mixRows: { matched: [] }, now, deals }))).products;
 }
 
 // One consistent read: a read-only REPEATABLE READ transaction, so every statement sees the same moment. A caller
@@ -788,16 +789,16 @@ function warnGroups(groups, affected, text) {
   for (const g of groups.values()) if (affected(g)) g.extra.add(text);
 }
 
-// Taurus SC stays on a visit's mix only where the home's yearly label limit leaves room (one batched ledger
+// Navigator SC stays on a visit's mix only where the home's yearly label limit leaves room (one batched ledger
 // read for every home this week, judged in visit order); an unknown count leaves it off, as the close-outs do.
 async function withTaurusAnswer(visits, { knex, now, mix }) {
-  if (!mix.matched.some((m) => m.entry.key === 'taurus_sc')) return { visits, failed: false };
+  if (!mix.matched.some((m) => m.entry.key === 'navigator_sc')) return { visits, failed: false };
   const mixVisits = visits.filter((v) => isPestHouseMixVisit(v));
   const { fits, failed } = await projectTaurusEligibility(mixVisits, { knex, now });
   return { visits: visits.map((v) => (fits.has(v.id) ? { ...v, taurus_ok: fits.get(v.id) } : v)), failed };
 }
 
-const TAURUS_FAILED = 'Taurus SC yearly counts could not be read, so Taurus is left out of every pest visit this week.';
+const TAURUS_FAILED = 'Navigator SC yearly counts could not be read, so Navigator is left out of every pest visit this week.';
 const LAWN_CAPPED = `The lawn forecast stopped at ${FORECAST_VISIT_LIMIT} visits, so lawn needs may read low.`;
 
 /**
@@ -831,7 +832,7 @@ async function buildWeeklyBuyList({ knex = db, now = new Date() } = {}) {
 }
 
 // Every read of the week, on one connection (the caller's snapshot): visits and their close-out kinds, technicians, the
-// lawn forecast, the catalog (house mix, kit, stock), prices, what is on order, and Taurus's yearly ledger. Returns what
+// lawn forecast, the catalog (house mix, kit, stock), prices, what is on order, and Navigator's yearly ledger. Returns what
 // the pure planning needs.
 async function readWeek(conn, { now, fromDate, weekEnd }) {
   const visits = await withCardUse(await withCompletionKind(await weekVisits(conn, { fromDate, weekEnd }), conn), conn);

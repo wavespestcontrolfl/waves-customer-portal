@@ -18,6 +18,12 @@ export function requestReason(text, status, method = 'GET') {
 /** The same text without its last period, for use inside a longer sentence. */
 export const midSentence = (text) => String(text ?? '').replace(/\.\s*$/, '');
 
+/** What did not happen, then why, as plain sentences: "The template could not load. Template not found." */
+export function notDone(what, reason) {
+  const why = midSentence(reason).trim();
+  return why ? `${what}. ${why[0].toUpperCase()}${why.slice(1)}.` : `${what}.`;
+}
+
 /** Adds "Try again." unless the text already says what to do next. */
 export function thenTryAgain(text) {
   const said = `${midSentence(text)}.`;

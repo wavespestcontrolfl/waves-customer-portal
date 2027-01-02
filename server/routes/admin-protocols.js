@@ -124,6 +124,7 @@ const PROGRAM_KEYS = [
   'bee_wasp',
   'termite',
   'mosquito_misting',
+  'bed_weeds',
 ];
 
 function programSummary(key, program) {
@@ -2356,7 +2357,8 @@ router.get('/job-card/readiness', async (req, res, next) => {
     const ids = typeof raw === 'string' ? raw.split(',') : [];
     if (!ids.length || ids.length > 6 || ids.some(id => !UUID_RE.test(id))) return res.status(400).json({ error: 'Provide 1 to 6 serviceIds' });
     const stockOutlook = await currentStockOutlook();
-    const deps = { once: readOnce() };
+    // About ten connections at most for one request: a single visit's plan reads four things at once, six visits one each.
+    const deps = { once: readOnce(), readWidth: Math.min(4, Math.floor(10 / ids.length)) };
     const visits = await Promise.all([...new Set(ids)].map(async serviceId => {
       const unavailable = { serviceId, checkedAt: null, issues: [{ kind: 'readiness', status: 'unknown', label: 'Check unavailable' }] };
       if (!(await techOwnsVisit(req, serviceId))) return unavailable;
@@ -2379,7 +2381,7 @@ router.get('/job-card/:serviceId', async (req, res, next) => {
     const selectedConditionalProductIds = selectedConditionalIds(req.query.selectedConditionalProductIds);
     if (!selectedConditionalProductIds) return res.status(400).json({ error: 'Invalid selectedConditionalProductIds' });
     if (!(await techOwnsVisit(req, req.params.serviceId))) return res.status(404).json({ error: 'Service not found' });
-    const card = await jobCard.buildJobCard(req.params.serviceId, { includePricing: viewerSeesPricing(req), selectedConditionalProductIds, stockOutlook: await currentStockOutlook() });
+    const card = await jobCard.buildJobCard(req.params.serviceId, { includePricing: viewerSeesPricing(req), selectedConditionalProductIds, stockOutlook: await currentStockOutlook(), deps: { readWidth: 4 } });
     if (!card) return res.status(404).json({ error: 'Service not found' });
     const products = await withCart(card.products || [], req);
     if (!(await techOwnsVisit(req, req.params.serviceId))) return res.status(404).json({ error: 'Service not found' });
@@ -2630,6 +2632,7 @@ router.get('/programs', async (req, res, next) => {
       bee_wasp: programSummary('bee_wasp', protocols.bee_wasp),
       termite: programSummary('termite', protocols.termite),
       mosquito_misting: programSummary('mosquito_misting', protocols.mosquito_misting),
+      bed_weeds: programSummary('bed_weeds', protocols.bed_weeds),
     }));
   } catch (err) { next(err); }
 });

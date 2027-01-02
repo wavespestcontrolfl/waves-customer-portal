@@ -107,13 +107,15 @@ function PoolRows({ pool }) {
   </>;
 }
 
+const counted = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 function StatusCard({ data }) {
   const meta = STATUS_META[data.status] || STATUS_META.watch_only;
   const watch = data.watchOnlySummary || { totalChecks: 0, wouldChangeCount: 0 };
   const changesLabel = data.gates?.effectiveMode === "live" ? "On" : "Off";
   const lastTone = data.health?.isStale ? "alert" : data.window?.at ? "ok" : "default";
   const watchLabel = `Last ${watch.windowDays || 14} days`;
-  const watchValue = `${watch.totalChecks} checks, ${watch.wouldChangeCount} changes suggested`;
+  const watchValue = `${counted(watch.totalChecks, "check")}, ${counted(watch.wouldChangeCount, "change")} suggested`;
   return (
     <Card className="p-4 flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">

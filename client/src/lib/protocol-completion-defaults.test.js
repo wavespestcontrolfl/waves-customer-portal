@@ -139,7 +139,9 @@ describe("Crosscheck at a tested sprayer's output", () => {
     expect(cardRateRow(tested, crosscheck).startRate).toBe(0.5);
     expect(cardRateRow(tested, { id: 't', name: 'Taurus SC' }).startRate).toBeUndefined();
     expect(mixRateFor(crosscheck, { cardDefaults: tested })).toBe(0.5);
-    expect(mixRateFor({ id: 't', name: 'Taurus SC' }, { cardDefaults: tested })).toBe(0.4);
+    // The ant card mixes it by mound size: no strength, not the sprayer's own either.
+    expect(mixRateFor(crosscheck, { cardDefaults: { ...tested, cardRates: [{ id: crosscheck.id, cardStartRate: '' }] } })).toBe('');
+    expect(mixRateFor({ id: 't', name: 'Taurus SC' }, { cardDefaults: tested })).toBe(0.8);
     // The defaults read failed: the close-out's own hints carry the same band.
     expect(mixRateFor(crosscheck, { houseMix: true, dosageHints: { pestBand: tested.pestBand } })).toBe(0.5);
   });
@@ -168,4 +170,11 @@ describe("Crosscheck at a tested sprayer's output", () => {
     expect(cardRateRow(pest({ status: 'target', crosscheckPerGal: 0.625 }), crosscheck).startRate).toBeUndefined();
     expect(mixRateFor(crosscheck, { cardDefaults: pest(undefined) })).toBe(0.625);
   });
+});
+
+it('a bed weed granule opens at the card rate, bed size and pounds; with no bed size the amount waits', () => {
+  const start = (bedDose) => protocolCompletionDefaultSelections({ programKey: 'bed_weeds', source: 'protocol_visit', products: [{ id: 's', name: 'Stonewall', bedDose }] }, [{ id: 's', name: 'Stonewall' }], (product) => ({ productId: product.id }))[0];
+  const dose = { ratePer1000: 4, maxPer1000: 8.01, areaSqFt: 1800, lb: 7.2 };
+  expect(start(dose)).toMatchObject({ rateInput: '4', areaSqFt: '1800', totalAmount: '7.2', amountUnit: 'lb', maxLabelRatePer1000: 8.01, methodInput: 'granular_broadcast', bedDose: true });
+  expect(start({ ...dose, areaSqFt: null, lb: null })).toMatchObject({ rateInput: '4', areaSqFt: '', totalAmount: '' });
 });

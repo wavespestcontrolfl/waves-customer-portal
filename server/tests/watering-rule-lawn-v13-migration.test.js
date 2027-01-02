@@ -42,12 +42,12 @@ describe('the v13 watering rules', () => {
         }
       }
     }
-    expect(names).toContain('Tetrino Insecticide');
+    expect(names).toContain('Dylox 420 SL T&O Insecticide');
     expect([...names].some((name) => name.startsWith('Scout May'))).toBe(false);
     // Stored on main by earlier label reads (20260930000001 seed).
     const matrix = require('../models/migrations/20261007180000_lawn_v13_matrix_adds');
     // LESCO Crosscheck Plus: the house bifenthrin since owner ruling 2026-11-18; its 24 h hold is stored by 20261027190000.
-    const storedOnMain = new Set(['Arena 50 WDG', 'Celsius WG', 'Atticus Talak 7.9 F', 'LESCO Crosscheck Plus']);
+    const storedOnMain = new Set(['Arena 50 WDG', 'Celsius WG', 'Atticus Talak 7.9 F', 'LESCO Crosscheck Plus', 'Dylox 420 SL T&O Insecticide']);
     // Blindside (the v13 fallback weed spot) has its own migration.
     const blindside = require('../models/migrations/20261006090000_watering_rule_blindside');
     const dimensionGranular = require('../models/migrations/20261006120000_watering_rule_dimension_18_0_10');
@@ -67,6 +67,8 @@ describe('the v13 watering rules', () => {
     const octoberRule = labelPass.FILL.find((item) => item.name === octoberStonewall.NEW_NAME);
     expect(JSON.parse(octoberStonewall.CATALOG_ROW.post_application_watering)).toEqual(octoberRule.rule);
     covered.add(octoberRule.name);
+    // February's and April's 24-0-10 (20270101080000): 20261027190000 stored its rule in production; the same rule comes with its catalog row.
+    covered.add(require('../models/migrations/20270101080000_lawn_v13_cheaper_spring_products').NEW_FEED);
     expect([...names].filter((name) => !covered.has(name))).toEqual([]);
   });
 

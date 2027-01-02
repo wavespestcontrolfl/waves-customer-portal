@@ -198,14 +198,14 @@ it('Save on an expense with no amount says what is missing beside Save and sends
   expect(posts()).toHaveLength(0);
 });
 
-it('+ Add on a trip with no miles, or with miles below zero, says what is missing and sends nothing', async () => {
+it('Save on a trip with no miles, or with miles below zero, says what is missing and sends nothing', async () => {
   render(<MileageTab />);
-  await screen.findByRole('button', { name: '+ Add' });
-  fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add trip' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(await screen.findByText('Enter the trip date and the miles, more than 0.')).toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText('Miles'), { target: { value: '-4' } });
-  fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(await screen.findByText('Enter the trip date and the miles, more than 0.')).toBeInTheDocument();
   expect(posts()).toHaveLength(0);
 });

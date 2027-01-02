@@ -21,6 +21,7 @@
 let mockCustomers = [];
 let mockLedger = [];
 let mockDeclines = new Set();
+let mockDayChanges = [];
 let mockNextId = 1;
 
 jest.mock('../models/db', () => {
@@ -50,6 +51,7 @@ jest.mock('../models/db', () => {
     if (table === 'customers') {
       return thenableFor(() => mockCustomers, (q) => mockCustomers.find((c) => String(c.id) === String(q.__id)) || null, table);
     }
+    if (table === 'autopay_log') return thenableFor(() => mockDayChanges, null, table);
     return thenableFor(() => [], null, table);
   });
   db.schema = { hasTable: jest.fn(() => Promise.resolve(true)) };
@@ -137,6 +139,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockNextId = 1;
   mockLedger = [];
+  mockDayChanges = [];
   mockDeclines = new Set(['cust-c']);
   // A, B, C bill on the 12th (today); D bills on the 11th.
   mockCustomers = [customer('cust-a', 12), customer('cust-b', 12), customer('cust-c', 12), customer('cust-d', 11)];
@@ -251,6 +254,38 @@ describe('the 8:00 run (no billingDate) is unchanged', () => {
     expect(chargedIds()).toEqual(['cust-a', 'cust-b', 'cust-c']);
     for (const call of findCollectedMonthlyPayment.mock.calls) expect(call[2]).toBeUndefined();
     expect(monthlyAttemptHasRecovery).not.toHaveBeenCalled();
+  });
+});
+
+describe('a billing day moved to a day already past this month', () => {
+  beforeEach(() => { process.env.GATE_BILLING_MONTHLY_CATCHUP = 'true'; });
+  afterEach(() => { delete process.env.GATE_BILLING_MONTHLY_CATCHUP; });
+
+  // Today is the 12th. Moved on the 10th from the 12th to the 5th.
+  const moved = (from, to, on = 10, id = 'cust-m') => ({
+    customer_id: id, details: { previous: from, next: to }, created_at: new Date(`2026-11-${String(on).padStart(2, '0')}T17:00:00Z`),
+  });
+
+  test('is still charged this month, on the old day', async () => {
+    mockCustomers = [customer('cust-m', 5)];
+    mockDayChanges = [moved(12, 5)];
+    await BillingCron.processMonthlyBilling();
+    expect(chargedIds()).toEqual(['cust-m']);
+  });
+
+  test('is charged once: not again when the month is already collected', async () => {
+    mockCustomers = [customer('cust-m', 5)];
+    mockDayChanges = [moved(12, 5)];
+    ledgerRow('cust-m', 'paid', '2026-11-02');
+    await BillingCron.processMonthlyBilling();
+    expect(StripeService.chargeMonthly).not.toHaveBeenCalled();
+  });
+
+  test('a move to a day still ahead waits for the new day', async () => {
+    mockCustomers = [customer('cust-m', 20)];
+    mockDayChanges = [moved(12, 20)];
+    await BillingCron.processMonthlyBilling();
+    expect(StripeService.chargeMonthly).not.toHaveBeenCalled();
   });
 });
 

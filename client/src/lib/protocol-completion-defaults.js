@@ -58,6 +58,15 @@ const doseRateUnit = (treeShrubKey) => (BED_DOSE_KEYS.has(treeShrubKey) ? 'lb' :
 // holds the same 7.5 at closeout (tree-shrub-ornamental-fertilizer-limits.js).
 const MAX_RATE_PER_1000 = { snapshot: 4.6, f13013: 7.5 };
 
+// A bed weed visit's granules open at the card's own rate, bed size and pounds (server tree-shrub-dose-plan.js withBedDoses): the
+// full form's fields, then the short sheet's. No bed size on file: the rate stands and the amount waits.
+const bedDoseStart = ({ ratePer1000, maxPer1000, areaSqFt, lb }) => ({
+  bedDose: true,
+  rate: ratePer1000, rateUnit: 'lb', catalogRateUnit: 'lb', maxLabelRatePer1000: maxPer1000, areaUnit: 'sqft', areaValue: areaSqFt ?? '', totalAmountManual: false,
+  rateInput: String(ratePer1000), rateUnitOverride: 'lb', rateMethod: null, methodInput: 'granular_broadcast', areaSqFt: areaSqFt ? String(areaSqFt) : '', areaEstimated: true,
+  amountUnit: 'lb', totalAmount: lb ? String(lb) : '',
+});
+
 // Maps the server's resolved products onto the CALLER's already-loaded
 // catalog rows (by id — never re-derived from the name, so the client and
 // server always agree on which row this is) and builds each selection
@@ -95,14 +104,17 @@ export function labelUseItemFor(response, productId) {
 // The visit card's own tank rate for this product (response.cardRates: the bed bug cards' Antapex at 20 g per gallon, catalog
 // band 10-30), or null. It covers every line of the card, also one the visit does not seed (the bed bug follow-up).
 function cardRateFor(response, product) {
-  const tested = testedBandRate(response?.pestBand, product);
-  if (tested) return tested;
-  if (!Array.isArray(response?.cardRates) || isOwnedElsewhereProgram(response)) return null;
-  return response.cardRates.find((row) => String(row?.id) === String(product.id)) || null;
+  return cardRateOf(isOwnedElsewhereProgram(response) ? null : response?.cardRates, response?.pestBand, product);
+}
+
+// A blank rate (the card mixes the product at two strengths) stands over the house spray's own.
+export function cardRateOf(cardRates, band, product) {
+  const own = Array.isArray(cardRates) ? cardRates.find((row) => String(row?.id) === String(product.id)) : null;
+  return own?.cardStartRate === '' ? own : testedBandRate(band, product) || own || null;
 }
 
 // Crosscheck's own rate at a tested sprayer's output on the pest band (server/services/pest-band-sprayer.js), or null.
-export function testedBandRate(band, product) {
+function testedBandRate(band, product) {
   return isTested(band) && houseMixKey(product.name) === 'crosscheck' ? { cardStartRate: band.crosscheckPerGal } : null;
 }
 
@@ -149,6 +161,7 @@ export function protocolCompletionDefaultSelections(response, clientProducts, bu
         catalogRateUnit: doseRateUnit(item.treeShrubKey),
         carrierGallons: '', maxLabelRatePer1000: MAX_RATE_PER_1000[item.treeShrubKey] ?? null,
       } : {}),
+      ...(item.bedDose && bedDoseStart(item.bedDose)),
       // Provenance flag only — no visible tag renders from it today (the
       // product-card UI has no cheap per-line badge slot), but it lets a
       // later change key off "this row came from the protocol default"

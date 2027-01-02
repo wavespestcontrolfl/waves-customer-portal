@@ -35,6 +35,11 @@ const SERVICE_INCLUSIONS = {
     'Every third visit, we clean every nozzle and replace the filter.',
     'Only Waves technicians refill the tank, and the cabinet stays locked.',
   ],
+  bed_weed_control: [
+    'Weeds that are up are sprayed every visit, and stay standing while they die',
+    'Granules that stop new weeds, on 3 of the 6 visits',
+    'Each treatment is in your service report',
+  ],
   tree_shrub: [
     'Ornamental inspection during service visits',
     'Targeted insect, mite, and disease observations',
@@ -89,9 +94,10 @@ function serviceKey(row = {}) {
   // The misting system plan carries 'mosquito' in its key and label but is not the barrier program. Same rule as the server's
   // isMistingSystemIdentity: the exact key shape, or "misting system" / "misting service plan"; bare "mosquito misting" is barrier.
   if (/^\s*mosquito_misting(?:_[a-z0-9_]+)?\s*$|\bmisting[\s_-]+(?:systems?|service[\s_-]+plans?)\b/.test(raw)) return 'mosquito_misting';
+  if (/^bed[\s_-]*weed[\s_-]*control\b/.test(raw)) return 'bed_weed_control';
   if (raw.includes('lawn')) return 'lawn_care';
   if (raw.includes('mosquito')) return 'mosquito';
-  if (raw.includes('tree') || raw.includes('shrub')) return 'tree_shrub';
+  if (/tree|shrub/.test(raw)) return 'tree_shrub';
   if (raw.includes('foam')) return 'foam_recurring';
   if (raw.includes('termite')) return 'termite_bait';
   if (raw.includes('palm')) return 'palm_injection';

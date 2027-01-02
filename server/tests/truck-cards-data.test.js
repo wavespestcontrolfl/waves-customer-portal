@@ -62,9 +62,9 @@ describe('truck-cards-data service', () => {
     expect(f13.limits).toMatch(/June|September|blackout/i);
 
     const pest = extractProgramMixRows('pest', 'Pest');
-    const taurus = pest.find((r) => /Taurus/i.test(r.product));
-    expect(taurus.sprayVolume).toMatch(/160 linear ft/i);
-    expect(taurus.limit).toMatch(/year/i);
+    const navigator = pest.find((r) => /Navigator/i.test(r.product));
+    expect(navigator.sprayVolume).toMatch(/160 linear ft/i);
+    expect(navigator.limit).toMatch(/year/i);
 
     const termite = extractProgramMixRows('termite', 'Termite');
     const termidor = termite.find((r) => /Termidor/i.test(r.product));

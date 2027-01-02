@@ -84,8 +84,8 @@ async function main() {
         await page.getByRole('textbox', { name: 'Phone', exact: true }).fill('+19415550100');
         await page.getByRole('textbox', { name: 'Email', exact: true }).fill('avery@example.invalid');
         await page.getByRole('textbox', { name: 'Service address', exact: true }).fill(source.address);
-        await page.getByRole('spinbutton', { name: 'Home Sq Ft', exact: true }).fill('2000');
-        await page.getByRole('spinbutton', { name: 'Lot Sq Ft', exact: true }).fill('6000');
+        await page.getByRole('spinbutton', { name: 'Home sq ft', exact: true }).fill('2000');
+        await page.getByRole('spinbutton', { name: 'Lot sq ft', exact: true }).fill('6000');
         await page.getByRole('switch', { name: 'Pest Control', exact: true }).check();
         await page.getByRole('textbox', { name: 'Customer-visible notes', exact: true }).fill('Retain this unsaved note.');
         const sections = page.getByRole('navigation', { name: 'Estimate sections', exact: true });
@@ -107,7 +107,7 @@ async function main() {
         assert.equal(await page.getByRole('textbox', { name: 'Customer-visible notes', exact: true }).inputValue(), 'Retain this unsaved note.');
         await screenshot('services', page.locator('#estimate-services'));
         await screenshot('pricing', page.locator('#estimate-pricing'));
-        const generate = page.getByRole('button', { name: 'Generate Estimate', exact: true });
+        const generate = page.getByRole('button', { name: 'Generate', exact: true });
         const beforeGenerate = await generate.boundingBox();
         try {
           const calculationRequest = page.waitForRequest((request) => request.method() === 'POST' && request.url() === `${server.baseUrl}/api/admin/estimator/calculate-estimate`);
@@ -122,12 +122,12 @@ async function main() {
           assert.deepEqual(calculation.options.serviceSpecificDiscounts, []);
           const busyGenerate = page.locator('#estimate-review button[aria-busy="true"]');
           await busyGenerate.waitFor();
-          assert.equal((await busyGenerate.innerText()).trim(), 'Generate Estimate');
+          assert.equal((await busyGenerate.innerText()).trim(), 'Generate');
           assert.equal(await busyGenerate.isDisabled(), true);
           const pendingGenerate = await busyGenerate.boundingBox();
           assert.equal(pendingGenerate.width, beforeGenerate.width, 'Generate width must remain stable while pending');
           assert.equal(pendingGenerate.height, beforeGenerate.height, 'Generate height must remain stable while pending');
-          state.pendingGenerate = { label: 'Generate Estimate', width: pendingGenerate.width, height: pendingGenerate.height };
+          state.pendingGenerate = { label: 'Generate', width: pendingGenerate.width, height: pendingGenerate.height };
         } finally { releaseCalculation(); }
         const save = page.getByRole('button', { name: 'Save', exact: true });
         await save.waitFor();
@@ -152,7 +152,7 @@ async function main() {
         assert.equal(creates[0].body.clientDraftId, creates[1].body.clientDraftId);
         assert.equal(new URL(page.url()).searchParams.get('editEstimateId'), 'estimate-example-created');
         await page.reload();
-        await page.getByText(/Editing existing estimate for Avery Example/).waitFor();
+        await page.getByText(/Editing estimate for Avery Example/).waitFor();
         assert.equal(await page.getByRole('textbox', { name: 'Customer-visible notes', exact: true }).inputValue(), 'Retain this unsaved note.');
         await (await contactName()).fill('Avery Updated');
         await save.click();
@@ -183,7 +183,7 @@ async function main() {
         await screenshot('conflict', page.locator('#estimate-review'));
         page.once('dialog', (dialog) => dialog.accept());
         await page.goto(`${server.baseUrl}/admin/estimates?editEstimateId=${source.id}`);
-        await page.getByText(/Editing existing estimate for Avery Example/).waitFor();
+        await page.getByText(/Editing estimate for Avery Example/).waitFor();
         await screenshot('reopened');
         assert.equal(await page.getByLabel('Type', { exact: true }).inputValue(), 'FIXED');
         assert.equal(await page.getByLabel('Amount', { exact: true }).inputValue(), '25');
@@ -197,8 +197,8 @@ async function main() {
           assert.equal(await page.getByLabel(label, { exact: true }).inputValue(), '');
         }
         await (await contactName()).fill('Next Example');
-        await page.getByRole('spinbutton', { name: 'Home Sq Ft', exact: true }).fill('2000');
-        await page.getByRole('button', { name: 'Generate Estimate', exact: true }).click();
+        await page.getByRole('spinbutton', { name: 'Home sq ft', exact: true }).fill('2000');
+        await page.getByRole('button', { name: 'Generate', exact: true }).click();
         await save.click();
         await page.getByText('Draft saved. It has not been sent.', { exact: true }).waitFor();
         const nextSaved = state.writes.filter((write) => write.endpoint === '/api/admin/estimates').at(-1).body;
@@ -256,9 +256,9 @@ async function main() {
         await page.goto(`${server.baseUrl}/admin/estimates?tab=new&leadId=lead-example-a&customerName=Lead%20Example`);
         await page.getByRole('heading', { name: 'Create estimate', exact: true }).waitFor();
         assert.equal(await (await contactName()).inputValue(), 'Lead Example');
-        await page.getByRole('spinbutton', { name: 'Home Sq Ft', exact: true }).fill('2000');
+        await page.getByRole('spinbutton', { name: 'Home sq ft', exact: true }).fill('2000');
         await page.getByRole('switch', { name: 'Pest Control', exact: true }).check();
-        await page.getByRole('button', { name: 'Generate Estimate', exact: true }).click();
+        await page.getByRole('button', { name: 'Generate', exact: true }).click();
         await save.click();
         await page.getByText('Draft saved. It has not been sent.', { exact: true }).waitFor();
         const leadSaved = state.writes.filter((write) => write.method === 'POST' && write.endpoint === '/api/admin/estimates').at(-1).body;
@@ -267,9 +267,9 @@ async function main() {
         await page.getByRole('button', { name: 'Next estimate (keep services)', exact: true }).click();
         assert.equal(new URL(page.url()).searchParams.has('leadId'), false);
         await (await contactName()).fill('After Lead Example');
-        await page.getByRole('spinbutton', { name: 'Home Sq Ft', exact: true }).fill('2000');
+        await page.getByRole('spinbutton', { name: 'Home sq ft', exact: true }).fill('2000');
         assert.equal(await page.getByRole('switch', { name: 'Pest Control', exact: true }).isChecked(), true);
-        await page.getByRole('button', { name: 'Generate Estimate', exact: true }).click();
+        await page.getByRole('button', { name: 'Generate', exact: true }).click();
         await save.click();
         await page.getByText('Draft saved. It has not been sent.', { exact: true }).waitFor();
         const afterLead = state.writes.filter((write) => write.method === 'POST' && write.endpoint === '/api/admin/estimates').at(-1).body;

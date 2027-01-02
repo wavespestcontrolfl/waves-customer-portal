@@ -84,6 +84,7 @@ describe("SEO read views", () => {
     ["Health", "?workspace=technical&view=site-audit", "/admin/seo/audit", "Site audit unavailable", "Site audit"],
     ["Advisor", "?workspace=command&view=advisor", "/admin/seo/advisor", "SEO advisor unavailable", "AI advisor"],
     ["Links", "?workspace=authority&view=backlinks", "/admin/seo/backlinks", "Backlinks unavailable", null],
+    ["Mentions", "?view=backlinks&linksTab=llm", "/admin/seo/llm-mentions", "Mentions unavailable", "No recent AI answers"],
   ])("%s shows a failed read as unavailable, then the normal view after Try again (SEO-05)", async (_view, search, path, failure, empty) => {
     let failing = true;
     route([[path, () => (failing ? outage() : respond({}))]]);
@@ -292,7 +293,7 @@ describe("Links", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
-  it("Mentions shows its history tables open, twenty rows at a time, and writes no line for an empty list", async () => {
+  it("Mentions shows its history tables open, twenty rows at a time, and leaves out an empty list", async () => {
     const day = (n) => ({ key: `2026-12-${String(n).padStart(2, "0")} · one · model-a`, citationRate: 0.5, mentionRate: 0.5, measured: 2, total: 2 });
     route([
       ["/admin/seo/llm-mentions", () => respond({
@@ -302,14 +303,14 @@ describe("Links", () => {
       })],
     ]);
     renderPage("?view=backlinks&linksTab=llm");
-    const history = await screen.findByRole("table", { name: "Daily benchmark observations by engine and model" });
+    const history = await screen.findByRole("table", { name: "Daily benchmark by engine and model" });
     expect(history).toBeVisible();
-    expect(screen.getByRole("table", { name: "All managed queries by engine" })).toBeVisible();
+    expect(screen.getByRole("table", { name: "All questions by engine" })).toBeVisible();
     expect(within(history).getAllByRole("row")).toHaveLength(21);
     fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(within(history).getAllByRole("row")).toHaveLength(24);
-    // Empty lists keep their titles and say nothing else.
-    expect(screen.getByRole("heading", { name: "Competitors mentioned" })).toBeInTheDocument();
+    // An empty list shows nothing at all.
+    expect(screen.queryByText("Competitors mentioned")).not.toBeInTheDocument();
     expect(screen.queryByText(/yet\.$|^None detected/)).not.toBeInTheDocument();
   });
 });
@@ -356,7 +357,7 @@ describe("Links outreach board", () => {
 
     // Approvals read their own address, so the failed view does not hold them back.
     fireEvent.click(screen.getByRole("button", { name: "Approval" }));
-    expect(await screen.findByText("Drafts awaiting approval (0)")).toBeInTheDocument();
+    expect(await screen.findByText("Drafts awaiting approval")).toBeInTheDocument();
     expect(screen.queryByText(/No drafts to approve/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Link prospects unavailable/)).not.toBeInTheDocument();
 
@@ -488,7 +489,7 @@ describe("Links agent", () => {
   it("says why a press failed, on the line the load uses, and reads the lists again", async () => {
     route([[posts("/admin/backlink-agent/verify-emails"), outage]]);
     renderPage("?view=backlinks&linksTab=agent");
-    const press = await screen.findByRole("button", { name: "Verify emails" });
+    const press = await screen.findByRole("button", { name: "Check email" });
     const reads = requested("/admin/backlink-agent/queue").length;
 
     fireEvent.click(press);
@@ -538,8 +539,8 @@ describe("Links agent", () => {
 
   it("keeps its three actions on one row that swipes, each label on one line", async () => {
     renderPage("?view=backlinks&linksTab=agent");
-    const row = (await screen.findByRole("button", { name: "Verify emails" })).parentElement;
-    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Process queue (0)", "Check X targets", "Verify emails"]);
+    const row = (await screen.findByRole("button", { name: "Check email" })).parentElement;
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Process queue", "Check X", "Check email"]);
     expect(screen.getByText("Investigate first")).toBeInTheDocument();
     expect(row).toHaveClass("u-scroll-strip", "[&>*]:whitespace-nowrap");
   });
@@ -570,7 +571,7 @@ describe("Links agent", () => {
 
 describe("Refresh", () => {
   const audit = () => respond({
-    summary: { totalPublished: 1 },
+    summary: { totalPublished: 1, highPriority: 0, stale: 0, withDecay: 1, unscored: 1 },
     candidates: [{ blogPostId: "post-1", title: "Synthetic page", url: "/synthetic-page", reasons: ["old"] }],
   });
 
@@ -585,6 +586,9 @@ describe("Refresh", () => {
     expect(await screen.findByRole("button", { name: "Queue" })).toBeInTheDocument();
     expect(screen.getByText("Falling traffic")).toBeInTheDocument();
     expect(screen.getByText("Not scored")).toBeInTheDocument();
+    // A count with nothing in it is left out.
+    expect(screen.queryByText("High priority")).not.toBeInTheDocument();
+    expect(screen.queryByText("180 days or older")).not.toBeInTheDocument();
   });
 
   it("writes why a page was not queued under its button", async () => {
@@ -594,7 +598,7 @@ describe("Refresh", () => {
     ]);
     renderPage("?view=refresh-audit");
     fireEvent.click(await screen.findByRole("button", { name: "Queue" }));
-    expect(await screen.findByRole("button", { name: "No GSC data" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "No Google data" })).toBeDisabled();
     expect(screen.getByText("This page has no Search Console signal yet.")).toBeInTheDocument();
   });
 

@@ -8,7 +8,7 @@ import { houseMixKey } from './fast-complete-dosage';
 import { convertAmount, gallonsDose, gallonsOf } from './lawn-weed-gallons';
 import { PER_GALLON } from './pest-tanks';
 import { visitGallonRate } from './visit-rates';
-import { testedBandRate } from './protocol-completion-defaults';
+import { cardRateOf } from './protocol-completion-defaults';
 import { SPRAYERS } from './protocol-mix-amounts';
 import { isPerBasisUnit, isPerGallonUnit, prefillRateCeiling, resolveRatePrefill } from './product-rate-prefill';
 
@@ -24,12 +24,12 @@ export function pestBandNote(rows, ctx) {
 }
 
 /**
- * How strong this visit mixes a product it adds: the visit card's own rate (Taurus is 0.4 fl oz a gallon around a home, 0.8 for
- * carpenter bees), else the pest house mix, else undefined for the catalog's. '' when two booked cards mix it differently.
+ * How strong this visit mixes a product it adds: the visit card's own rate (Crosscheck is 0.625 fl oz a gallon around a
+ * home, 1 for mosquitoes), else the pest house mix, else undefined for the catalog's. '' when two booked cards mix it differently.
  */
 export function mixRateFor(product, ctx) {
   const { cardDefaults, houseMix } = ctx;
-  const card = testedBandRate(bandOf(ctx), product) || cardDefaults?.cardRates?.find((rate) => String(rate.id) === String(product.id));
+  const card = cardRateOf(cardDefaults?.cardRates, bandOf(ctx), product);
   if (card) return card.cardStartRate;
   return houseMix || cardDefaults?.programKey === 'pest' ? PER_GALLON[houseMixKey(product.name)] : undefined;
 }

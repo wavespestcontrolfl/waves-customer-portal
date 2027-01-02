@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
+import { Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { swipeHold } from "../../components/admin/PageSwipe";
 import { UiSurface } from "../../components/ui/UiSurface";
@@ -104,7 +105,7 @@ export default function EmailPage({ navigation, active }) {
   useEffect(() => { if (!active) sendHeldNow(); }, [active]);
   const action = connected ? {
     key: "compose",
-    label: hasComposeDraft ? "Resume draft" : "New email",
+    ...(hasComposeDraft ? { label: "Resume draft" } : { label: "Email", "aria-label": "New email", icon: Plus }),
     disabled: editor.composeSending,
     onClick: (event) => {
       event.currentTarget.focus({ preventScroll: true });

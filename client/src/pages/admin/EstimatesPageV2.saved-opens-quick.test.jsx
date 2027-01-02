@@ -37,7 +37,7 @@ const open = () => render(
     <Routes><Route path="/admin/pipeline" element={<EstimatesPageV2 />} /></Routes>
   </MemoryRouter>,
 );
-const onDetails = () => waitFor(() => expect(screen.getByText(/Editing existing estimate/i)).toBeVisible(), { timeout: 10000 });
+const onDetails = () => waitFor(() => expect(screen.getByText(/Editing estimate/i)).toBeVisible(), { timeout: 10000 });
 const called = (part) => vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes(part));
 
 it("opens on Quick at its saved price, with no paid lookup and no new price", async () => {
@@ -45,7 +45,7 @@ it("opens on Quick at its saved price, with no paid lookup and no new price", as
   expect(await screen.findByText("$120.00", {}, { timeout: 10000 })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Edit estimate" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
-  expect(screen.getByText(/Editing existing estimate/i)).not.toBeVisible();
+  expect(screen.getByText(/Editing estimate/i)).not.toBeVisible();
   await new Promise((resolve) => { setTimeout(resolve, 100); });
   expect(called("/property-lookup")).toBe(false);
   expect(called("/calculate-estimate")).toBe(false);

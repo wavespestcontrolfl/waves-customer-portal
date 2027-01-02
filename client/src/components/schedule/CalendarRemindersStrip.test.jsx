@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import CalendarRemindersStrip, { EditReminderModal, ReminderModalPanel, useReminders } from './CalendarRemindersStrip';
+import CalendarRemindersStrip, { EditReminderModal, ReminderModal, ReminderModalPanel, useReminders } from './CalendarRemindersStrip';
 
 // The page reads the reminders and hands them to the strip.
 const Strip = ({ refreshKey, ...props }) => <CalendarRemindersStrip {...props} read={useReminders({ date: props.date, request: props.request, refreshKey })} />;
@@ -44,6 +44,8 @@ describe('CalendarRemindersStrip', () => {
 
     expect(await screen.findByText('Check oak tree perimeter')).toBeTruthy();
     expect(screen.getByText('2:30 PM')).toBeTruthy();
+    expect(screen.getByText('Needs approval')).toBeTruthy();
+    expect(screen.queryByText(/30 minutes each|1 pending|1 active/)).toBeNull();
     const mapLink = screen.getByRole('link', { name: /Open Maps/i });
     expect(mapLink.getAttribute('href')).toContain('123%20Palm%20Ave');
 
@@ -392,7 +394,7 @@ describe('CalendarRemindersStrip', () => {
 
     const teammateSelect = await screen.findByLabelText(/For teammate/i);
     expect(teammateSelect.value).toBe('t2');
-    expect(screen.getByLabelText(/Time \(optional\)/i).value).toBe('08:00');
+    expect(screen.getByLabelText("Time").value).toBe('08:00');
 
     const reminder = screen.getByRole('button', { name: 'Reminder', pressed: true });
     const driveBy = screen.getByRole('button', { name: 'Drive-by', pressed: false });
@@ -423,6 +425,20 @@ describe('CalendarRemindersStrip', () => {
       );
     });
     expect(onCreated).toHaveBeenCalledWith({ id: 'r5', status: 'active' });
+  });
+
+  it('Add reminder closes with its X, and its boxes carry a label and no gray hint', () => {
+    window.scrollTo = vi.fn();
+    const onClose = vi.fn();
+    const request = vi.fn(async () => ({ teammates: [] }));
+    render(<ReminderModal reminder="new" date="2026-12-15" currentUserId="t1" request={request} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Drive-by' }));
+    for (const label of ['What is the reminder?', 'Time', 'Address', 'Notes']) {
+      expect(screen.getByLabelText(label).getAttribute('placeholder')).toBeNull();
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls.every(([, options]) => options?.method !== 'POST')).toBe(true);
   });
 
   it('EditReminderModal updates duration/title via PATCH, supports Dismiss, and hides teammate reassign for techs', async () => {
@@ -457,7 +473,7 @@ describe('CalendarRemindersStrip', () => {
 
     expect(screen.queryByLabelText(/For teammate/i)).toBeNull();
     fireEvent.change(screen.getByLabelText(/Duration/i), { target: { value: '45' } });
-    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
       expect(request).toHaveBeenCalledWith(
@@ -507,7 +523,7 @@ describe('CalendarRemindersStrip', () => {
       <EditReminderModal reminder={reminder} isAdmin={false} currentUserId="t1" technicians={[{ id: 't1', name: 'Adam' }]} request={vi.fn()} onSaved={vi.fn()} onClose={onClose} />,
     );
 
-    const dialog = screen.getByRole('dialog', { name: 'Edit Reminder' });
+    const dialog = screen.getByRole('dialog', { name: 'Edit reminder' });
     expect(dialog.parentElement).toBe(document.body);
     expect(container.contains(dialog)).toBe(false);
     expect(dialog.style.zIndex).toBe('120');

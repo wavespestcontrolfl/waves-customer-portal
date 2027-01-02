@@ -89,6 +89,9 @@ it("counts the stations quoted, and a change of job starts at its first step", (
   expect(card("Stations").getByText("16")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Plan" }));
   expect(card("Spacing").getByText("16 stations")).toBeInTheDocument();
+  for (const line of ["Out from the roof edge", "1 to 2 ft", "About 2 to 4 ft", "Go around the outside of the pool cage and deck"]) expect(card("Spacing").getByText(line)).toBeInTheDocument();
+  expect(card("Add one within 5 ft of").getByText("A downspout, but not where water stands")).toBeInTheDocument();
+  expect(card("Another company's stations").getByText("Put in ours")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Place" }));
   expect(screen.getByRole("button", { name: "Finish" })).toBeInTheDocument();
   tab("Check");

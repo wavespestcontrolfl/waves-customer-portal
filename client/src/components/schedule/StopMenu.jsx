@@ -3,7 +3,6 @@
 // photo check on a lawn stop and the fertilizer map on a lawn or tree stop (owner 2026-12-24). On site it adds
 // visual notes, recap clips and Treat today (owner 2026-12-25). A technician also has No-show, which only tells the office (owner 2026-12-26). Tapping the stop opens its report, so that has no row here.
 import { Suspense, useCallback, useRef, useState } from 'react';
-import { CalendarPlus, Camera, FileText, Flag, Map as MapIcon, UserRound } from 'lucide-react';
 import { lazyPanel } from '../LazyPanel';
 import TechServicePhotosModal from '../tech/TechServicePhotosModal';
 import { FieldPortalClassContext } from '../tech/fieldPortal';
@@ -39,9 +38,9 @@ function EstimateSetup({ children }) {
 function onSiteTools(visit, flags) {
   if (visit.status !== 'on_site') return [];
   return [
-    flags.visualNotes && ['Visual notes', Camera],
-    flags.clips && isPestControlService(visit) && ['Clips', Camera],
-    visit.onsiteTreatTodayOffer?.estimateId && ['Treat today', FileText],
+    flags.visualNotes && 'Visual notes',
+    flags.clips && isPestControlService(visit) && 'Clips',
+    visit.onsiteTreatTodayOffer?.estimateId && 'Treat today',
   ];
 }
 
@@ -51,17 +50,17 @@ const canTellNoShow = (visit, office) => !office && !TERMINAL_STATUSES.has(visit
 function toolsFor(visit, setup, flags, open) {
   const kind = detectServiceCategory(visit.serviceType);
   return [
-    ['Photos', Camera],
-    kind === 'lawn' && !TERMINAL_STATUSES.has(visit.status) && ['Photo check', Camera],
-    visit.traceEligible !== false && ['Zone', MapIcon],
-    ['lawn', 'tree'].includes(kind) && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && ['Fertilizer', MapIcon],
-    ['Flag', Flag],
-    setup && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && ['Estimate', FileText],
+    'Photos',
+    kind === 'lawn' && !TERMINAL_STATUSES.has(visit.status) && 'Photo check',
+    visit.traceEligible !== false && 'Zone',
+    ['lawn', 'tree'].includes(kind) && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && 'Fertilizer',
+    'Flag',
+    setup && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && 'Estimate',
     ...onSiteTools(visit, flags),
-    flags.book && visit.customerId && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && ['Book', CalendarPlus],
-    flags.plan && visit.isRecurring && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && ['Plan', CalendarPlus],
-    canTellNoShow(visit, flags.office) && ['No-show', UserRound],
-  ].filter(Boolean).map(([label, Icon]) => ({ label, Icon, onOpen: () => open({ name: label, service: visit }) }));
+    flags.book && visit.customerId && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && 'Book',
+    flags.plan && visit.isRecurring && !DEAD_ASSIGNMENT_STATUSES.has(visit.status) && 'Plan',
+    canTellNoShow(visit, flags.office) && 'No-show',
+  ].filter(Boolean).map((label) => ({ label, onOpen: () => open({ name: label, service: visit }) }));
 }
 
 const SCREENS = { 'Visual notes': VisualNotesSheet, Clips: ClipsSheet, 'Treat today': TreatTodaySheet, Book: BookVisitSheet, Plan: PlanSheet, 'No-show': NoShowSheet };

@@ -30,14 +30,15 @@ vi.mock('./DictationButton', () => ({
 import FastCompleteSheet from './FastCompleteSheet';
 import { NOTE_CLIP_ERROR, PRODUCT_READ_FAILED, useNoteClip } from './FastCompleteVoiceFill';
 
-const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer home?' })).getAllByRole('button')[0]);
-const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
+// Whether the customer was home is only ever said in the note.
+const SAID = { 'Home — spoke with them': 'Customer was home, spoke with them.', "Home — didn't speak with them": "Customer was home, no answer at the door.", 'Not home — full access': 'Nobody home, full access.', 'Not home — partial access': 'Nobody home, gate was locked.' };
+const pickCustomer = (name) => { const note = screen.getByLabelText('Tell me about the visit'); fireEvent.change(note, { target: { value: `${note.value} ${SAID[name]}`.trim() } }); };
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); mic.props = null; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'talstar', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
   { id: 'gel', name: 'Advion Ant Bait Gel', category: 'Bait' },
@@ -58,7 +59,7 @@ function makeRequest({ fill = read([TAURUS_SIX]), facts = FACTS } = {}) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options, body: typeof options?.body === 'string' ? JSON.parse(options.body) : null });
-    if (path.split('?')[0].endsWith('/pest-recap/context')) return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service: REGULAR, products: CATALOG };
+    if (path.split('?')[0].endsWith('/pest-recap/context')) return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, reportFlow: true, service: REGULAR, products: CATALOG };
     if (path.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
     if (path.endsWith('/tech-tips')) return { available: false };
     if (path.split('?')[0].endsWith('/blog-posts')) return { available: false, posts: [] };
@@ -87,9 +88,9 @@ const SERVICE = {
 
 async function openSheet(request, props = { voiceFillEnabled: true }) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
-  await screen.findByRole('button', { name: /^Taurus SC/ });
+  await screen.findByRole('button', { name: /^Navigator SC/ });
   sprayBothTanks();
-  expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
+  expect(screen.getByText('¾ gal · 0.6 fl oz')).toBeTruthy();
 }
 async function generate(label = 'Generate AI report') {
   if (label === 'Generate AI report') {
@@ -153,7 +154,7 @@ describe('report flow, voice fill on: products from the note', () => {
       cleanup();
       return taurus;
     };
-    expect(await spoken(1)).toMatchObject({ totalAmount: 1, rate: 0.4, rateUnit: 'fl_oz/gal' });
+    expect(await spoken(1)).toMatchObject({ totalAmount: 1, rate: 0.8, rateUnit: 'fl_oz/gal' });
     expect(await spoken(6)).not.toHaveProperty('rate');
     const around = await spoken(6, 'perimeter_spray');
     expect(around.applicationMethod).toBe('perimeter_spray');
@@ -179,7 +180,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     // voice-facts heard no perimeter, so the spray is a spot treatment
-    expect(request.bodies('/generate-report')[0].products.find((p) => p.name === 'Taurus SC').applicationMethod).toBe('spot_treatment');
+    expect(request.bodies('/generate-report')[0].products.find((p) => p.name === 'Navigator SC').applicationMethod).toBe('spot_treatment');
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
   });
 
@@ -263,7 +264,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
     await screen.findByTestId('fast-complete-sent');
-    expect(sent(request).products.find((p) => p.productId === 'taurus')).toMatchObject({ totalAmount: 0.3 });
+    expect(sent(request).products.find((p) => p.productId === 'taurus')).toMatchObject({ totalAmount: 0.6 });
   });
 
   test('the gate going off since the sheet opened (404) stops the read, and the report is still written', async () => {
@@ -313,7 +314,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    pickCustomer('Not home — full access');
+    fireEvent.click(screen.getByRole('button', { name: /^Navigator SC/ }));
     expect(screen.getByText('Enter the amount for Advion Ant Bait Gel.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Rewrite' }).disabled).toBe(true);
   });
@@ -332,11 +333,11 @@ describe('report flow, voice fill on: a pest visit that opens with no product (a
   test('Generate reads the note for products first, then writes the report from them', async () => {
     const request = makeRequest();
     await openCleanout(request);
-    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer home?"])')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     await generate();
     const order = request.calls.map((call) => call.path).filter((path) => /voice-facts|voice-fill|generate-report/.test(path)).map((path) => path.split('/').pop());
     expect(order).toEqual(['products', 'voice-facts', 'generate-report']);
-    expect(request.bodies('/generate-report')[0].productsApplied).toBe('Taurus SC');
+    expect(request.bodies('/generate-report')[0].productsApplied).toBe('Navigator SC');
   });
 
   test('a note that names no product is held on the visit, and no report is written', async () => {

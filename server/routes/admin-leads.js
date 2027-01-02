@@ -776,6 +776,36 @@ function parseEstimateDataSafe(raw) {
   try { return JSON.parse(raw); } catch { return null; }
 }
 
+// What buildEstimatePreview reads of each lead's saved estimate. Only a draft that could be sent is checked whole
+// (estimateRowIsSendReady, below), and an archived one has no preview. The rest hold 30 KB or more that no row shows.
+const PREVIEW_DATA_SQL = `(SELECT CASE
+    WHEN estimates.archived_at IS NOT NULL THEN NULL
+    WHEN jsonb_typeof(doc) <> 'object' OR (estimates.status = 'draft' AND estimates.source IS DISTINCT FROM 'quote_wizard'
+      AND NULLIF(BTRIM(COALESCE(estimates.token, '')), '') IS NOT NULL) THEN doc::json
+    ELSE json_build_object('quoteRequiredReason', doc->'quoteRequiredReason', 'automation', json_build_object(
+      'leadEstimateAutomation', json_build_object('review', doc#>'{automation,leadEstimateAutomation,review}'),
+      'draftEstimateAutomation', json_build_object(${['provisionalTotals', 'review', 'sizeSource', 'measurements', 'quoteRequiredReason']
+    .map((key) => `'${key}', doc#>'{automation,draftEstimateAutomation,${key}}'`).join(', ')})))
+  END FROM (SELECT estimates.estimate_data #> '{}' AS doc OFFSET 0) AS saved) AS _est_data`;
+
+// Lead columns no screen reads from the list. The open lead's own read (GET /:id) still has them all.
+const NOT_LISTED = new Set(['anon_id', 'call_duration_seconds', 'call_recording_url', 'deleted_at', 'deleted_by', 'disqualification_reason',
+  'email_confirmed_at', 'fbc', 'fbclid', 'fbp', 'first_contact_channel', 'follow_up_count', 'gbraid', 'gclid', 'google_ad_group_id',
+  'google_campaign_id', 'google_keyword', 'gps_check', 'gps_verified', 'last_follow_up_at', 'lead_synopsis', 'lost_notes', 'lost_reason',
+  'lost_to_competitor', 'not_booked_reason', 'preferred_language', 'previous_company', 'switch_reason', 'twilio_call_sid',
+  'twilio_message_sid', 'wbraid', 'why_checked_at', 'why_filled_at']);
+// The saved answers the opened row and the Book button read (LeadDetails.jsx, leadAppointmentDraft.js, leadAddressUnverified.js).
+// The rest is the property look-up and the page the lead came from. admin-leads-list-search-postgres.test.js holds both lists to the screens.
+const EXTRACTED_SHOWN = new Set(['additional_properties', 'address_unverified', 'pain_points', 'preferred_date_time', 'quiz', 'quote_promised', 'quote_requested', 'timeline']);
+const keepFields = (row, keep) => Object.fromEntries(Object.entries(row).filter(([key]) => keep(key)));
+
+function listedLead(lead) {
+  const row = keepFields(lead, (key) => !NOT_LISTED.has(key));
+  const extracted = row.extracted_data;
+  if (!extracted || typeof extracted !== 'object' || Array.isArray(extracted)) return row;
+  return { ...row, extracted_data: keepFields(extracted, (key) => EXTRACTED_SHOWN.has(key)) };
+}
+
 function estimateRowIsSendReady(row) {
   if (!row || row.status !== 'draft' || row.source === 'quote_wizard' || !row.hasShareLink) return false;
   try {
@@ -893,7 +923,7 @@ router.get('/', async (req, res, next) => {
         'estimates.sent_at as _est_sent_at',
         'estimates.scheduled_at as _est_scheduled_at',
         'estimates.created_at as _est_created_at',
-        'estimates.estimate_data as _est_data',
+        db.raw(PREVIEW_DATA_SQL),
         db.raw("technicians.name as assigned_name"),
       )
       .whereNull('leads.deleted_at');
@@ -1011,7 +1041,7 @@ router.get('/', async (req, res, next) => {
 
     leads = withEstimatePreview(leads);
     res.json({
-      leads: withSourceEvidence(await withQuotePath(await withServiceDisplay(await withLastCalled(db, leads)))),
+      leads: withSourceEvidence(await withQuotePath(await withServiceDisplay(await withLastCalled(db, leads)))).map(listedLead),
       total: parseInt(count, 10),
       page: pg,
       limit: lim,
@@ -2583,6 +2613,8 @@ router.post('/:id/schedule-appointment', async (req, res, next) => {
       logger.warn(`[leads] inspection credit redemption failed for appointment ${appt.id}: ${err.message}`);
     }
 
+    void require('../services/call-booking-prep').sendCallBookingPrep({ scheduledServiceId: appt.id });
+
     // Booking-triggered estimate pre-draft (GATE_ESTIMATOR_BOOKING_PREDRAFTS,
     // default OFF): a Waves Assessment booked from the leads page seeds a
     // draft estimate. Self-filtering + idempotent; post-commit and detached —
@@ -2606,9 +2638,8 @@ router.post('/:id/schedule-appointment', async (req, res, next) => {
     // there is no win to settle.
     if (!assessmentVisit) await leadAttribution.settleWonFunnelRow(req.params.id, customerId);
 
-    const updated = await db('leads').where('id', req.params.id).first();
     res.json({
-      lead: updated,
+      lead: await db('leads').where('id', req.params.id).first(),
       customerId,
       appointmentId: appt.id,
       createdCustomer: needsCustomer, pickedTechnician,

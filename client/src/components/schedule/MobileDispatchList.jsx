@@ -19,6 +19,8 @@ import InlineTechPicker from './InlineTechPicker';
 import DriveLine, { lateMessageVisit } from './DriveLine';
 import StockOrderRow from './StockOrderRow';
 import { ScheduleAccessLine } from './ScheduleAccess';
+import { ResidentGateButton } from '../tech/GateNavigationPanel';
+import { accessLinesOf } from '../../lib/schedule-access';
 import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
 import { formatTimeWindow } from './timeWindow';
 import { toldEarlierText } from './dayOnlyPromise';
@@ -352,9 +354,13 @@ function EnRouteStopButton({ service, compact, showEnRoute, onEnRoute, className
   );
 }
 
-const STOP_ACTION_BTN_CLASS = buttonStyles({
-  variant: 'primary', density: 'comfortable', className: 'stop-action-btn flex-col shrink-0 min-h-12',
-});
+const STOP_ACTION_LOOK = { variant: 'primary', density: 'comfortable', className: 'stop-action-btn flex-col shrink-0 min-h-12' };
+const STOP_ACTION_BTN_CLASS = buttonStyles(STOP_ACTION_LOOK);
+
+// On the way to a stop with a gate (its guidance is there for an open neighborhood too), one tap blocks the resident gate
+// the phone stands at (owner 2027-01-02).
+const atResidentGate = ({ status, gateGuidance: g, ...service }) => status === 'en_route' && Boolean(g)
+  && Boolean(g.entryGate || g.exitGate || g.blockedGates?.length || g.unverifiedCount || accessLinesOf(service).some((l) => l.neighborhood));
 
 function stopActionFlags({ service, compact, onReschedule, onEnRoute, onBlockTime, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu }) {
   const flags = {
@@ -375,20 +381,23 @@ function stopActionFlags({ service, compact, onReschedule, onEnRoute, onBlockTim
 }
 
 // The owner's order (2026-12-24): Map, En route, Move, Block, Call, Text. Three show whole before a slide.
+// Resident only takes En route's place once that is tapped, at a gated stop.
 function StopActionSlider(props) {
   const { service, compact, onReschedule, onEnRoute, onBlockTime, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu, onRefresh } = props;
   const { showEnRoute, showAudit, showProtocol, canAssignTechnician, hasActions } = stopActionFlags(props);
+  const [gateNote, setGateNote] = useState('');
   if (!hasActions) return null;
   const btnStyle = compact ? { height: 48 } : { height: 56, gap: 2, flex: '0 0 100px', width: 100, paddingInline: 10 };
   return (
     // An iPhone does not focus a tapped button, and a window that closes gives the focus back to what had it.
-    <div className={compact ? 'phone-stop-actions u-mobile-slider' : 'u-mobile-slider flex items-stretch gap-2 md:flex-wrap'} style={{ marginTop: 10 }}
+    <><div className={compact ? 'phone-stop-actions u-mobile-slider' : 'u-mobile-slider flex items-stretch gap-2 md:flex-wrap'} style={{ marginTop: 10 }}
       onClickCapture={(e) => e.target.closest('button')?.focus({ preventScroll: true })}>
       <MapStopButton compact={compact} service={service} className={STOP_ACTION_BTN_CLASS} style={btnStyle} />
       <EnRouteStopButton
         service={service} compact={compact} showEnRoute={showEnRoute}
         onEnRoute={onEnRoute} className={STOP_ACTION_BTN_CLASS} btnStyle={btnStyle}
       />
+      {atResidentGate(service) && <ResidentGateButton {...STOP_ACTION_LOOK} style={btnStyle} visitId={service.id} onSaved={(note) => { setGateNote(note); onRefresh?.(); }} />}
       <MoveStopButton
         compact={compact} service={service} canAssign={canAssign} onReschedule={onReschedule}
         className={STOP_ACTION_BTN_CLASS} style={btnStyle}
@@ -432,6 +441,7 @@ function StopActionSlider(props) {
       )}
       <MoreStopButton service={service} onOpenStopMenu={onOpenStopMenu} className={STOP_ACTION_BTN_CLASS} style={btnStyle} />
     </div>
+    {gateNote && <div role="status" className="mt-2 text-14 text-ink-secondary">{gateNote}</div>}</>
   );
 }
 

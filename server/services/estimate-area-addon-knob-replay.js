@@ -23,6 +23,7 @@ const DEFAULTS = require('./pricing-engine/constants').areaAddOnPricingDefaults(
 // default is its fallback.
 const UNSTAMPED = require('../models/migrations/20261010110000_area_addon_pricing_config').SEED;
 const { areaAddOnKnobsFor } = require('./pricing-engine/area-addon-config');
+const { bedWeedPlanKnobsFromRows } = require('./pricing-engine/bed-weed-plan');
 const { storedAreaAddOnRows, storedStandaloneFireAntRows, storedEstimateContainer } = require('./estimate-result-container');
 
 function hasLegacyUnsharedFireAntAddOn(estDataRaw) {
@@ -72,7 +73,7 @@ function areaAddOnKnobSignalForReplay(estDataRaw) {
     const stamp = row.pricingKnobs && typeof row.pricingKnobs === 'object' ? row.pricingKnobs : null;
     if (items[row.addOnKey] && !stamp) continue;
     const knobs = stamp ? areaAddOnKnobsFor(row.addOnKey, { ...stamp, items: { [row.addOnKey]: stamp } }) : (UNSTAMPED.items[row.addOnKey] || DEFAULTS.items[row.addOnKey]);
-    items[row.addOnKey] = { materialPer1000: knobs.materialPer1000, setupMin: knobs.setupMin, minPer1000: knobs.minPer1000, tiers: knobs.tiers ? [...knobs.tiers] : null };
+    items[row.addOnKey] = { materialPer1000: knobs.materialPer1000, setupMin: knobs.setupMin, minPer1000: knobs.minPer1000, tiers: knobs.tiers ? [...knobs.tiers] : null, ...(knobs.ownVisitPrices ? { ownVisitPrices: [...knobs.ownVisitPrices], addedPrices: [...knobs.addedPrices] } : {}) };
   }
   // laborRate and driveMinutes are the labor cost's two global inputs. A stamped row freezes them; a row with no stamp
   // (priced before the stamp) leaves them out, so it replays the values current at replay (its other knobs replay the in-code defaults).
@@ -90,10 +91,18 @@ function areaAddOnKnobSignalForReplay(estDataRaw) {
   };
 }
 
-// The input fields a replay adds: { areaAddOnPricingKnobs } for a stored estimate that sold an add-on, else {}.
+// The saved bed weed plan's own numbers, from whichever shape its row rides in.
+function bedWeedPlanKnobs(estData) {
+  const container = storedEstimateContainer(estData);
+  return bedWeedPlanKnobsFromRows([container?.recurring?.services, container?.results?.recurring?.services, container?.lineItems].filter(Array.isArray).flat());
+}
+
+// The input fields a replay adds: { areaAddOnPricingKnobs } for a stored estimate that sold an add-on, { bedWeedPlanKnobs } for one
+// that sold the bed weed plan, else {}.
 function areaAddOnReplayOverrides(estData) {
   const signal = areaAddOnKnobSignalForReplay(estData);
-  return signal ? { areaAddOnPricingKnobs: signal } : {};
+  const plan = bedWeedPlanKnobs(estData);
+  return { ...(signal ? { areaAddOnPricingKnobs: signal } : {}), ...(plan ? { bedWeedPlanKnobs: plan } : {}) };
 }
 
 module.exports = { areaAddOnKnobSignalForReplay, areaAddOnReplayOverrides };

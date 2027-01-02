@@ -112,6 +112,7 @@ async function explainSwitch({ about }) {
   const text = String(about || '').trim();
   const asked = wordsOf(text.replace(/_/g, ' '));
   if (!asked.length) return { error: 'Say which feature you mean, in a few words.' };
+  await gateList.prepareGateList();
   const gates = gateList.listGates().filter((g) => g.readByCode);
   const all = new Map(gates.map((g) => [g.name, g]));
   // The switches still answer when the decisions cannot be read, and the answer says so.

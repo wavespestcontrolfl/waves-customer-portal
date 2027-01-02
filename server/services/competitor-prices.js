@@ -6,8 +6,9 @@
  * competitor with a price. No new AI read, and nothing is written back.
  */
 const { extractAttributedCompetitorPrice } = require('./call-profile-enrichment');
-const { oneServiceOf } = require('./estimate-one-service');
+const { PRICED_DATA, oneServiceOf } = require('./estimate-one-service');
 const { SERVICE_LINE_LABELS } = require('./estimate-service-lines');
+const { KINDS } = require('./margin-rows');
 const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
@@ -43,7 +44,7 @@ async function fromEstimates(db, since, now) {
 /** Our own newest monthly price for the same customer and the same single service, by `customer:service`. */
 async function ourPrices(db, customerIds) {
   const rows = await db('estimates').whereIn('customer_id', customerIds).whereNotNull('sent_at').whereNull('archived_at').where('monthly_total', '>', 0).orderBy('sent_at')
-    .select('customer_id', 'monthly_total', 'estimate_data', 'service_interest', 'notes', 'onetime_total', 'pricing_authority');
+    .select('customer_id', 'monthly_total', db.raw(PRICED_DATA), 'service_interest', 'notes', 'onetime_total', 'pricing_authority');
   return new Map(rows.map((row) => [`${row.customer_id}:${oneServiceOf(row).key}`, Number(row.monthly_total)]));
 }
 
@@ -60,7 +61,7 @@ async function getCompetitorPrices(db, { from, now }) {
     return true;
   }).map(({ at, ...one }) => ({
     ...one,
-    service: SERVICE_LINE_LABELS[one.service] || null,
+    service: KINDS[one.service] || SERVICE_LINE_LABELS[one.service] || null,
     day: etDateString(new Date(at)),
     perMonth: MONTHS_IN[one.unit] ? Math.round((one.price / MONTHS_IN[one.unit]) * 100) / 100 : null,
     ours: (one.service && ours.get(`${one.customerId}:${one.service}`)) || null,

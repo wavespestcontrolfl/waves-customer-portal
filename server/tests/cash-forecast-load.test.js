@@ -20,12 +20,13 @@ jest.mock('../services/monthly-dues-eligibility', () => ({
   applyDuesCohort: jest.fn((q) => q),
   autopayGuard: jest.fn(() => null),
   laneGuard: jest.fn((c) => (c.billing_mode === 'monthly_membership' ? null : { event: 'skipped_billing_mode' })),
+  prepayIdsOn: jest.fn(async () => [new Set(), new Set()]),
   monthlyDuesVerdict: jest.fn(async () => ({ eligible: true })),
 }));
 // The two answers the completion prediction takes from the database.
 jest.mock('../services/billing-lane', () => ({
   ...jest.requireActual('../services/billing-lane'),
-  monthlyDuesCollected: jest.fn(async () => false),
+  loadBatchMonthlyDuesEvidence: jest.fn(),
 }));
 jest.mock('../services/annual-prepay-renewals', () => ({
   ANNUAL_PREPAY_PREPAID_METHOD: 'annual_prepay_invoice',
@@ -34,12 +35,19 @@ jest.mock('../services/annual-prepay-renewals', () => ({
 }));
 
 const { applyOpenSelfPayPredicates } = require('../services/open-balance');
-const { monthlyDuesCollected } = require('../services/billing-lane');
+const { loadBatchMonthlyDuesEvidence } = require('../services/billing-lane');
 const AnnualPrepay = require('../services/annual-prepay-renewals');
 const { loadForecastInput, _private } = require('../services/cash-forecast/load');
 
 // 21:30 ET on Thursday Nov 5 is already Nov 6 in UTC: every bound day must still be Nov 5.
 const NOW = new Date('2026-11-06T02:30:00Z');
+
+// Is the month's dues already paid: what the one read of every member answers for each (customerId, when, opts).
+const duesPaid = jest.fn();
+const duesRead = (paid = () => false) => {
+  duesPaid.mockReset().mockImplementation(paid);
+  loadBatchMonthlyDuesEvidence.mockReset().mockImplementation(async () => ({ resolve: duesPaid }));
+};
 
 function fakeDb({ raw = [], tables = {} } = {}) {
   const calls = [];
@@ -83,7 +91,7 @@ describe('visit value: what completing it bills (billing-lane predictCompletionB
   const member = { billing_mode: 'monthly_membership', waveguard_tier: 'Bronze', monthly_rate: 80, autopay_active: true, is_recurring: true };
 
   beforeEach(() => {
-    monthlyDuesCollected.mockReset().mockResolvedValue(false);
+    duesRead();
     AnnualPrepay.deferredPrepayHoldCustomerIds.mockReset().mockResolvedValue(new Set());
     AnnualPrepay.annualCoverageVerdictForPrediction.mockReset().mockResolvedValue(null);
   });
@@ -124,7 +132,7 @@ describe('visit value: what completing it bills (billing-lane predictCompletionB
 
   test('a member without Auto Pay is billed once a month: the database answers for a month, else the first visit bills', async () => {
     // November's dues are already paid; December has no record yet
-    monthlyDuesCollected.mockImplementation(async (db, customerId, when) => when.toISOString().startsWith('2026-11'));
+    duesRead((customerId, when) => when.toISOString().startsWith('2026-11'));
     const noAutopay = { ...member, customer_id: 'm1', autopay_active: false, estimated_price: null };
     const rows = [
       visit({ ...noAutopay, id: 'd2', scheduled_day: '2026-12-17' }),
@@ -135,7 +143,7 @@ describe('visit value: what completing it bills (billing-lane predictCompletionB
     const values = await valueVisits(fakeDb(), rows);
     expect(Object.fromEntries(values)).toEqual({ n1: 0, d1: 80, d2: 0, p1: 100 });
     // each read leaves out the visit's own invoice; d2 rides the invoice d1 will bring
-    expect(monthlyDuesCollected.mock.calls.map((c) => [c[1], c[3]])).toEqual([
+    expect(duesPaid.mock.calls.map((c) => [c[0], c[2]])).toEqual([
       ['m1', { excludeScheduledServiceId: 'n1' }], ['m1', { excludeScheduledServiceId: 'd1' }],
     ]);
   });
@@ -179,9 +187,11 @@ describe('visit value: what completing it bills (billing-lane predictCompletionB
   });
 
   test('a failed read never counts money it cannot place: unread dues count the month as paid', async () => {
-    monthlyDuesCollected.mockRejectedValue(new Error('read failed'));
-    const values = await valueVisits(fakeDb(), [visit({ ...member, id: 'f1', customer_id: 'm2', autopay_active: false, estimated_price: null })]);
-    expect(values.get('f1')).toBe(0);
+    const unread = visit({ ...member, id: 'f1', customer_id: 'm2', autopay_active: false, estimated_price: null });
+    loadBatchMonthlyDuesEvidence.mockRejectedValue(new Error('read failed'));
+    expect((await valueVisits(fakeDb(), [unread])).get('f1')).toBe(0);
+    duesRead(() => { throw new Error('invoices unreadable'); }); // the payments were read, the invoices were not
+    expect((await valueVisits(fakeDb(), [unread])).get('f1')).toBe(0);
   });
 });
 
@@ -200,6 +210,25 @@ describe('payment events', () => {
     // still open: only the part payment counts
     expect(_private.payEvents({ id: 'i1', paid_day: null, settled: 0 }, parts)).toEqual([{ day: '2026-10-02', amount: 30 }]);
     expect(_private.payEvents({ id: 'i2', paid_day: '2026-10-09', settled: 100 }, parts)).toEqual([{ day: '2026-10-09', amount: 100 }]);
+  });
+
+  test('an IRS deposit scheduled ahead leaves out the tax its projected paychecks already count', async () => {
+    const database = fakeDb({
+      raw: [
+        [/FROM tax_filing_calendar/, [
+          { due_day: '2027-01-15', amount_due: 1000, scheduled_month: '2026-12' }, // four or five Fridays of pay still to come
+          { due_day: '2027-01-15', amount_due: 200, scheduled_month: '2026-12' },
+          { due_day: '2026-12-15', amount_due: 300, scheduled_month: '2026-10' }, // that month is paid out
+          { due_day: '2027-01-15', amount_due: 250, scheduled_month: null },
+        ]],
+        [/FROM payroll_checks pc[\s\S]*payroll_payments/, []],
+        [/FROM payroll_checks pc/, [{ technician_id: 't1', pay_day: '2026-10-30', net_cents: 80000, full_cents: 110000, deposit_cents: 27500 }]],
+      ],
+    });
+    const input = await loadForecastInput({ database, now: NOW, readCashBalances: cashOk, readStripeBalance: async () => ({}) });
+    expect(input.payroll.filter((p) => p.payDay.startsWith('2026-12'))).toEqual(['04', '11', '18', '25'].map((d) => ({ payDay: `2026-12-${d}`, cashCostUsd: 1100 })));
+    // four paychecks of $275.00 of federal tax: $1,000 from the first deposit, the last $100 from the second
+    expect(input.taxRows.map((t) => t.amountUsd)).toEqual([0, 100, 300, 250]);
   });
 
   test('applied scheduled-service prepayment reduces final settlement and invoiceCohort value without counting as post-send cash', async () => {
@@ -244,7 +273,7 @@ describe('payment events', () => {
 });
 
 describe('loadForecastInput', () => {
-  beforeEach(() => monthlyDuesCollected.mockReset().mockResolvedValue(false));
+  beforeEach(() => duesRead());
 
   test('binds ET days from the app clock, never the UTC date', async () => {
     const database = fakeDb();
@@ -272,7 +301,8 @@ describe('loadForecastInput', () => {
     expect(owed.sql).toMatch(/NOT EXISTS \(SELECT 1 FROM payroll_payments pp WHERE pp\.check_id = pc\.id AND pp\.state IN \('sent', 'paper'\)\)/);
     const tax = database.calls.find((c) => /FROM tax_filing_calendar/.test(c.sql));
     expect(tax.sql).toMatch(/filing_type <> 'payroll_941'/);
-    expect(tax.bindings).toEqual(['2025-10-01', '2027-01-31']); // unpaid rows 400 days back stay owed
+    // unpaid rows 400 days back stay owed; an IRS deposit scheduled ahead counts from tomorrow on
+    expect(tax.bindings).toEqual(['2025-10-01', '2027-01-31', '2026-11-05', '2027-01-31']);
     // a payer bills the visit only while it is active (payer.js resolveForInvoice); else it is self-pay
     expect(visits.sql).toMatch(/FROM payers p\s+WHERE p\.id = COALESCE\(ss\.payer_id, CASE WHEN COALESCE\(ss\.self_pay_override, false\) THEN NULL ELSE c\.payer_id END\)\s+AND p\.active IS DISTINCT FROM false/);
   });
@@ -400,7 +430,7 @@ describe('loadForecastInput', () => {
     // December's dues early (a retry), so the run skips that month
     monthlyDuesVerdict.mockImplementation(async (db, id, { now }) => ({ eligible: !(id === 'm1' && now.toISOString() >= '2027-01') }));
     autopayGuard.mockImplementation((c, when) => (c.id === 'm2' && when.toISOString() < '2026-12-20' ? { event: 'skipped_autopay_paused' } : null));
-    monthlyDuesCollected.mockImplementation(async (db, id, when) => id === 'm3' && when.toISOString().startsWith('2026-12'));
+    duesRead((id, when) => id === 'm3' && when.toISOString().startsWith('2026-12'));
     try {
       const database = fakeDb({ tables: { customers: [
         { id: 'm1', billing_mode: 'monthly_membership', monthly_rate: 80, billing_day: 1 },
@@ -419,7 +449,29 @@ describe('loadForecastInput', () => {
     } finally {
       monthlyDuesVerdict.mockImplementation(async () => ({ eligible: true }));
       autopayGuard.mockImplementation(() => null);
-      monthlyDuesCollected.mockReset().mockResolvedValue(false);
+      duesRead();
+    }
+  });
+
+  test('dues: one read answers for every member, and the members billed on one day share its prepay reads', async () => {
+    const { monthlyDuesVerdict, prepayIdsOn } = require('../services/monthly-dues-eligibility');
+    prepayIdsOn.mockClear();
+    monthlyDuesVerdict.mockImplementation(async (db, id, { now, readPrepayIds }) => {
+      const [covered] = await readPrepayIds(now.toISOString().slice(0, 10), db);
+      return { eligible: !covered.has(id) };
+    });
+    prepayIdsOn.mockImplementation(async (day) => [new Set(day === '2026-12-01' ? ['m2'] : []), new Set()]);
+    try {
+      const customers = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'].map((id) => ({ id, billing_mode: 'monthly_membership', monthly_rate: 50, billing_day: 1 }));
+      const input = await loadForecastInput({ database: fakeDb({ tables: { customers } }), now: NOW, readCashBalances: cashOk, readStripeBalance: async () => ({}) });
+      const on = (day) => input.dues.filter((d) => d.day === day).map((d) => d.customerId);
+      expect(on('2026-12-01')).toEqual(['m1', 'm3', 'm4', 'm5', 'm6']); // m2's prepaid year covers that day
+      expect(on('2027-01-01')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6']);
+      expect(prepayIdsOn.mock.calls.map((c) => c[0]).sort()).toEqual(['2026-12-01', '2027-01-01']);
+      expect(loadBatchMonthlyDuesEvidence.mock.calls.filter((c) => c[1].length)).toHaveLength(1);
+    } finally {
+      monthlyDuesVerdict.mockImplementation(async () => ({ eligible: true }));
+      prepayIdsOn.mockImplementation(async () => [new Set(), new Set()]);
     }
   });
 });

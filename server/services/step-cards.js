@@ -13,7 +13,7 @@ const STEP_CARDS = {
     withCard: (sop, conn, visitId) => require('./pretreat-card').withPretreatCard(sop, conn, visitId),
   },
   treeShrub: {
-    attach: ({ procedures, visitId, conn }) => require('./tree-shrub-card').attachTreeShrubCards(procedures, visitId, conn),
+    attach: ({ procedures, visitId, bedBarrier, conn }) => require('./tree-shrub-card').attachTreeShrubCards(procedures, visitId, conn, bedBarrier),
     withCard: (sop, conn, visitId) => require('./tree-shrub-card').withTreeShrubCard(sop, conn, visitId),
   },
   flea: {
@@ -31,6 +31,10 @@ const STEP_CARDS = {
   termiteInspection: {
     attach: ({ procedures }) => require('./termite-inspection-card').attachTermiteInspectionCards(procedures),
     withCard: (sop) => require('./termite-inspection-card').withTermiteInspectionCard(sop),
+  },
+  termiteBond: {
+    attach: ({ procedures, visitId, termiteHome, conn }) => require('./termite-bond-card').attachTermiteBondCards(procedures, visitId, conn, termiteHome),
+    withCard: (sop, conn, visitId) => require('./termite-bond-card').withTermiteBondCard(sop, conn, visitId),
   },
   assessment: {
     attach: ({ procedures }) => require('./assessment-card').attachAssessmentCards(procedures),
@@ -85,15 +89,18 @@ const STEP_CARDS = {
     withCard: (sop, conn, visitId) => require('./rodent-seal-card').withSealCard(sop, conn, visitId),
   },
   baitStations: {
-    attach: ({ procedures, visitId, conn }) => require('./termite-bait-card').attachBaitCards(procedures, visitId, conn),
+    attach: ({ procedures, visitId, termiteHome, conn }) => require('./termite-bait-card').attachBaitCards(procedures, visitId, conn, termiteHome),
     withCard: (sop, conn, visitId) => require('./termite-bait-card').withBaitCard(sop, conn, visitId),
   },
 };
 
-/** Puts each service's card on its procedure of a stop. `sizing` is the job card's own, so both show one amount (pest-card.js). */
-async function attachStepCards(entries, { visitId, sizing, conn }) {
+/** Puts each service's card on its procedure of a stop. `sizing` and `bedBarrier` are the job card's own, so both show one amount and read it once. */
+async function attachStepCards(entries, { visitId, sizing, bedBarrier, conn }) {
   const procedures = entries.map((entry) => entry.procedure);
-  await Promise.all(Object.values(STEP_CARDS).map(({ attach }) => attach?.({ entries, procedures, visitId, sizing, conn })));
+  // Read on first use, and once: a stop can have both termite cards.
+  let home;
+  const termiteHome = () => (home ??= require('./termite-bait-card').termiteHome(conn, visitId));
+  await Promise.all(Object.values(STEP_CARDS).map(({ attach }) => attach?.({ entries, procedures, visitId, sizing, bedBarrier, termiteHome, conn })));
 }
 
 /** An SOP with the step card of its service, if it has one. */

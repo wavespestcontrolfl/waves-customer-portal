@@ -3,6 +3,7 @@
 // The products of a visit already finished (owner 2026-12-30): what the card shows, and what a save sends. The sheet's rows are the
 // Complete service sheet's own; a save names only what changed on a saved line, so nothing recorded is rewritten by opening the sheet.
 import { measureUnit, recordedDimension, rowAmount } from './fast-complete-products';
+import { houseMixKey } from './fast-complete-dosage';
 import { PEST_DEFAULT_MIX } from './pest-default-mix';
 import { gallonsText } from './pest-tanks';
 
@@ -18,7 +19,7 @@ const pick = (from, keys) => Object.fromEntries(keys.map((key) => [key, from[key
 
 /** Whether this finished visit looks like one with products, so its card has its place before the answer is in. The server decides. */
 export const mayHaveProducts = ({ status, serviceType, scheduledDate }) => status === 'completed'
-  && /\b(pest|lawn)\b/i.test(serviceType || '') && !NO_PRODUCTS.test(serviceType) && String(scheduledDate || '').slice(0, 10) >= FIRST_DAY;
+  && /\b(pest|lawn)\b|^bee\s*\/\s*wasp nest removal( service)?$/i.test(serviceType || '') && !NO_PRODUCTS.test(serviceType) && String(scheduledDate || '').slice(0, 10) >= FIRST_DAY;
 
 /** What was recorded for a line: "¾ gal · 0.3 fl oz", "10 g", or '' when no amount was. Gallons only worked out from an amount were never sprayed as such. */
 export function recordedAmount(line) {
@@ -34,7 +35,7 @@ export function recordedUnit(unit, own) {
 }
 
 // The usual pest products as the sheet lists them, then the rest.
-const usualPlace = ({ name }) => (PEST_DEFAULT_MIX.findIndex(({ pattern }) => pattern.test(name || '')) + 1) || PEST_DEFAULT_MIX.length + 1;
+const usualPlace = ({ name }) => (PEST_DEFAULT_MIX.findIndex(({ key }) => key === houseMixKey(name)) + 1) || PEST_DEFAULT_MIX.length + 1;
 
 /** The card's lines, always in the same order: lines saved together carry one time. */
 export const inCardOrder = (products) => [...products].sort((a, b) => usualPlace(a) - usualPlace(b) || String(a.name).localeCompare(String(b.name)));

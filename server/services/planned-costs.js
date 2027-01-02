@@ -24,9 +24,12 @@ const { costLineFromUsage } = require('./product-costing');
 const { indexUsageRows, readUsageRows, usageOfRecords, usageOfVisit } = require('./tech-scorecard-siteone-use');
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
+const { yieldToLoop } = require('../utils/yield-to-loop');
 const featureGates = require('../config/feature-gates');
+const { DEFAULT_DRIVE_MINUTES_PER_STOP } = require('./job-costing');
 
-const PLANNED_DRIVE_MINUTES = 10; // owner's planning standard, 2026-12-25
+// One drive for what was planned and for a visit with no trip on file (owner 2027-01-01: "use the same numbers for everything", 12 minutes).
+const PLANNED_DRIVE_MINUTES = DEFAULT_DRIVE_MINUTES_PER_STOP;
 const LISTED_SERVICES = ['pest', 'mosquito', 'cockroach']; // rows of real-margins.js whose stored amounts are for a whole visit
 
 /** Dollars for 1,000 sq ft of one planned product, or null when it has no rate, no price, or units that do not convert. */
@@ -50,7 +53,7 @@ function priceStep(step, products, rows) {
   const targets = engine.parseVisitNutrientTargets(step.notes);
   const priced = names.map((name) => {
     const row = rows.find((stored) => [stored.protocolProductName, stored.productName].includes(name));
-    return { name, id: row?.productId, cost: costPer1000(products.get(row?.productId), row, targets) };
+    return { name, id: row?.productId, role: row?.role, cost: costPer1000(products.get(row?.productId), row, targets) };
   });
   return {
     per1000: priced.reduce((total, { cost }) => total + (cost || 0), 0),
@@ -69,13 +72,28 @@ async function pricedLawnProgram(db) {
   const products = new Map((await engine.getProducts(db, { strict: true })).map((product) => [product.id, product]));
   const steps = new Map();
   const asNeeded = new Set();
+  const reads = new Map(); // the program's rows, read once for all its months
   for (const visit of visits) {
-    const rows = [...(await engine.loadV13RowsForMonth(db, TRACK, visit.month)).values()];
+    const rows = [...(await engine.loadV13RowsForMonth(db, TRACK, visit.month, { reads })).values()];
     for (const row of rows) if (isAsNeededRow(row) && !row.gates?.retired) asNeeded.add(row.productId);
     const variants = [...Object.values(visit.cadenceVariants || {}), ...Object.values(visit.roundVariants || {})];
     for (const step of [visit, ...variants.map((variant) => ({ ...visit, ...variant }))]) steps.set(stepKey(step), { month: visit.month, ...priceStep(step, products, rows) });
   }
   return { visits, steps, asNeeded };
+}
+
+/** The planner's step for booked lawn visits. The applications a year are looked up once for each kind of series, not for each visit. */
+function stepOfVisits(db) {
+  const perYear = new Map();
+  return async (recipe, visit, known = null) => {
+    const kind = JSON.stringify([visit.service_id, visit.recurring_pattern, visit.recurring_interval_days, visit.service_type]);
+    // The planner asks only where the step differs by visits a year, and never for a nine-round visit.
+    const asks = !known && recipe?.cadenceVariants && !engine.roundRouting(visit, TRACK);
+    if (asks && !perYear.has(kind)) perYear.set(kind, await engine.lawnVisitsPerYear(db, visit));
+    const visitsAYear = known || perYear.get(kind);
+    // A series with no known number is not asked about again: with no visit to ask for, the planner takes the step as it is.
+    return (await engine.visitForPlan(db, recipe, asks && !visitsAYear ? null : visit, visitsAYear, { trackKey: TRACK })).visit;
+  };
 }
 
 // `month` is the step the visit was assigned, which stays with it when the visit moves to another month.
@@ -87,33 +105,47 @@ const recordedOn = (db, recordIds) => db('lawn_protocol_service_completions as c
   'c.service_record_id', 'step.month', 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
 
 /** The plan of each lawn visit that has one, by service record: whole cents for its lawn, and which products it covers. */
-async function lawnPlans(db, recordIds) {
-  const program = recordIds.length ? await pricedLawnProgram(db) : null;
+async function lawnPlans(db, recordIds, priced = null) {
+  const program = recordIds.length ? priced || await pricedLawnProgram(db) : null;
   const plans = new Map();
   if (!program) return plans;
   const rows = await recordedOn(db, recordIds);
+  const stepOf = stepOfVisits(db);
   for (const row of rows) {
-    const { visit: step } = await engine.visitForPlan(db, program.visits[row.month - 1], row, null, { trackKey: TRACK });
+    const step = await stepOf(program.visits[row.month - 1], row);
     const { per1000, ids, missing } = program.steps.get(stepKey(step));
     plans.set(row.service_record_id, { sqft: row.lawn_sqft, cents: Math.round((per1000 * row.lawn_sqft) / 10), ids: new Set([...ids, ...row.on_the_day]), missing, asNeeded: program.asNeeded });
+    if (plans.size % 25 === 0) await yieldToLoop();
   }
   return plans;
 }
 
-/** What the products of visits still to come should cost, in whole cents by visit: a lawn by the step of its round, else its month, a listed
- * service by its list. A visit with a product that cannot be priced is left out, so its cost is never understated. */
-async function productsAhead(db, { lawn, listed }) {
-  const ahead = new Map();
-  const program = lawn.length ? await pricedLawnProgram(db) : null;
-  const lawns = program ? await db('scheduled_services as ss').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id').whereIn('ss.id', lawn)
+/** Each lawn visit with a lawn size on file and a plan, at the step it was finished on, else the one of its round, else its month: whole cents of products for that lawn, or
+ * null when one of them cannot be priced. `plans` tells the visits a year of a visit's plan where the caller knows them. */
+async function lawnSteps(db, visitIds, plans = new Map(), priced = null) {
+  const program = visitIds.length ? priced || await pricedLawnProgram(db) : null;
+  if (!program) return [];
+  const finished = db('lawn_protocol_service_completions as c').join('lawn_protocol_windows as step', 'step.id', 'c.lawn_protocol_window_id').whereIn('c.scheduled_service_id', visitIds)
+    .where('c.protocol_version', LAWN_V13_VERSION).distinctOn('c.scheduled_service_id').orderBy(['c.scheduled_service_id', { column: 'c.created_at', order: 'desc' }]).select('c.scheduled_service_id', 'step.month');
+  const lawns = await db('scheduled_services as ss').leftJoin(finished.as('finished'), 'finished.scheduled_service_id', 'ss.id').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id').whereIn('ss.id', visitIds)
     .where('turf.active', true).where('turf.lawn_sqft', '>', 0).whereNotNull('ss.recurring_pattern')
-    .select('ss.id', db.raw('EXTRACT(MONTH FROM ss.scheduled_date)::int AS month'), 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type') : [];
+    .select('ss.id', 'finished.month as finished_step', db.raw('EXTRACT(MONTH FROM ss.scheduled_date)::int AS month'), 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
+  const visits = [];
+  const stepOf = stepOfVisits(db);
   for (const row of lawns) {
-    const month = engine.roundRouting(row, TRACK)?.month || row.month;
-    const { visit: step } = await engine.visitForPlan(db, program.visits[month - 1], row, null, { trackKey: TRACK });
+    const month = row.finished_step || engine.roundRouting(row, TRACK)?.month || row.month;
+    const step = await stepOf(program.visits[month - 1], row, plans.get(row.id));
     const { per1000, missing } = program.steps.get(stepKey(step));
-    if (!missing.length) ahead.set(row.id, Math.round((per1000 * row.lawn_sqft) / 10));
+    visits.push({ ...row, month, calendarMonth: row.month, cents: missing.length ? null : Math.round((per1000 * row.lawn_sqft) / 10) });
+    if (visits.length % 25 === 0) await yieldToLoop();
   }
+  return visits;
+}
+
+/** What the products of visits still to come should cost, in whole cents by visit: a lawn by its step, a listed service by its list.
+ * A visit with a product that cannot be priced is left out, so its cost is never understated. */
+async function productsAhead(db, { lawn, listed }) {
+  const ahead = new Map((await lawnSteps(db, lawn)).filter(({ cents }) => cents != null).map(({ id, cents }) => [id, cents]));
   for (const { id, rows, areaSqFt } of listed.length ? await usageOfRecords(db, listed, { booked: true }) : []) {
     const priced = rows.map((row) => costLineFromUsage(row, areaSqFt));
     if (priced.length && priced.every((line) => line.source)) ahead.set(id, Math.round(sum(priced, (line) => line.cost) * 100));
@@ -123,8 +155,9 @@ async function productsAhead(db, { lawn, listed }) {
 
 const LAWN_PLANS = [6, 9, 12]; // applications a year
 
-async function quotedLawn(db, { booked, visitsPerYear, sizes }) {
-  const program = LAWN_PLANS.includes(visitsPerYear) && sizes.lawn > 0 ? await pricedLawnProgram(db) : null;
+/** `priced` is the program where the caller has read it: it is the same for every size and plan. */
+async function quotedLawn(db, { booked, visitsPerYear, sizes, priced }) {
+  const program = LAWN_PLANS.includes(visitsPerYear) && sizes.lawn > 0 ? priced || await pricedLawnProgram(db) : null;
   if (!program) return null;
   const steps = [];
   for (const { month, ...visit } of booked) {
@@ -164,10 +197,10 @@ async function quotedProducts(db, quote) {
 const unpricedUsage = async (db) => (await readUsageRows(db)).filter((row) => !costLineFromUsage(row).source);
 
 /** The plan of each finished visit whose service has a list of amounts, by service record. */
-async function listedPlans(db, recordIds) {
+async function listedPlans(db, recordIds, usage = null) {
   const plans = new Map();
   if (!recordIds.length) return plans;
-  for (const { id, service_date: day, rows, areaSqFt } of await usageOfRecords(db, recordIds)) {
+  for (const { id, service_date: day, rows, areaSqFt } of await usageOfRecords(db, recordIds, { usage })) {
     if (!rows.length) continue;
     const since = etDateString(new Date(Math.max(...rows.map((row) => row.list_changed_at))));
     if (dateOnlyString(day) < since) continue;
@@ -208,4 +241,4 @@ function productsBesidePlan(visits) {
   };
 }
 
-module.exports = { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, pricedLawnProgram, productsAhead, productsBesidePlan, quotedProducts, unpricedUsage };
+module.exports = { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, lawnSteps, listedPlans, pricedLawnProgram, productsAhead, productsBesidePlan, quotedProducts, unpricedUsage };

@@ -759,6 +759,7 @@ function gateSignature() {
     String(fg.exclusionPricingV2Live?.() === true),
     String(fg.mosquitoPlanPricesLive() === true),
     String(fg.sealSpotPrice175Live() === true),
+    String(fg.birdBoxPricesLive() === true),
   ].join('|');
 }
 

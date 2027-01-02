@@ -167,6 +167,14 @@ test('the same covered issue under the PRIMARY selection is still steered to the
   expect(log.find((e) => e[0] === 'insert')).toBeUndefined();
 });
 
+// Owner 2027-01-01: the lawn plan covers fire ants, so a lawn plan customer who picks the pest box books too.
+test.each([[['lawn'], 409], [['pest', 'lawn'], 409], [[], 201]])('fire ants in the yard filed as a pest issue, plan %j → %i', async (lanes, status) => {
+  global.__SCOPE__ = PRIMARY;
+  require('../services/reservice-link').reserviceStreamlineAccess.mockResolvedValueOnce({ token: 'tok-reservice', lanes });
+  const res = await post({ category: 'pest_issue', subject: 'Fire ants are back', description: 'Lots of mounds', locationOnProperty: 'front_yard' });
+  expect(res.status).toBe(status);
+});
+
 test('Photo ID handoff copies saved evidence and keeps the durable source alongside property metadata', async () => {
   global.__SCOPE__ = SECONDARY;
   const { requestPhotoIdEvidence } = require('../services/customer-photo-id-evidence');

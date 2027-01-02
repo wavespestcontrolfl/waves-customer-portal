@@ -476,6 +476,13 @@ router.put('/', autopayWriteLimiter, requireContactWalletUnlocked, async (req, r
     // transition under the lock (see disableAutopayInTransaction).
     let disabledTransition = false;
     let disabledMethodId = null;
+    // Committed with the change: the dues run reads billing_day_changed to keep the old day for
+    // this month. autopay_disabled is written by disableAutopayInTransaction, so not here.
+    const logChanges = async (trx) => {
+      for (const { type, paymentMethodId, details } of events.filter((evt) => evt.type !== 'autopay_disabled')) {
+        await logAutopay(req.customerId, type, { paymentMethodId, details, db: trx, required: true });
+      }
+    };
     await db.transaction(async (trx) => {
       await assertContactAutopayAuthorizedInTx(trx, req);
       if (updates.autopay_enabled === false) {
@@ -485,6 +492,7 @@ router.put('/', autopayWriteLimiter, requireContactWalletUnlocked, async (req, r
         ({ transition: disabledTransition, methodId: disabledMethodId } = await disableAutopayInTransaction(
           trx, req.customerId, { updates, details: {} },
         ));
+        await logChanges(trx);
         return;
       }
       // Lock order = CUSTOMER first, then the method row (pre-push r2 P1:
@@ -509,6 +517,7 @@ router.put('/', autopayWriteLimiter, requireContactWalletUnlocked, async (req, r
       if (Object.keys(updates).length > 0) {
         await trx('customers').where({ id: req.customerId }).update(updates);
       }
+      await logChanges(trx);
 
       if (shouldMirrorAutopayMethod) {
         await trx('payment_methods')
@@ -522,16 +531,6 @@ router.put('/', autopayWriteLimiter, requireContactWalletUnlocked, async (req, r
 
     if (selectedGone) {
       return res.status(409).json({ code: 'payment_method_removed', error: 'That payment method was just removed. Refresh and choose another one.' });
-    }
-
-    for (const evt of events) {
-      // autopay_disabled already committed INSIDE the transaction above
-      // (guard input, not just audit) — don't write it twice.
-      if (evt.type === 'autopay_disabled') continue;
-      await logAutopay(req.customerId, evt.type, {
-        paymentMethodId: evt.paymentMethodId || null,
-        details: evt.details || {},
-      });
     }
 
     const enabledEvent = events.find((evt) => evt.type === 'autopay_enabled');

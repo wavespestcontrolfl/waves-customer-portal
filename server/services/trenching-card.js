@@ -2,8 +2,8 @@
 
 // The technician's termite trenching card: Bring, Check, Mix, Treat and Finish, on the stop, on a visit's SOP and in the library. This gives
 // it the products, the pictures and the feet, depth and product the estimate sold; client TrenchingCard.jsx lays it out. READ ONLY.
-// The words are from the post-construction directions of the EPA stamped labels: Taurus SC (53883-279, 2019-11-26) and Termidor SC
-// (7969-210, 2024-04-30).
+// The words are from the post-construction directions of the EPA stamped labels: Navigator SC (93182-23, 2024-07-08) and
+// Termidor SC (7969-210, 2024-04-30).
 const logger = require('./logger');
 const { productThumb } = require('./product-thumbs');
 const { labelLinks } = require('./pretreat-card');
@@ -12,14 +12,15 @@ const { proposalIsAuthoritative, storedTrenchingRows, trenchingRowFeet } = requi
 const { SPECIALTY } = require('./pricing-engine/constants');
 const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 
-const PRODUCTS = [{ name: 'Taurus SC', epa: '53883-279' }, { name: 'Termidor SC', epa: '7969-210' }];
+// Navigator is the same fipronil at the same mix and takes the place of Taurus (owner 2027-01-01), so a job sold with Taurus gets Navigator.
+const PRODUCTS = [{ name: 'Navigator SC', epa: '93182-23', standsInFor: 'Taurus SC' }, { name: 'Termidor SC', epa: '7969-210' }];
 // Fluid ounces for a finished gallon: the card's 0.06% mix, and the labels' stronger 0.125%.
 const MIX_OZ = 0.8;
 const HIGH_OZ = 1.6;
 const PICTURES = {
   tank: '110 gallon spray tank', pump: 'Udor Kappa 18 12 hp', gun: 'LESCO MAG1 original spray gun', backpack: 'FlowZone Typhoon 2.5', gloves: 'flocked nitrile gloves',
   glasses: 'safety goggles', tape: 'Stanley PowerLock 25 ft tape measure', sticker: 'termite protection notice sticker', spade: 'Kobalt trenching spade',
-  flags: 'Zozen orange marking flags', ears: 'eye-and-ear-protection',
+  flags: 'Zozen orange marking flags', ears: 'eye-and-ear-protection', patch: 'Drylok Fast Plug hydraulic cement', pan: 'Marshalltown QLT 12 in mud pan', knife: 'ALLWAY 3 in plastic putty knife', respirator: '3M half-face respirator with pink/yellow cartridges',
   // Not bought yet: on the Buy list, picked on reviews, parts and price (owner 2026-12-30).
   kit: 'B&G VersaGun termite tool kit #435', hammer: 'Milwaukee M18 1 in SDS-Plus rotary hammer, D-handle (2613-20)', bit: 'Bosch SDS-Plus masonry bit, 9/16 x 12 in', plugs: 'Super Plugs 9/16 in (250 count)',
 };
@@ -63,7 +64,7 @@ function trenchingJobFromEstimate(estimate) {
 /** The card with no job behind it, for the library. The second argument is what the estimate sold. */
 async function trenchingCard(conn, { soilFeet = null, concreteFeet = null, depthFt = null, productName = null } = {}) {
   const labels = await labelLinks(conn, PRODUCTS);
-  const sold = productName && PRODUCTS.filter(({ name }) => name === productName);
+  const sold = productName && PRODUCTS.filter(({ name, standsInFor }) => [name, standsInFor].includes(productName));
   return {
     // What "This step is wrong" can name (sop-step-reports.js): the card's own steps.
     parts: ['Bring', 'Check', 'Mix', 'Treat', 'Finish'],
@@ -72,7 +73,7 @@ async function trenchingCard(conn, { soilFeet = null, concreteFeet = null, depth
     depthFt,
     // Sold with a product or strength the card has no directions for: no amounts at all, never another product's.
     ...(sold?.length === 0 && { notReady: productName }),
-    products: (sold || PRODUCTS).map((product) => ({ ...product, picture: productThumb(product.name), labelPicture: productThumb(`${product.name} label`), labelUrl: labels.get(product.epa) || null })),
+    products: (sold || PRODUCTS).map(({ standsInFor: _sold, ...product }) => ({ ...product, picture: productThumb(product.name), labelPicture: productThumb(`${product.name} label`), labelUrl: labels.get(product.epa) || null })),
     pictures: Object.fromEntries(Object.entries(PICTURES).map(([key, name]) => [key, productThumb(name)])),
     // How to run what it sprays with, by the picture's key.
     steps: { pump: EQUIPMENT_STEPS.tank_2_pump, backpack: EQUIPMENT_STEPS.backpack_sprayer },

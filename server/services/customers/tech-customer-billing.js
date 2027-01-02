@@ -21,6 +21,8 @@ const { listCustomerPrepaidPlans } = require('../prepaid-series');
 const { collectStoredAccessCodes, redactFreeTextAccessCodes } = require('../technician-visit-scope');
 const { namedToTechnicians } = require('../tech-own-estimates');
 const { techHandlesBilling, techPaymentHistory } = require('../tech-billing');
+const { AUTO_CLEARABLE_REASON } = require('../billing-pause');
+const { etDateString } = require('../../utils/datetime-et');
 const { mapEstimateFor360, mapInvoiceFor360, mapBillingSummaryFor360, mapPrepaidPlanFor360 } = require('./serialize-customer-360');
 
 const INVOICE_FIELDS = ['id', 'invoice_number', 'status', 'created_at', 'due_date', 'subtotal', 'tax_amount', 'total',
@@ -28,6 +30,8 @@ const INVOICE_FIELDS = ['id', 'invoice_number', 'status', 'created_at', 'due_dat
 const LINE_FIELDS = ['description', 'quantity', 'unit_price', 'amount'];
 const TERM_FIELDS = ['id', 'planLabel', 'status', 'termStart', 'termEnd', 'prepayAmount', 'coverageServiceType',
   'coverageVisitCount', 'lastScheduledServiceDate', 'renewalDecision'];
+// What the prepay form starts a renewal from, for a technician who handles billing.
+const RENEWAL_FIELDS = ['coverageCadence', 'prepayInvoiceSubtotal', 'prepaySetupFeeAmount', 'nextTermPrepayAmount'];
 const CARD_FIELDS = ['method_type', 'card_brand', 'last_four', 'exp_month', 'exp_year', 'is_default'];
 const ESTIMATE_FIELDS = ['id', 'estimate_slug', 'service_interest', 'status', 'created_at',
   'monthly_total', 'annual_total', 'onetime_total', 'oneTimePriceHeld', 'priceReferences'];
@@ -51,9 +55,14 @@ function techInvoice(row) {
     line_items: [...lines, ...wholeInvoiceDiscount(row, lines)].map((line) => pick(line || {}, LINE_FIELDS)),
   };
 }
+// That billing is paused, since when and whether Auto Pay did it: for a technician who handles billing, who may clear that one.
+function billingPauseForTechnician(req, row) {
+  if (!techHandlesBilling(req) || !row.service_paused_at) return {};
+  return { servicePausedAt: row.service_paused_at, servicePausedOn: etDateString(new Date(row.service_paused_at)), servicePauseReason: row.service_pause_reason === AUTO_CLEARABLE_REASON ? AUTO_CLEARABLE_REASON : null };
+}
 const withoutCard = ({ card_brand: _brand, last_four: _digits, ...payment }) => payment;
 
-async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi }) {
+async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi, annualPrepayTermSetupFeeFallback }) {
   const payer = await loadLivePayerLinkage(customerId);
   if (payer.failed) throw new Error('Who pays this customer\'s invoices could not be checked');
   const [invoices, payments, balance, terms, plans] = await Promise.all([
@@ -61,14 +70,14 @@ async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateO
       .orderBy('created_at', 'desc').limit(10),
     techPaymentHistory(customerId, payer.isPayerLinked),
     openBalanceSummary(customerId, { displayLimit: 0 }),
-    db('annual_prepay_terms').where({ customer_id: customerId }).orderBy('term_end', 'desc').limit(5),
+    require('./load-customer-360').annualPrepayTermRows(db, customerId, annualPrepayTermSetupFeeFallback),
     listCustomerPrepaidPlans(db, customerId),
   ]);
   return {
     invoices: invoices.map(techInvoice),
     payments: techHandlesBilling(req) ? payments : payments.map(withoutCard),
     billingSummary: mapBillingSummaryFor360(balance),
-    annualPrepayTerms: terms.map((term) => pick(mapAnnualPrepayTerm(term), TERM_FIELDS)),
+    annualPrepayTerms: terms.map((term) => pick(mapAnnualPrepayTerm(term), techHandlesBilling(req) ? [...TERM_FIELDS, ...RENEWAL_FIELDS] : TERM_FIELDS)),
     prepaidPlans: plans.map((plan) => mapPrepaidPlanFor360(plan, dateOnlyForApi)),
   };
 }
@@ -119,4 +128,4 @@ const creditForTechnician = ({ balance, ledger }) => ({ balance, ledger: ledger.
 // No charge date: the stored one can outlive a change of billing day or type, or a month already paid.
 const autopayForTechnician = ({ state, paused_until: until }) => ({ state, paused_until: state === 'paused' ? until : null });
 
-module.exports = { techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician, routingForTechnician, routingOnly };
+module.exports = { billingPauseForTechnician, techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician, routingForTechnician, routingOnly };

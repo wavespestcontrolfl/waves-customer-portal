@@ -15,7 +15,7 @@ const { weedMixGroup, SURFACTANT_CHECK_NOTE } = require('./lawn-weed-mix');
 
 const ROLES = {
   weed: ['post_emergent_spot', 'adjuvant_spot'],
-  fertilizer: ['nutrition', 'micronutrients', 'potassium', 'fall_pre_emergent_nutrition'],
+  fertilizer: ['nutrition', 'micronutrients', 'potassium', 'potassium_nutrition', 'fall_pre_emergent_nutrition'],
   pest: ['insecticide', 'insecticide_spot', 'insect_curative'],
   fungicide: ['fungicide_spot'],
 };
@@ -84,4 +84,4 @@ function treatmentSheet(oneTimeLawn, structured) {
   return { title: spray.length ? 'Weed mix' : null, note: surfactant ? SURFACTANT_CHECK_NOTE : null };
 }
 
-module.exports = { treatmentLines, treatmentSheet, NO_TREATMENT_NOTE };
+module.exports = { ROLES, treatmentLines, treatmentSheet, NO_TREATMENT_NOTE };

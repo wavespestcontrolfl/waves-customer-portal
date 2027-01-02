@@ -85,10 +85,10 @@ describe("Referrals page: failed reads are not empty lists", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Queue" }, { timeout: 15000 }));
     expect(await screen.findByText(/Could not load the referral queue/)).toBeInTheDocument();
-    expect(screen.queryByText("Referral queue (0)")).toBeNull();
+    expect(screen.queryByText("Referral queue")).toBeNull();
     failing.delete("queue");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Referral queue (0)")).toBeInTheDocument();
+    expect(await screen.findByText("Referral queue")).toBeInTheDocument();
   }, 30000);
 
   it("a failed inbound read shows an error, not a hidden inbound section", async () => {
@@ -102,7 +102,7 @@ describe("Referrals page: failed reads are not empty lists", () => {
 describe("Referrals page: promoters past the first page", () => {
   it("search asks the server, and Load more fetches the next page", async () => {
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: /^Queue \(/ }, { timeout: 15000 }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Queue/ }, { timeout: 15000 }));
     fireEvent.click(screen.getByRole("button", { name: "Promoters" }));
     expect(await screen.findByText("Example Promoter 1")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Load" }));

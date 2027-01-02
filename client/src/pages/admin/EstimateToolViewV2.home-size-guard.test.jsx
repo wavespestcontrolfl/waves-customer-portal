@@ -60,9 +60,9 @@ afterEach(() => {
 async function lookUpAndGenerate() {
   render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('switch', { name: 'Pest Control', exact: true }));
-  fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Property lookup', exact: true }));
   await screen.findByRole('region', { name: 'Property lookup results' });
-  fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Generate', exact: true }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/calculate-estimate'))).toBe(true));
 }
 
@@ -104,7 +104,7 @@ describe('home-size guard on a generated estimate', () => {
     let finish;
     calculateReply = () => new Promise((resolve) => { finish = resolve; });
     await lookUpAndGenerate();
-    fireEvent.change(screen.getByLabelText('Home Sq Ft'), { target: { value: '1800' } });
+    fireEvent.change(screen.getByLabelText('Home sq ft'), { target: { value: '1800' } });
     await act(async () => finish(jsonResponse(resultWith(pestLine({ footprintWasDefaulted: true })))));
     expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
   });

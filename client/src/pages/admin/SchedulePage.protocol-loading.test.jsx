@@ -274,7 +274,7 @@ describe("ProtocolPanel independent request failures", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("shows Service protocol unavailable when retry removes the matched non-lawn protocol", async () => {
+  it("says once, in red and without a box, that the service protocol failed when retry removes the matched non-lawn protocol", async () => {
     let retry = false;
     fetch.mockImplementation((url) => {
       if (url.includes("/match?")) return retry ? reply({}, 503)
@@ -288,8 +288,9 @@ describe("ProtocolPanel independent request failures", () => {
     // Switching visits triggers a reload where /match fails.
     cleanup();
     render(<ProtocolPanel service={{ ...service, id: "visit-fixture-b", serviceType: "Pest Control" }} onClose={() => {}} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Service protocol");
-    expect(screen.getByText("Service protocol unavailable")).toBeVisible();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load: Service protocol.");
+    expect(screen.getAllByText(/Service protocol/)).toHaveLength(1);
+    expect(screen.queryByText("No protocol matched this visit.")).not.toBeInTheDocument();
     expect(screen.queryByText("Fixture pest protocol")).not.toBeInTheDocument();
   });
 
@@ -350,7 +351,7 @@ describe("area add-on visits are generic work, whatever their name says", () => 
   it.each([
     ["Lawn Insect Spot Treatment", "area_addon_lawn_insect_spot", "lawn_care"],
     ["Yearly Lawn Insect Preventive", "area_addon_lawn_insect_preventive", "lawn_care"],
-    ["Bed Pre-Emergent Weed Control", "area_addon_bed_pre_emergent", "lawn_care"],
+    ["One-Time Bed Weed Control", "area_addon_bed_pre_emergent", "lawn_care"],
     ["Shell, Rock & Paver Weed Control", "area_addon_hardscape_weed", "lawn_care"],
     ["Fire Ant Yard Treatment", "area_addon_fire_ant_yard", "lawn_care"],
     ["Web Sweep", "area_addon_web_sweep", "pest_control"],

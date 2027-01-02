@@ -1534,7 +1534,7 @@ export function applicationPurpose(app = {}, serviceLine = 'pest') {
     if (/pre.?emerg|prodiamine|dithiopyr|pendimethalin/.test(hay)) return 'Weed prevention application';
     if (/herb|weed|celsius|atrazine|2,?4-?d|metsulfuron|halosulfuron|sedgehammer|sulfentrazone|dicamba/.test(hay)) return 'Targeted weed treatment';
     if (/fert|\b\d{1,2}-\d{1,2}-\d{1,2}\b|chelat|micro[\s-]?nutrient|iron|humic|kelp|potash|nitrogen|urea|sulfur/.test(hay)) return 'Lawn nutrient application';
-    if (method.includes('granular') || category.includes('fert')) return 'Lawn nutrient application';
+    if (method.includes('granular')) return 'Lawn nutrient application';
     return 'Lawn treatment application';
   }
   // A spray adjuvant (the surfactant in the tank mix) is no treatment of its
@@ -1542,6 +1542,7 @@ export function applicationPurpose(app = {}, serviceLine = 'pest') {
   // the mix it rode in (owner report review 2026-10-03). Tree & shrub's own
   // branch below gives it the same label.
   if (isSprayAdjuvant(app)) return 'Spray coverage aid';
+  if (app.weedBarrier) return 'Weed prevention application';
   if (serviceLine === 'mosquito') return 'Mosquito pressure reduction';
   if (serviceLine === 'tree_shrub') {
     // Classify from name + category + ACTIVE ingredient — blank/Uncategorized
@@ -1715,8 +1716,8 @@ export function applicationTechnicalExplanation(app = {}, serviceLine = 'pest') 
 
   if (serviceLine === 'tree_shrub') {
     const isSurfactant = /surfactant|adjuvant|wetting/i.test(`${productName} ${active}`);
-    const isHerbicide = applicationPurpose(app, serviceLine) === 'Targeted weed treatment';
-    const isSystemic = method.includes('drench') || method.includes('inject')
+    const isHerbicide = /weed/i.test(applicationPurpose(app, serviceLine));
+    const isSystemic = /drench|inject/.test(method)
       || /dinotefuran|imidacloprid|spirotetramat|systemic/i.test(active);
     if (isSurfactant) {
       details.push(`${productName} is a spray adjuvant, not a pesticide. It lowers the surface tension of the spray so the treatment spreads evenly and holds on waxy leaves, stems, and the protective coatings of pests like scale and mealybugs — improving the coverage and performance of the products it is mixed with.`);
@@ -1729,7 +1730,8 @@ export function applicationTechnicalExplanation(app = {}, serviceLine = 'pest') 
     } else {
       details.push(`${productName} was applied to the affected plants${active ? ` (active ingredient: ${active})` : ''} per its label directions, targeting the documented activity while minimizing impact on the surrounding landscape.`);
     }
-    details.push('The application is tracked against this property’s plant inventory, photo history, and prior treatments so the next visit measures response rather than starting over.');
+    // A bed weed visit (the only one here with `areaUse`) keeps no plant inventory.
+    if (!app.areaUse) details.push('The application is tracked against this property’s plant inventory, photo history, and prior treatments so the next visit measures response rather than starting over.');
     details.push(...productIdentifierDetails(app));
     return details;
   }
@@ -1767,7 +1769,7 @@ export function applicationTechnicalExplanation(app = {}, serviceLine = 'pest') 
   if (method.includes('perimeter') || method.includes('broadcast')) {
     details.push(`${productName} was used as a residual exterior perimeter application. Target pests contact treated surfaces as they move through edges, thresholds, utility penetrations, protected corners, and other entry-prone paths.`);
     details.push('The goal is to reduce entry pressure by maintaining a label-directed treatment band outside the structure. This is designed for residual control over time, not as a guarantee that every insect stops immediately at the edge of the treated zone.');
-    if (/demand|cs|lambda/i.test(`${productName} ${active}`)) {
+    if (/\bdemand cs\b/i.test(productName)) {
       details.push('Demand CS is a capsule-suspension formulation; the active ingredient is held in small capsules that remain on treated surfaces and release as pests contact the application zone.');
     }
     details.push(...productIdentifierDetails(app));

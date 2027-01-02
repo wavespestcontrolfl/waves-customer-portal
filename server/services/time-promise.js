@@ -270,6 +270,19 @@ async function memberIntentState(conn, member) {
   return { intent: currentIntent(member, owners[0] || null), rows: owners };
 }
 
+/** memberIntentState's answer for several visits in one read: Map<id, true | false | null>. `rows`: their own full rows. Throws on a failed read. */
+async function loadCurrentIntents(conn, rows) {
+  const asked = rows.filter((row) => row.customer_asked_time === true || row.customer_asked_time === false);
+  const intents = new Map(rows.map((row) => [String(row.id), null]));
+  if (!asked.length) return intents;
+  const { PLACEMENT_SQL } = require('./auto-dispatch/eligibility');
+  const placed = (extra) => `EXISTS (SELECT 1 FROM reschedule_log WHERE reschedule_log.scheduled_service_id = scheduled_services.id AND new_date IS NOT NULL AND ${PLACEMENT_SQL}${extra})`;
+  const facts = await conn('scheduled_services').whereIn('id', asked.map((row) => row.id)).select('id', 'customer_asked_time', 'customer_asked_time_at',
+    conn.raw(`${placed('')} AS moved`), conn.raw(`${placed(' AND reschedule_log.created_at > scheduled_services.customer_asked_time_at')} AS after_intent`));
+  for (const fact of facts) intents.set(String(fact.id), currentIntent(fact, fact.moved ? { after_intent: fact.after_intent === true } : null));
+  return intents;
+}
+
 /** May this ONE member be promised only the day? `customer_asked_time` is the explicit intent for the current slot, while it
  *  still holds (currentIntent): true = a set time (never), false = the day only was chosen (skip the source and customer-pick
  *  rules), otherwise infer. Inferred: a recurring child unless the customer picked its slot; a first or one-time visit only
@@ -711,6 +724,7 @@ module.exports = {
   DAY_PROMISE_META,
   currentIntent,
   memberIntentState,
+  loadCurrentIntents,
   shouldPromiseDayOnly,
   showHourFor,
   // Re-exported so later parts read the visit's promise level from one place.

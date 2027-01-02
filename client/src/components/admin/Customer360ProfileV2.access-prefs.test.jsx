@@ -131,7 +131,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
 
     // What is not on file is left out; Edit lists every field.
     expect(screen.queryByText('Yard gate')).not.toBeInTheDocument();
-    expect(screen.queryByText('Parking Notes')).not.toBeInTheDocument();
+    expect(screen.queryByText('Parking notes')).not.toBeInTheDocument();
     expect(screen.queryByText('Not set')).not.toBeInTheDocument();
 
     // The four dead labels that read nonexistent columns are gone.
@@ -169,9 +169,9 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await openPropertyTab();
     await screen.findByText('Access');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
 
-    const accessNotesLabel = await screen.findByText('Access Notes');
+    const accessNotesLabel = await screen.findByText('Access notes');
     const textarea = accessNotesLabel.closest('label').querySelector('textarea');
     fireEvent.change(textarea, { target: { value: 'Use the side gate as backup' } });
 
@@ -206,8 +206,8 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
     fireEvent.change(await screen.findByLabelText('About this home'), { target: { value: 'Typed before editing prefs' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    await screen.findByText('Access Notes');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    await screen.findByText('Access notes');
     expect(screen.getByLabelText('About this home')).toHaveValue('Typed before editing prefs');
   });
 
@@ -238,8 +238,8 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await openPropertyTab();
     await screen.findByText('Access');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const accessNotesLabel = await screen.findByText('Access Notes');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const accessNotesLabel = await screen.findByText('Access notes');
     fireEvent.change(accessNotesLabel.closest('label').querySelector('textarea'), {
       target: { value: 'kept this one' },
     });
@@ -282,9 +282,9 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
     await screen.findByText('Access');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    expect((await screen.findByText('Pet Count')).closest('label').querySelector('input')).toBeDisabled();
-    expect(screen.getByText('Pet Details').closest('label').querySelector('textarea')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    expect((await screen.findByText('Pet count')).closest('label').querySelector('input')).toBeDisabled();
+    expect(screen.getByText('Pet details').closest('label').querySelector('textarea')).toBeDisabled();
   });
 
   it('keeps the editor open with an error when the save lands but the profile reload fails', async () => {
@@ -306,8 +306,8 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
     await screen.findByText('Access');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const notes = (await screen.findByText('Access Notes')).closest('label').querySelector('textarea');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const notes = (await screen.findByText('Access notes')).closest('label').querySelector('textarea');
     fireEvent.change(notes, { target: { value: 'Ring twice' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/Saved, but the profile couldn't refresh/)).toBeInTheDocument();
@@ -325,7 +325,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    const row = (await screen.findByText('Pet Count')).parentElement;
+    const row = (await screen.findByText('Pet count')).parentElement;
     expect(row).toHaveTextContent('0');
     expect(row).not.toHaveTextContent('Not set');
   });
@@ -349,12 +349,12 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     expect(screen.queryByText('Latch is on the left')).not.toBeInTheDocument();
     expect(screen.getByText('Gate and garage codes show on the visit card on service day.')).toBeInTheDocument();
     // Edit opens the home's preferences, with no field for what a technician only sees on the visit.
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    expect(await screen.findByText('Watering Days')).toBeInTheDocument();
-    for (const label of ['Garage Code', 'Lockbox Code', 'Parking Notes', 'Access Notes', 'Blackout Start', 'Blackout End', 'Special Instructions']) {
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    expect(await screen.findByText('Watering days')).toBeInTheDocument();
+    for (const label of ['Garage code', 'Lockbox code', 'Parking notes', 'Access notes', 'Blackout start', 'Blackout end', 'Special instructions']) {
       expect([label, screen.queryByLabelText(label)]).toEqual([label, null]);
     }
-    fireEvent.change(screen.getByLabelText('Pet Details'), { target: { value: 'One cat' } });
+    fireEvent.change(screen.getByLabelText('Pet details'), { target: { value: 'One cat' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(true));
     const [url, { body }] = fetch.mock.calls.find(([, options]) => options?.method === 'PUT');
@@ -375,8 +375,8 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
     await screen.findByText('Access');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const title = await screen.findByText('Watering Days');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const title = await screen.findByText('Watering days');
     fireEvent.click(title);
     const group = title.closest('fieldset');
     expect(group).not.toBeNull();
@@ -402,10 +402,10 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
     await screen.findByText('Access');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const days = (await screen.findByText('Watering Days')).closest('fieldset');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const days = (await screen.findByText('Watering days')).closest('fieldset');
     fireEvent.click(Array.from(days.querySelectorAll('button')).find((b) => b.textContent === 'Fri'));
-    const types = screen.getByText('Irrigation System Type').closest('fieldset');
+    const types = screen.getByText('Irrigation system type').closest('fieldset');
     fireEvent.click(Array.from(types.querySelectorAll('button')).find((b) => b.textContent === 'Drip'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(bodies).toHaveLength(1));
@@ -433,8 +433,8 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
     await screen.findByText('Access');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const notes = (await screen.findByText('Access Notes')).closest('label').querySelector('textarea');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const notes = (await screen.findByText('Access notes')).closest('label').querySelector('textarea');
     fireEvent.change(notes, { target: { value: 'Ring twice' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(notes).toBeDisabled());
@@ -460,8 +460,8 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
     await screen.findByText('Access');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const select = (await screen.findByText('Contact Preference')).closest('label').querySelector('select');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const select = (await screen.findByText('Contact preference')).closest('label').querySelector('select');
     expect(select.value).toBe('');
     fireEvent.change(select, { target: { value: 'text' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -487,12 +487,12 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await openPropertyTab();
     expect(await screen.findByText('Afternoon')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const time = (await screen.findByText('Preferred Time')).closest('label').querySelector('select');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const time = (await screen.findByText('Preferred time')).closest('label').querySelector('select');
     expect([...time.options].map((o) => o.text)).toEqual(['No preference', 'Morning', 'Afternoon']);
     expect(time).toHaveValue('afternoon');
 
-    fireEvent.change(screen.getByText('Garage Code').closest('label').querySelector('input'), { target: { value: '3300' } });
+    fireEvent.change(screen.getByText('Garage code').closest('label').querySelector('input'), { target: { value: '3300' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(saves[0]).toEqual({ garageCode: '3300' });
@@ -516,11 +516,11 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
     await screen.findByText('Access');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    expect(await screen.findByRole('switch', { name: 'Rain Sensor' })).toBeInTheDocument();
-    const flag = screen.getByRole('switch', { name: 'Chemical Sensitivities' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    expect(await screen.findByRole('switch', { name: 'Rain sensor' })).toBeInTheDocument();
+    const flag = screen.getByRole('switch', { name: 'Chemical sensitivities' });
     expect(flag).toHaveAttribute('aria-checked', 'false');
-    const details = screen.getByText('Sensitivity Details').closest('label').querySelector('textarea');
+    const details = screen.getByText('Sensitivity details').closest('label').querySelector('textarea');
     fireEvent.change(details, { target: { value: 'Asthma in the household' } });
     expect(flag).toHaveAttribute('aria-checked', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -546,9 +546,9 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
     await screen.findByText('Access');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const flag = await screen.findByRole('switch', { name: 'Chemical Sensitivities' });
-    const details = screen.getByText('Sensitivity Details').closest('label').querySelector('textarea');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const flag = await screen.findByRole('switch', { name: 'Chemical sensitivities' });
+    const details = screen.getByText('Sensitivity details').closest('label').querySelector('textarea');
     fireEvent.change(details, { target: { value: 'Old note, no longer applies' } });
     fireEvent.click(flag);
     expect(flag).toHaveAttribute('aria-checked', 'false');
@@ -585,9 +585,9 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await openPropertyTab();
     await screen.findByText('Access');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const notes = (await screen.findByText('Access Notes')).closest('label').querySelector('textarea');
-    const hoaEmail = screen.getByText('HOA Email').closest('label').querySelector('input');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const notes = (await screen.findByText('Access notes')).closest('label').querySelector('textarea');
+    const hoaEmail = screen.getByText('HOA email').closest('label').querySelector('input');
     fireEvent.change(notes, { target: { value: 'B' } });
     fireEvent.change(hoaEmail, { target: { value: 'not-an-email' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -616,8 +616,8 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
     expect(await screen.findByText('Saturday')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const day = (await screen.findByText('Preferred Day')).closest('label').querySelector('select');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const day = (await screen.findByText('Preferred day')).closest('label').querySelector('select');
     expect(day).toHaveDisplayValue('Saturday');
     expect([...day.options].map((o) => o.text)).toContain('Sunday');
   });
@@ -645,8 +645,8 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await openPropertyTab();
     await screen.findByText('Access');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const accessNotesLabel = await screen.findByText('Access Notes');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const accessNotesLabel = await screen.findByText('Access notes');
     fireEvent.change(accessNotesLabel.closest('label').querySelector('textarea'), {
       target: { value: 'Only this changed' },
     });
@@ -674,8 +674,8 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await openPropertyTab();
     await screen.findByText('Access');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    await screen.findByText('Access Notes');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    await screen.findByText('Access notes');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
@@ -699,8 +699,8 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await openPropertyTab();
     await screen.findByText('Access');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const startLabel = await screen.findByText('Blackout Start');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const startLabel = await screen.findByText('Blackout start');
     fireEvent.change(startLabel.closest('label').querySelector('input'), { target: { value: '2026-12-01' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -725,9 +725,9 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await openPropertyTab();
     await screen.findByText('Access');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const startLabel = await screen.findByText('Blackout Start');
-    const endLabel = await screen.findByText('Blackout End');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const startLabel = await screen.findByText('Blackout start');
+    const endLabel = await screen.findByText('Blackout end');
     fireEvent.change(startLabel.closest('label').querySelector('input'), { target: { value: '2026-12-25' } });
     fireEvent.change(endLabel.closest('label').querySelector('input'), { target: { value: '2026-12-01' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -758,9 +758,9 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await openPropertyTab();
     await screen.findByText('Access');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    const startLabel = await screen.findByText('Blackout Start');
-    const endLabel = await screen.findByText('Blackout End');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    const startLabel = await screen.findByText('Blackout start');
+    const endLabel = await screen.findByText('Blackout end');
     fireEvent.change(startLabel.closest('label').querySelector('input'), { target: { value: '' } });
     fireEvent.change(endLabel.closest('label').querySelector('input'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -834,17 +834,17 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await openPropertyTab();
     await screen.findByText('Access');
     const row = (label) => screen.getByText(label).parentElement;
-    expect(row('Timer Brand')).toHaveTextContent('Hunter');
-    expect(row('Timer Model')).toHaveTextContent('X2');
-    expect(row('Runs From Phone App')).toHaveTextContent('Yes');
+    expect(row('Timer brand')).toHaveTextContent('Hunter');
+    expect(row('Timer model')).toHaveTextContent('X2');
+    expect(row('Runs from phone app')).toHaveTextContent('Yes');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
     const select = (label) => screen.getByText(label).closest('label').querySelector('select');
-    expect(select('Timer Model').value).toBe('x2');
-    fireEvent.change(select('Timer Brand'), { target: { value: 'rain_bird' } });
+    expect(select('Timer model').value).toBe('x2');
+    fireEvent.change(select('Timer brand'), { target: { value: 'rain_bird' } });
     // Only a Hunter has a model on the list.
-    expect(screen.queryByText('Timer Model')).not.toBeInTheDocument();
-    expect(select('Runs From Phone App').value).toBe('');
+    expect(screen.queryByText('Timer model')).not.toBeInTheDocument();
+    expect(select('Runs from phone app').value).toBe('');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     // The timer is a fact about one home, so the save carries the form's home stamp (none on this row), and the timer
@@ -878,17 +878,17 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
     await screen.findByText('Access');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
     const select = (label) => screen.getByText(label).closest('label').querySelector('select');
-    fireEvent.change(select('Runs From Phone App'), { target: { value: 'no' } });
+    fireEvent.change(select('Runs from phone app'), { target: { value: 'no' } });
     // A Pro-C is a different box: the answer given for the X2 does not carry over.
-    fireEvent.change(select('Timer Model'), { target: { value: 'pro_c' } });
-    expect(select('Runs From Phone App').value).toBe('');
+    fireEvent.change(select('Timer model'), { target: { value: 'pro_c' } });
+    expect(select('Runs from phone app').value).toBe('');
     // An X-Core has no phone app, so the customer card asks nothing and neither does this form.
-    fireEvent.change(select('Timer Model'), { target: { value: 'x_core' } });
-    expect(screen.queryByText('Runs From Phone App')).not.toBeInTheDocument();
-    fireEvent.change(select('Timer Model'), { target: { value: 'x2' } });
-    fireEvent.change(select('Runs From Phone App'), { target: { value: 'no' } });
+    fireEvent.change(select('Timer model'), { target: { value: 'x_core' } });
+    expect(screen.queryByText('Runs from phone app')).not.toBeInTheDocument();
+    fireEvent.change(select('Timer model'), { target: { value: 'x2' } });
+    fireEvent.change(select('Runs from phone app'), { target: { value: 'no' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     // Only the answer changed, and all three are sent, with the home stamp the form was rendered against and the timer
@@ -922,21 +922,21 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
     await screen.findByText('Access');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
     const select = (label) => screen.getByText(label).closest('label').querySelector('select');
     const save = async (count) => {
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(bodies).toHaveLength(count));
     };
     const editorStaysOpen = () => waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled());
-    fireEvent.change(select('Runs From Phone App'), { target: { value: 'no' } });
+    fireEvent.change(select('Runs from phone app'), { target: { value: 'no' } });
     await save(1);
     await editorStaysOpen();
     expect(bodies[0].controllerTimerSeen).toEqual(['hunter|x2|yes']);
 
     // Back to the opening answer: the lost No may be on file, so the timer still goes, naming both timers.
-    fireEvent.change(select('Runs From Phone App'), { target: { value: 'yes' } });
-    fireEvent.change(screen.getByText('Access Notes').closest('label').querySelector('textarea'), { target: { value: 'x'.repeat(20) } });
+    fireEvent.change(select('Runs from phone app'), { target: { value: 'yes' } });
+    fireEvent.change(screen.getByText('Access notes').closest('label').querySelector('textarea'), { target: { value: 'x'.repeat(20) } });
     await save(2);
     await editorStaysOpen();
     expect(bodies[1]).toMatchObject({
@@ -945,7 +945,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     });
 
     // The server answered that save: the lost No is no longer named.
-    fireEvent.change(select('Runs From Phone App'), { target: { value: 'unknown' } });
+    fireEvent.change(select('Runs from phone app'), { target: { value: 'unknown' } });
     await save(3);
     expect(bodies[2]).toMatchObject({ irrigationControllerApp: 'unknown', controllerTimerSeen: ['hunter|x2|yes'] });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
@@ -980,9 +980,9 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     const inputByLabel = (label) => screen.getByText(label).closest('label').querySelector('input');
 
     for (const [idx, [inches, minutes]] of [[0.25, 10], [0.13, 15]].entries()) {
-      fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-      const inchesInput = await waitFor(() => inputByLabel('Inches / Week'));
-      const minutesInput = inputByLabel('Run Minutes / Zone');
+      fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+      const inchesInput = await waitFor(() => inputByLabel('Inches / week'));
+      const minutesInput = inputByLabel('Run minutes / zone');
 
       expect(inchesInput).toHaveAttribute('step', '0.01');
       expect(inchesInput).toHaveAttribute('inputMode', 'decimal');
@@ -1008,9 +1008,9 @@ describe('Customer 360 → Property → Access & Preferences', () => {
       });
       await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument());
 
-      fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-      const reopenedInches = await waitFor(() => inputByLabel('Inches / Week'));
-      const reopenedMinutes = inputByLabel('Run Minutes / Zone');
+      fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+      const reopenedInches = await waitFor(() => inputByLabel('Inches / week'));
+      const reopenedMinutes = inputByLabel('Run minutes / zone');
       expect(reopenedInches).toHaveValue(inches);
       expect(reopenedMinutes).toHaveValue(minutes);
       expect(reopenedInches.checkValidity()).toBe(true);

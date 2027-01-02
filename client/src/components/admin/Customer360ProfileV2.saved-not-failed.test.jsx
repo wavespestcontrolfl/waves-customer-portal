@@ -126,6 +126,25 @@ describe('Saved work on the customer record never reads as failed', () => {
     await waitFor(() => expect(state.reads().length).toBe(before + 1));
   });
 
+  it.each([
+    ['the answer was lost', { ok: false, code: 'OUTCOME_UNCERTAIN', error: 'Bad gateway' }, 'Bad gateway'],
+    ['the server says it is not sure', { ok: false, code: 'INVOICE_DELIVERY_OUTCOME_UNCERTAIN', error: 'No answer yet' }, 'No answer yet'],
+    ['the text could not be confirmed', { ok: false, sms: { ok: false, deliveryOutcome: 'uncertain', error: 'No answer from the carrier' } }, 'No answer from the carrier'],
+  ])('does not say to resend a prepay invoice when %s', async (_what, delivery, reason) => {
+    installFetch({ routes: { 'POST /annual-prepay-invoice': () => response({ success: true, delivery }, 201) } });
+    await openRecord('billing');
+    await submitPrepay('Send prepay invoice', 'Send annual prepay invoice', 'Invoice amount', 'Create & send invoice');
+    expect(await screen.findByText(`Invoice created, but it may already have gone out (${reason}). Check it in Invoices before sending it again.`)).toBeInTheDocument();
+  });
+
+  it('says a prepay invoice went out when only the record of it failed', async () => {
+    const error = 'The invoice went out, but the app could not record it as sent. Check the invoice by hand and do not send it again.';
+    installFetch({ routes: { 'POST /annual-prepay-invoice': () => response({ success: true, delivery: { ok: false, code: 'INVOICE_DELIVERY_RECORD_FAILED', error } }, 201) } });
+    await openRecord('billing');
+    await submitPrepay('Send prepay invoice', 'Send annual prepay invoice', 'Invoice amount', 'Create & send invoice');
+    expect(await screen.findByText(`Invoice created. ${error}`)).toBeInTheDocument();
+  });
+
   it('re-reads the record after Charge now, and keeps the result when that read fails', async () => {
     const state = installFetch({ routes: { 'POST /charge-now': () => { state.refreshFails = true; return response({ payment: { status: 'paid', amount: '55.00' } }); } } });
     await openRecord('billing');
@@ -239,6 +258,6 @@ describe('Saved work on the customer record never reads as failed', () => {
   it('shows the billing arrangement the server works out, not a guess from the plan name', async () => {
     installFetch({ record: { customer: { billingMode: null, tier: 'One-Time', billingLane: 'per_visit' } } });
     await openRecord('billing');
-    expect(await screen.findByLabelText('Pays')).toHaveDisplayValue('Per visit (not set)');
+    expect(await screen.findByLabelText('Pays')).toHaveDisplayValue('Not set: per visit');
   });
 });

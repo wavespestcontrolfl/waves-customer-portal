@@ -11,12 +11,12 @@ export function defaultDesktopOpen() {
 }
 
 // `callBacks`: how many calls wait. The voicemail list does not read them, so it shows no count.
-export function CallLogFilterBars({ view, callBackOnly, onShow, callBacks }) {
+export function CallLogFilterBars({ view, callBackOnly, onShow, callBacks, checks }) {
   const calls = callBackOnly ? "callback" : "calls";
-  const shown = view === "voicemail" ? view : calls;
+  const shown = view === "voicemail" || view === "checks" ? view : calls;
   return (
     <div className="flex gap-2" role="group" aria-label="Filter calls">
-      {[["calls", "All"], ["callback", callBacks && view !== "voicemail" ? `Call back (${callBacks})` : "Call back"], ["voicemail", "Voicemail"]].map(([key, label]) => (
+      {[["calls", "All"], ["callback", callBacks && shown === calls ? `Call back (${callBacks})` : "Call back"], ["voicemail", "Voicemail"], ...(checks ? [["checks", "Check"]] : [])].map(([key, label]) => (
         <Button key={key} aria-pressed={shown === key} onClick={() => onShow(key)}>{label}</Button>
       ))}
     </div>

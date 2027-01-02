@@ -107,6 +107,7 @@ describe('POST /:id/payment-plan stops dunning inside the plan transaction', () 
       if (table === 'invoices') return trxInvoices;
       if (table === 'payment_plans') return trxPlans;
       if (table === 'invoice_followup_sequences') return trxFollowups;
+      if (table === 'customers') return makeRecorder(); // locked before the email's last look
       throw new Error(`unexpected trx table ${table}`);
     });
     trx.isTransaction = true; // real knex trx flag — completeActivePlansForInvoice reuses a caller trx as-is
@@ -247,6 +248,22 @@ describe('POST /:id/payment-plan stops dunning inside the plan transaction', () 
         customerId: 'cust-2-post-repoint',
         idempotencyKey: 'payment.plan_confirmed:plan-1:cust-2-post-repoint',
       }));
+    });
+  });
+
+  test.each([['another customer', { customer_id: 'cust-3' }], ['a third party that pays', { payer_id: 7 }]])('a bill moved to %s before the email gets no plan email', async (_to, moved) => {
+    const email = require('../services/payment-lifecycle-email');
+    trxPlans.insert = jest.fn(() => ({ returning: jest.fn(async () => {
+      trxInvoices.first = jest.fn(async () => ({ ...LOCKED_INVOICE, ...moved }));
+      return [CREATED_PLAN];
+    }) }));
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/invoices/inv-1/payment-plan`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paymentFrequency: 'monthly', paymentAmount: 25, nextPaymentDate: '2099-08-01' }),
+      });
+      expect(res.status).toBe(201);
+      expect(email.sendPaymentPlanConfirmed).not.toHaveBeenCalled();
     });
   });
 

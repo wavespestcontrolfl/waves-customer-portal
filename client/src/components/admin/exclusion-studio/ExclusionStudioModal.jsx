@@ -54,7 +54,7 @@ function StudioHeader({ address, imageryLabel, syncState, showDiff, uploading, o
 }
 
 export default function ExclusionStudioModal(props) {
-  const { open, address, currentPricingInputs, quoteEstimate, spotPrice, onClose, onOptionalRoofRead } = props;
+  const { open, address, currentPricingInputs, quoteEstimate, spotPrice, boxRates, onClose, onOptionalRoofRead } = props;
   const [showDiff, setShowDiff] = useState(false);
   const [roofReadOpen, setRoofReadOpen] = useState(false);
   const st = useExclusionStudioState(props);
@@ -81,7 +81,7 @@ export default function ExclusionStudioModal(props) {
       ) : null}
       {st.imagery.error || st.uploadError ? <div role="alert" className="border-b border-zinc-200 bg-white px-3 py-2 text-14 text-alert-fg">{st.uploadError || st.imagery.error}</div> : null}
       <StudioCanvas imageUrl={st.studioPayload.imageUrl} frame={st.frame} runs={st.runs} pins={st.pins} starterPoints={st.starterPoints} activeTool={st.activeTool} pendingStart={st.pendingStart} selectedId={st.selectedId} onPlacePoint={st.placePoint} onSelectRun={st.setSelectedId} onSelectPin={st.setSelectedId} onMoveStarterCorner={st.moveStarterCorner} />
-      <StudioInspectorBar spotPrice={spotPrice} selectedRun={st.selectedRun} selectedPin={st.selectedPin} frame={st.frame} uploading={st.uploading} referenceLinks={st.imagery.links} quoteEstimate={quoteEstimate} starterOutline={st.starterPoints.length >= 3 ? st.imagery.starter : null} onUpdateRun={st.updateRun} onDeleteRun={st.deleteRun} onUpdatePin={st.updatePin} onDeletePin={st.deletePin} onUploadPhoto={st.uploadPhoto} onConfirmStarterAsRun={st.confirmStarter} />
+      <StudioInspectorBar spotPrice={spotPrice} boxRates={boxRates} selectedRun={st.selectedRun} selectedPin={st.selectedPin} frame={st.frame} uploading={st.uploading} referenceLinks={st.imagery.links} quoteEstimate={quoteEstimate} starterOutline={st.starterPoints.length >= 3 ? st.imagery.starter : null} onUpdateRun={st.updateRun} onDeleteRun={st.deleteRun} onUpdatePin={st.updatePin} onDeletePin={st.deletePin} onUploadPhoto={st.uploadPhoto} onConfirmStarterAsRun={st.confirmStarter} />
       {showDiff ? <ApplyDiffPreview nextInputs={st.nextPricingInputs} currentInputs={currentPricingInputs} onConfirm={async () => { await st.confirmApply(); setShowDiff(false); }} onCancel={() => setShowDiff(false)} /> : null}
     </UiSurface>,
     document.body,

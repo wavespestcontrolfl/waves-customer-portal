@@ -4,6 +4,7 @@ import {
   canIntentPrefetch,
   preloadAdminRouteForPath,
   preloadAdminRouteOnIntent,
+  preloadStopSheets,
   resetAdminRoutePreloadForTests,
   routePreloadKeyForPath,
   scheduleDailyAdminPrefetch,
@@ -80,6 +81,21 @@ describe('adminRoutePreload', () => {
     for (const [fn] of Object.values(loaders)) expect(fn).toHaveBeenCalledTimes(1);
     cancel();
     expect(cancelIdle).toHaveBeenCalledWith(42);
+  });
+
+  it("loads what a tap on a stop opens at an idle moment, once, and never on a slow link or when it is stopped first", () => {
+    const loaders = { stopSheets: [vi.fn(() => Promise.resolve())] };
+    const win = { requestIdleCallback: vi.fn(), cancelIdleCallback: vi.fn() };
+    preloadStopSheets({ win, nav: { onLine: true, connection: { effectiveType: '3g' } }, loaders });
+    expect(win.requestIdleCallback).not.toHaveBeenCalled();
+    win.requestIdleCallback.mockReturnValue(7);
+    preloadStopSheets({ win, nav: { onLine: true }, loaders })();
+    expect(win.cancelIdleCallback).toHaveBeenCalledWith(7);
+    expect(loaders.stopSheets[0]).not.toHaveBeenCalled();
+    win.requestIdleCallback.mockImplementation((run) => run());
+    preloadStopSheets({ win, nav: { onLine: true }, loaders });
+    preloadStopSheets({ win, nav: { onLine: true }, loaders });
+    expect(loaders.stopSheets[0]).toHaveBeenCalledTimes(1);
   });
 
   it('loads the first lists of the phone tabs that are not open', async () => {

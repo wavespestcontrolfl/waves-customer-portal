@@ -50,22 +50,25 @@ const GEAR = {
   bait_station_key: { name: 'Bait station key', machine: 'Trelona bait station key' },
   foam_drill_kit: { name: 'Foam drill kit', machine: 'termidor-foam' },
   foam_drill: { name: 'Drill, 1/4 in bit, 3/8 in masonry bit', machine: 'Milwaukee M18 drill driver' },
-  hole_fillers: { name: 'Spackling, wood filler, 3/8 in plugs', machine: 'dap-drydex-spackling' },
+  hole_fillers: { name: 'DAP DryDex spackling, DAP Plastic Wood-X, 3/8 in plugs', machine: 'dap-drydex-spackling' },
   hand_lens: { name: 'Hand lens', machine: 'hand-lens' },
   ipad: { name: 'iPad', machine: 'Apple iPad 7th gen (renewed) #1' },
   vacuum: { name: 'Hoover vacuum', machine: 'Hoover Commercial shoulder vacuum' },
   glue_boards: { name: 'Glue boards', machine: 'JT Eaton Double Jeopardy Glue Board (72-pack)' },
   rat_traps: { name: 'Victor rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
   peanut_butter: { name: 'Peanut butter', machine: 'Peanut butter' },
-  driver: { name: 'Driver, screws and washers', machine: 'Milwaukee M18 impact driver' },
+  driver: { name: 'Driver and screws', machine: 'Milwaukee M18 impact driver' },
   marker: { name: 'Marker and hatch tag', machine: 'permanent-marker' },
   // The go-to materials for sealing (owner 2026-12-28), each with its own picture. ASI's sheet keeps it off concrete, mortar and brick.
   hardware_cloth: { name: 'Wire mesh (hardware cloth), 1/4 in', machine: 'Salmut hardware cloth, 1/4 in mesh' },
   wall_sealant: { name: 'DAP Concrete sealant, walls', machine: 'DAP Concrete sealant, gray (tube)' },
   metal_sealant: { name: 'ASI 502 silicone, metal', machine: 'ASI 502 silicone sealant (10.2 oz)' },
-  sheet_metal: { name: 'Sheet metal flashing', machine: 'galvanized-sheet-metal-flashing' },
+  // Bird boxes are cut from it (owner 2027-01-01).
+  sheet_metal: { name: 'Galvanized steel, 24 gauge', machine: 'Galvanized steel, 24 gauge, 12 x 16 in' },
   mortar: { name: 'Mortar mix, tile eaves', machine: 'mortar-mix-bag' },
   hex_screws: { name: 'Stainless hex screws', machine: 'stainless-hex-head-self-drilling-screws' },
+  // Flat and wide: they hold wire mesh. The rubber-backed ones are for metal covers (owner 2027-01-01).
+  fender_washers: { name: 'Fender washers, 1¼ in', machine: 'Fender washers, 1-1/4 in' },
   seal_washers: { name: 'Rubber-backed washers', machine: 'rubber-backed-sealing-washers' },
   concrete_screws: { name: 'Concrete screws, 3/16 in', machine: 'bobibbi-3-16-x-1-1-4-in-concrete-screws' },
   impact_driver: { name: 'Impact driver', machine: 'milwaukee-m18-impact-driver' },
@@ -134,7 +137,7 @@ const COVER = ['hardware_cloth', 'wall_sealant', 'metal_sealant'];
 // Steel wool, and no copper mesh (owner 2026-12-28).
 const SEAL = ['steel_wool', ...COVER];
 // What the sealing card's Bring step lists (rodent-seal-card.js): to seal, to fasten, the tools and what to wear.
-const SEAL_CARD_GEAR = [...SEAL, 'sheet_metal', 'mortar', 'hex_screws', 'seal_washers', 'concrete_screws', 'impact_driver', 'nut_driver', 'station_drill', 'caulk_gun', 'tin_snips', 'tape_measure', 'ladder', 'flashlight', ...LIGHT_AND_GLOVES, 'safety_glasses'];
+const SEAL_CARD_GEAR = [...SEAL, 'sheet_metal', 'mortar', 'hex_screws', 'fender_washers', 'seal_washers', 'concrete_screws', 'impact_driver', 'nut_driver', 'station_drill', 'caulk_gun', 'tin_snips', 'tape_measure', 'ladder', 'flashlight', ...LIGHT_AND_GLOVES, 'safety_glasses'];
 const EXCLUDE = [...SEAL_CARD_GEAR, 'marker'];
 const CLEAN = ['bleach', 'respirator', 'safety_glasses', ...LIGHT_AND_GLOVES];
 // Every roach visit mixes Antapex or may (owner 2026-12-27: the cup, the Vulcan gloves and the respirator). The labels ask for gloves
@@ -205,7 +208,7 @@ const VISIT_GEAR = {
   'palm_injection/1': { keys: PALM_TEST }, 'palm_injection/2': { keys: PALM_INJECT }, 'palm_injection/3': { keys: PALM_TEST }, 'palm_injection/4': { keys: PALM_INJECT },
   'rodent/1': { keys: LIGHT_AND_GLOVES }, 'rodent/2': { keys: TRAPS }, 'rodent/3': { keys: [...EXCLUDE, 'peanut_butter'] }, 'rodent/4': { keys: TRAPS },
   'rodent/5': { keys: ['station_key', 'gloves'] }, 'rodent/6': { keys: [...TRAPS, ...EXCLUDE] }, 'rodent/7': { keys: [...LIGHT_AND_GLOVES, 'peanut_butter'] },
-  'rodent/8': { keys: CLEAN }, 'rodent/9': { keys: CLEAN }, 'rodent/10': { keys: [...COVER, 'tin_snips', 'ladder', 'driver', 'gloves', 'safety_glasses'] },
+  'rodent/8': { keys: CLEAN }, 'rodent/9': { keys: CLEAN }, 'rodent/10': { keys: [...COVER, 'sheet_metal', 'fender_washers', 'seal_washers', 'tin_snips', 'ladder', 'driver', 'gloves', 'safety_glasses'] },
   'rodent/11': { keys: [...TRAPS, ...EXCLUDE, ...CLEAN] }, 'rodent/12': { keys: CLEAN },
   // No moisture meter for bait stations (owner 2026-12-28).
   'termite/2': { keys: [...new Set([...BAIT_CARD_GEAR.Check, ...BAIT_CARD_GEAR.Install])], notes: BAIT_NOTES, skip: ['moisture_meter'] },
@@ -232,7 +235,7 @@ const isGranular = (product) => {
 // A lawn care visit measures the sprinklers and sprays spots: weeds with their own backpack, the rest with the B&G (owner 2026-12-26).
 const LAWN_GEAR = { keys: ['sprinkler_gauges', 'weed_backpack', 'bg_sprayer'] };
 // What the lawn card's Bring step lists (lawn-card.js), as the month needs it.
-const LAWN_CARD_GEAR = ['lawn_rig', 'lawn_gun_tip', 'push_spreader', 'weed_backpack', 'bg_sprayer', 'hand_spreader', 'flowzone_battery', 'gloves', 'safety_glasses', 'sprinkler_gauges'];
+const LAWN_CARD_GEAR = ['lawn_rig', 'lawn_gun_tip', 'push_spreader', 'weed_backpack', 'bg_sprayer', 'flowzone_battery', 'gloves', 'safety_glasses', 'sprinkler_gauges'];
 
 // One service's own gear, beside its checklist. A consultation brings nothing.
 // `protocolVisit`: the program and visit, when they are known already (an SOP); else the booked name gives them.

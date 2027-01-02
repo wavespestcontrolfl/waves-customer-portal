@@ -154,30 +154,15 @@ const {
   recordTrackTransitionResultFailure,
 } = require('../services/track-transition-alerts');
 const { loadGpsOnSiteMinutes, resolveVisitTimeOnSite } = require('../services/visit-time-on-site');
+const { straightLineEta } = require('../services/customer-tracking-eta');
 const { finiteDate, positiveNumber, buildOnSiteLifecycleUpdates, buildCompletionLifecycleUpdates } = require('../utils/service-duration-capture');
 
-// Haversine ETA for the dispatch board tech cards. Returns a whole
-// number of minutes, or null when any input is missing or the tech is
-// not en route/driving. Internal tool — directional accuracy is enough
-// (±25%); avoid Distance Matrix calls on every poll/ping. Road factor
-// 1.4× at 30 mph average matches the haversine fallback in
-// services/bouncie.js. Floors to 1 min so a tech 100 ft away doesn't
-// render "0 min" while still moving.
+// Minutes to the current job for the dispatch board tech cards, or null when a place is missing or the tech is not
+// en route/driving. Straight line on purpose: no paid Google call on every poll/ping.
 function computeTechEta(techRow, jobCoords) {
   if (!techRow || !jobCoords) return null;
   if (techRow.status !== 'en_route' && techRow.status !== 'driving') return null;
-  const fromLat = techRow.lat == null ? null : Number(techRow.lat);
-  const fromLng = techRow.lng == null ? null : Number(techRow.lng);
-  const toLat = jobCoords.lat == null ? null : Number(jobCoords.lat);
-  const toLng = jobCoords.lng == null ? null : Number(jobCoords.lng);
-  if ([fromLat, fromLng, toLat, toLng].some((v) => v == null || Number.isNaN(v))) return null;
-  const R = 3959;
-  const dLat = (toLat - fromLat) * Math.PI / 180;
-  const dLng = (toLng - fromLng) * Math.PI / 180;
-  const a = Math.sin(dLat / 2) ** 2
-    + Math.cos(fromLat * Math.PI / 180) * Math.cos(toLat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
-  const distMi = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 1.4;
-  return Math.max(1, Math.round((distMi / 30) * 60));
+  return straightLineEta(techRow.lat, techRow.lng, jobCoords.lat, jobCoords.lng)?.minutes ?? null;
 }
 
 function oneTapCompletionSubmitEnabled() {
@@ -3898,12 +3883,13 @@ router.get('/:serviceId/complete-preview', async (req, res, next) => {
 router.get('/:serviceId/default-products', async (req, res, next) => {
   try {
     const scheduled = await technicianCurrentVisitFilter(req,
-      db('scheduled_services').where({ id: req.params.serviceId })).first('id', 'service_type', 'customer_id', 'property_id', 'scheduled_date', 'technician_id', 'assigned_equipment_system_id');
+      db('scheduled_services').where({ id: req.params.serviceId })).first('id', 'service_type', 'customer_id', 'property_id', 'scheduled_date', 'technician_id', 'assigned_equipment_system_id',
+        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip');
     if (!scheduled) return res.status(404).json({ error: 'Service not found' });
     const { resolveCompletionProductDefaults } = require('../services/completion-product-defaults');
     const defaults = await require('../services/pest-band-sprayer').withPestBand(await resolveCompletionProductDefaults({ db, serviceId: req.params.serviceId }), scheduled);
     // `grassType`: the visit's own lawn, for the full form's Bahia line on any product picked there, a one-time lawn visit's too.
-    const result = { ...defaults, materials: await require('../services/visit-stock-usage').materialsForVisit(db, req.params.serviceId),
+    const result = { ...await require('../services/tree-shrub-dose-plan').withBedDoses(defaults, scheduled), materials: await require('../services/visit-stock-usage').materialsForVisit(db, req.params.serviceId),
       grassType: await require('../services/job-card-lawn-grass').visitGrassType(req.params.serviceId, db) };
     // The resolution reads the visit's application history; a reassignment
     // during that read must not hand it to the former technician (same
@@ -3932,7 +3918,7 @@ router.get('/:serviceId/default-products', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET and PUT /:serviceId/late-products — the products on a finished pest or lawn visit, and adding, correcting or taking one off
+// GET and PUT /:serviceId/late-products — the products on a finished pest, bee and wasp or lawn visit, and adding, correcting or taking one off
 // (owner 2026-12-30). The office, and the visit's own technician: router.param, then again on the locked row. Nothing reaches the customer.
 const lateProductsRoute = (handler) => async (req, res, next) => {
   try {
@@ -4182,16 +4168,28 @@ function stripCatalogOwnerPricing(row) {
   return out;
 }
 
-// GET /api/admin/dispatch/products/catalog
+// What the visit and project forms read of a product (products-catalog-form-fields.test.js follows their code). The label texts, prices and
+// review columns are two thirds of a row and no form shows them: a technician on a weak signal should not wait for them.
+const FORM_CATALOG_FIELDS = [
+  'id', 'name', 'display_name', 'category', 'subcategory', 'active', 'active_ingredient', 'product_type', 'formulation', 'epa_reg_number',
+  'moa_group', 'irac_group', 'frac_group', 'hrac_group', 'hrac_group_secondary', 'analysis_n', 'analysis_p',
+  'default_rate', 'default_unit', 'rate_unit', 'default_rate_per_1000', 'max_label_rate_per_1000', 'application_method',
+  'use_site_rates', 'target_pests', 'service_lines', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold', 'unit_weight_oz',
+];
+
+const withLawnFacts = (product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name), treats: lawnTargets(product) });
+
+// GET /api/admin/dispatch/products/catalog (?fields=form: only FORM_CATALOG_FIELDS of each product; else the whole row)
 router.get('/products/catalog', async (req, res, next) => {
   try {
     const products = await db('products_catalog')
       .where({ active: true, tech_selectable: true })
       .orderBy('category')
-      .orderBy('name');
+      .orderBy('name')
+      .select(req.query.fields === 'form' ? FORM_CATALOG_FIELDS : '*');
     const isAdminRequest = req.techRole === 'admin';
     const shown = isAdminRequest ? products : (await closeoutStock(req, { products })).products.map(stripCatalogOwnerPricing);
-    res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name), treats: lawnTargets(product) })) });
+    res.json({ products: shown.map(withLawnFacts) });
   } catch (err) { next(err); }
 });
 
@@ -4271,16 +4269,22 @@ router.get('/:serviceId/customer-messages', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
+// What ?include= adds to the pest sheet's context: the picker's most-used list, and at a stop with a lawn visit also what its lawn
+// page reads of a product, so one sheet reads the products once.
+const CONTEXT_INCLUDES = {
+  common_products: { includeCommonProducts: true },
+  'common_products,lawn_products': { includeCommonProducts: true, productColumns: FORM_CATALOG_FIELDS, shown: withLawnFacts },
+};
+
 // GET /:serviceId/pest-recap/context — service info + timeline + product catalog.
-// ?include=common_products adds the Fast Complete picker's most-used list.
 router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
   try {
     if (!(await assertRecapOwnership(req, res))) return;
+    const { shown, ...include } = { shown: (product) => product, ...CONTEXT_INCLUDES[req.query.include] };
     // The stock is read here, never after the ownership check that lets the customer's messages through.
-    const ctx = await closeoutStock(req, await PestRecap.buildRecapContext(req.params.serviceId, undefined, {
-      includeCommonProducts: req.query.include === 'common_products',
-    }));
+    const ctx = await closeoutStock(req, await PestRecap.buildRecapContext(req.params.serviceId, undefined, include));
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason });
+    ctx.products = ctx.products.map(shown);
     const gates = require('../config/feature-gates');
     // GATE_ONE_TAP_REPORT: the pest report sheet runs the one-tap flow. The key exists only while the gate is live, and
     // only for a visit of a recurring series or a re-service (the pest re-service, or a free callback booked under a
@@ -4288,13 +4292,13 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     // /complete takes a pest visit's stock below zero instead of refusing (the same rule), so the sheet lets a
     // 0-in-stock product through. The key exists only on a pest visit.
     const stockAdvisory = isPestStockAdvisoryCompletion({ service_type: ctx.service?.serviceType });
-    // Taurus SC's yearly label limit at this home (from the compliance ledger): whether another 0.03% application fits, so the house mix can leave it out.
-    // Unknown (no key) leaves Taurus off the house mix; the count never blocks the sheet.
-    const taurusYearly = await require('../services/taurus-yearly-count').taurusYearlyCount({
-      id: ctx.service?.id, customer_id: ctx.service?.customerId, property_id: ctx.service?.propertyId,
-      scheduled_date: ctx.service?.scheduledDate,
-    });
-    const [topchoice, handoff, treatmentAddons, undoSend] = await Promise.all([
+    const [taurusYearly, topchoice, handoff, treatmentAddons, undoSend] = await Promise.all([
+      // The yearly Navigator and Taurus limit at this home (from the compliance ledger): whether another 0.06% application fits, so the house mix can leave it out.
+      // Unknown (no key) leaves Taurus off the house mix; the count never blocks the sheet.
+      require('../services/taurus-yearly-count').taurusYearlyCount({
+        id: ctx.service?.id, customer_id: ctx.service?.customerId, property_id: ctx.service?.propertyId,
+        scheduled_date: ctx.service?.scheduledDate,
+      }),
       require('../services/topchoice-yearly-count').autofillContextFields(ctx),
       require('../services/closeout-handoff').handoffContextField(db, ctx, null, { includeRecentComms: true, techRole: req.techRole }),
       require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
@@ -8390,7 +8394,6 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
       q,
       countQ.count({ count: '*' }).first(),
     ]);
-    const total = Number(totalRow?.count ?? rows.length);
 
     const alerts = rows.map(({ address_line1: line1, address_line2, city, state, zip, ...alert }) => {
       // Address normalization, same shape as /board and /jobs/:id.
@@ -8406,14 +8409,15 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
       return { ...alert, address };
     });
 
-    let enrichedAlerts = alerts;
-    try {
-      enrichedAlerts = await require('../services/not-closed-out').enrichUnbilledArrivedAlerts(alerts);
-    } catch (enrichErr) {
-      logger.warn(`[dispatch/alerts] unbilled arrived alert enrichment failed; returning base alerts: ${enrichErr.message}`);
-    }
-
-    res.json({ alerts: await require('../services/followup-due-alerts').withFollowupState(enrichedAlerts), total });
+    // Read together: each one adds its own fields, to its own kinds of alert.
+    const [withAmounts, withFollowups] = await Promise.all([
+      require('../services/not-closed-out').enrichUnbilledArrivedAlerts(alerts).catch((enrichErr) => {
+        logger.warn(`[dispatch/alerts] unbilled arrived alert enrichment failed; returning base alerts: ${enrichErr.message}`);
+        return alerts;
+      }),
+      require('../services/followup-due-alerts').withFollowupState(alerts),
+    ]);
+    res.json({ alerts: alerts.map((alert, i) => ({ ...withAmounts[i], ...withFollowups[i] })), total: Number(totalRow?.count ?? rows.length) });
   } catch (err) {
     logger.error(`[dispatch/alerts] hydration failed: ${err.message}`);
     next(err);

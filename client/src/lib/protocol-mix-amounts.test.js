@@ -45,7 +45,7 @@ describe("protocol mix amounts", () => {
     const amounts = (program, num, product) =>
       mixTable(visit(program, num).mixRates).rows.find((row) => row.product === product).amounts;
     expect(amounts("pest", 1, "LESCO Crosscheck Plus").flowzone_4_gal).toBe("2.5 fl oz");
-    expect(amounts("pest", 1, "Taurus SC").flowzone_4_gal).toBe("1.6 fl oz");
+    expect(amounts("pest", 1, "Navigator SC").flowzone_4_gal).toBe("3.2 fl oz");
     expect(amounts("pest", 1, "Atticus Antapex WSG").bg_1_gal).toBe("10 g");
     expect(amounts("cockroach", 1, "Gentrol IGR")).toEqual({ bg_1_gal: "1 fl oz" });
     expect(amounts("cockroach", 1, "Tekko Pro IGR")).toEqual({ bg_1_gal: "2 fl oz" });

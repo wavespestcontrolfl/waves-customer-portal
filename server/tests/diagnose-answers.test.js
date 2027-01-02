@@ -103,9 +103,7 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   const low = rateSteps('Celsius WG')[0].ratePer1000;
   expect(use('doveweed').limits).toContain(`only one low spray (${low} oz) is left`);
   expect(use('doveweed').repeat).toContain('at the low rate only');
-  expect(lawn).toContain('Dylox 6.2 G: spreader visits only');
-  expect(lawn).toContain('At most 2 applications per lawn per calendar year');
-  parts.filter(([, { products }]) => products.includes('Dylox 6.2 G Granular Insecticide')).forEach(([, { limits }]) => expect(limits).toContain('2 a year on a lawn at most'));
+  expect(lawn).toContain('Dylox 420 SL (EPA 5481-643-101563): chinch bugs as the backup after Arena, and large grubs. 6.9 fl oz per 1,000 sq ft');
   ['large-patch', 'gray-leaf-spot', 'take-all-root-rot'].forEach((slug) => expect(use(slug).repeat).toContain('with a fungicide from another group'));
   expect(ANSWERS.find(({ slug }) => slug === 'chinch-bug').where).toContain('Look for live bugs first');
   // Bermuda removal is a paid step of the lawn program with its own mix, so Diagnose never gives one.
@@ -121,10 +119,12 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   ['sri-lankan-weevil', 'millipede'].forEach((slug) => expect(use(slug).limits).toMatch(/1 fl oz per 1,000 sq ft a year at most.*all bifenthrin together/));
   expect(use('sri-lankan-weevil').repeat).toContain('Once more a year at most');
   expect(use('millipede').repeat).toContain('Not on grass again this year');
-  expect(use('mole-cricket').limits).toContain('mid June through July only');
-  const spot = ANSWERS.find(({ slug }) => slug === 'mole-cricket');
-  expect(lawn).toContain('A spot is baited once a year, at 3 lb');
-  expect([spot.where, spot.use.repeat]).toEqual(['On the tunnels only, late in the day, on dry grass.', 'Once a year on each spot']);
+  expect(use('mole-cricket').limits).toMatch(/mid June through July only.*1 fl oz per 1,000 sq ft a year at most, all bifenthrin together/);
+  expect(use('mole-cricket').limits).toContain('Water it in right away, up to 1/2 inch');
+  expect(use('mole-cricket').repeat).toBe('Once in June and once in July'); // 0.5 fl oz twice is the whole year
+  expect(lawn).toContain('At most 1 fl oz per 1,000 sq ft of lawn a calendar year, all bifenthrin together, mounds included');
+  expect([use('white-grub').products, use('white-grub').repeat]).toEqual([['Arena 50 WDG'], 'Once a year, chinch bugs and grubs together']);
+  expect(use('white-grub').limits).toContain('Dylox 420 SL, 6.9 fl oz per 1,000 sq ft in 2 gal, watered in the same day');
 });
 
 test('the products added for these answers carry the name and label each answer was checked against', () => {

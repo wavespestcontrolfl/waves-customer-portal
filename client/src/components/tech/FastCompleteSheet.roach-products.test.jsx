@@ -41,7 +41,7 @@ async function openVisit(key, { feet = 215, pestBand = null, homeSqft = null, la
   const visit = { id, customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', serviceType, serviceKey, scheduledDate: '2026-12-28', address: { line1: '123 Main St' }, status: 'confirmed' };
   const bodies = [];
   const answers = [
-    ['/pest-recap/context', { ok: true, eligible: false, lane: laneKey, typedType, service: visit, products: ROACH_CATALOG, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: feet, pestBand, homeSqft, lawnSqft }, topchoiceYearly: { count: 0, eligible: true } }],
+    ['/pest-recap/context', { ok: true, eligible: false, lane: laneKey, typedType, service: visit, products: ROACH_CATALOG, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: feet, pestBand, homeSqft, lawnSqft }, topchoiceYearly: { count: 0, eligible: true, eligibleHigh: true } }],
     ['/default-products', cardRates ? { ...defaults, cardRates } : defaults],
     ['/tech-rating-allowed', { allowed: false }],
     ['/tech-tips', { available: false }],
@@ -132,7 +132,6 @@ describe('a German roach cleanout', () => {
 
   test('a typed amount stays when the level changes, and its gallons are worked out again', async () => {
     await openVisit('german');
-    tapGallons(ANTAPEX, '1');
     fireEvent.change(amountIn(productLine(ANTAPEX)), { target: { value: '25' } });
     shows(ANTAPEX, '2½ gal · 25 g');
     tapIn(ANTAPEX, '20 g');
@@ -286,14 +285,14 @@ describe('fire ant, and bee and wasp visits, on the same lines', () => {
     expect(sent.antapex).not.toHaveProperty('rate');
   });
 
-  test('an amount typed over the gallons keeps the strength shown on the line', async () => {
+  test('an amount typed over the gallons keeps both, and the strength is what they come to', async () => {
     const sheet = await openVisit('wasp', { cardRates: [{ id: 'antapex', cardStartRate: 10 }] });
     tapProduct(ANTAPEX);
     tapGallons(ANTAPEX, '½');
     expect(within(productLine(ANTAPEX)).getByText(/10 g per gallon/)).toBeTruthy();
     fireEvent.change(amountIn(productLine(ANTAPEX)), { target: { value: '7' } });
     const sent = await sentProducts(sheet);
-    expect(sent.antapex).toMatchObject({ totalAmount: 7, amountUnit: 'g', rate: 10, rateUnit: 'g/gal' });
+    expect(sent.antapex).toMatchObject({ totalAmount: 7, amountUnit: 'g', sprayedGallons: 0.5, rate: 14, rateUnit: 'g/gal' });
   });
 
   test('a nest product is recorded at the strength picked on the mix sheet', async () => {

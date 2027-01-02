@@ -32,6 +32,7 @@ const { RELAY_WS_PATH } = require('../services/voice-agent/relay-protocol');
 const { isRelayAttached } = require('../services/voice-agent/relay-server');
 const {
   listGates,
+  prepareGateList,
   gateSetting,
   mentionedGates,
   readsOnFor,
@@ -220,8 +221,9 @@ router.get('/linkedin/status', adminAuthenticate, requireAdmin, async (req, res)
 
 // GET /api/admin/settings/gates — the live gate list for Settings → Advanced.
 // Owner-only: the public /api/health reply stopped carrying gates (#2853).
-router.get('/gates', adminAuthenticate, requireAdmin, (req, res) => {
+router.get('/gates', adminAuthenticate, requireAdmin, async (req, res) => {
   res.set('Cache-Control', 'no-store');
+  await prepareGateList();
   // flipAvailable: the switches show only for the owner login while
   // GATE_SETTINGS_GATE_FLIP is on (owner 2026-11-06); everyone else, and
   // everyone while it is off, sees the read-only list as before.
@@ -250,7 +252,8 @@ function gateFlipEnabled(req, res, next) {
   return next();
 }
 
-function flippableGateOr404(req, res) {
+async function flippableGateOr404(req, res) {
+  await prepareGateList();
   const gate = listGates().find((g) => g.name === req.params.name);
   if (!gate) {
     res.status(404).json({ error: 'That is not a gate this portal reads.' });
@@ -266,7 +269,7 @@ function flippableGateOr404(req, res) {
 router.post('/gates/:name/preview', adminAuthenticate, requireAdmin, gateFlipEnabled, requireFullAccess, async (req, res, next) => {
   try {
     res.set('Cache-Control', 'no-store');
-    const gate = flippableGateOr404(req, res);
+    const gate = await flippableGateOr404(req, res);
     if (!gate) return;
     const value = req.body?.value;
     if (value !== 'true' && value !== 'false') {
@@ -342,7 +345,7 @@ function settingsGateCardPins(row) {
 router.post('/gates/:name/commit', adminAuthenticate, requireAdmin, gateFlipEnabled, requireFullAccess, async (req, res, next) => {
   try {
     res.set('Cache-Control', 'no-store');
-    if (!flippableGateOr404(req, res)) return;
+    if (!await flippableGateOr404(req, res)) return;
     const blackoutCheck = checkGateFlipBlackout(req, res);
     if (blackoutCheck.blocked) return;
     const PendingActions = require('../services/intelligence-bar/pending-actions');

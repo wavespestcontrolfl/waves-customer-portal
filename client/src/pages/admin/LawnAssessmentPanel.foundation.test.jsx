@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { gunzipSync } from "node:zlib";
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import {
@@ -120,7 +121,7 @@ it("keeps the photo analysis and the confirmation payload intact, with no score 
   const assessCall = fetch.mock.calls.find(([url]) =>
     String(url).endsWith("/admin/lawn-assessment/assess"),
   );
-  expect(JSON.parse(assessCall[1].body)).toEqual({
+  expect(JSON.parse(gunzipSync(new Uint8Array(assessCall[1].body)).toString())).toEqual({
     customerId: "customer-1",
     serviceId: "service-1",
     photos: [{ data: "cGhvdG8=", mimeType: "image/jpeg" }],

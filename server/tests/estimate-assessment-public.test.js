@@ -43,7 +43,7 @@ jest.mock('../utils/estimate-claim-sql', () => ({
   callSideBlockForEstimateData: (...args) => mockCallSideBlock(...args),
   callSideBlockedUnderLock: (...args) => mockBlockedUnderLock(...args),
 }));
-const mockBookingInternals = { loadBookingConfig: jest.fn(async () => ({})), customerBookingLocation: jest.fn() };
+const mockBookingInternals = { loadBookingConfig: jest.fn(async () => ({})), customerBookingLocation: jest.fn(), readRainOutlook: jest.fn(async () => null) };
 jest.mock('../routes/booking', () => ({ _internals: mockBookingInternals }));
 jest.mock('../services/scheduling/parse-when', () => ({
   parseWhen: jest.fn(async () => ({ dateFrom: '2026-11-02', dateTo: '2026-11-04', timeOfDay: 'morning', understood: true })),
@@ -144,6 +144,17 @@ describe('GET /:token', () => {
     });
     expect(res.headers.get('cache-control')).toMatch(/no-store/);
     expect(mockInspection.buildAvailabilityForLead).toHaveBeenCalledWith({ lat: 27.45, lng: -82.55 }, expect.objectContaining({ duration: 45 }));
+  });
+
+  test('the forecast is asked for before the county check answers, so the visitor does not wait for one after the other', async () => {
+    mockBookingInternals.readRainOutlook.mockClear();
+    let askedFirst = null;
+    mockInspection.serviceAreaFailure.mockImplementation(async () => {
+      askedFirst = mockBookingInternals.readRainOutlook.mock.calls.length > 0;
+      return null;
+    });
+    expect((await call(TOKEN)).body.state).toBe('ok');
+    expect(askedFirst).toBe(true);
   });
 
   test.each([

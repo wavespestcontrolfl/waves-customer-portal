@@ -94,6 +94,7 @@ jest.mock('../services/billing-retry-email-obligation', () => ({
   })),
   mergePendingDescriptor: jest.fn((_db, descriptor) => ({ descriptor })),
   reconcilePendingNotices: jest.fn(() => Promise.resolve({ checked: 1, queued: 1 })),
+  dispatchLegacyFailureEmail: jest.fn(async () => {}),
   sendPaymentRetryNotice: jest.fn(() => Promise.resolve({ ok: true })),
 }));
 jest.mock('../services/account-membership-email', () => ({}));
@@ -108,6 +109,7 @@ const { notifyAdmin } = require('../services/notification-service');
 const { neutralizeOpenPaymentIntent } = require('../services/prepaid-pi-guard');
 const { logAutopay } = require('../services/autopay-log');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
+const { etDateString } = require('../utils/datetime-et');
 const BillingCron = require('../services/billing-cron');
 
 const CUSTOMER = {
@@ -963,6 +965,21 @@ describe('retry money exceptions alert the owner', () => {
     expect(alert.summary).toMatch(/^\$33\.00 failed 3 times and /);
     expect(alert.metadata).toMatchObject({ severity: 'needs-you', customerId: 'cust-1' });
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  });
+
+  test('the next try is due before the sweep on the emailed date, not seconds after it', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'queueMicrotask'] });
+    try {
+      jest.setSystemTime(new Date('2026-06-10T14:07:05Z')); // 10:07:05 AM ET, inside the 10:07 sweep
+      mockFailedPayments = [monthlyFailedPayment({ retry_count: 0 })];
+      chargeRejects(Object.assign(new Error('insufficient funds'), { paymentRecord: { id: 'pay-try-2', amount: '33.00' } }));
+      await BillingCron.processPaymentRetries();
+      const armed = mockPaymentUpdates.find((u) => u.next_retry_at);
+      expect(armed.retry_count).toBe(1);
+      const due = new Date(armed.next_retry_at);
+      expect(etDateString(due)).toBe('2026-06-12');
+      expect(due.getTime()).toBeLessThan(new Date('2026-06-12T14:07:00Z').getTime());
+    } finally { jest.useRealTimers(); }
   });
 
   test('an error of ours is not a decline: no try spent, no notice, no pause, and the run is reported as failed', async () => {

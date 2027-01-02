@@ -60,9 +60,9 @@ afterEach(() => {
 async function pricedPool() {
   render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('switch', { name: 'Pest Control', exact: true }));
-  fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Property lookup', exact: true }));
   await screen.findByRole('region', { name: 'Property lookup results' });
-  fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Generate', exact: true }));
   const calls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/calculate-estimate'));
   await waitFor(() => expect(calls().length).toBe(1));
   const { profile } = JSON.parse(calls()[0][1].body);
@@ -81,21 +81,21 @@ describe('lookup pool prefill', () => {
     poolCage = 'YES';
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
     const lookUp = async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: 'Property lookup', exact: true }));
       await screen.findByRole('region', { name: 'Property lookup results' });
     };
     await lookUp();
-    expect(screen.getByLabelText('Pool')).toHaveValue('YES');
-    expect(screen.getByLabelText('Pool Cage')).toHaveValue('YES');
+    expect(screen.getByRole('switch', { name: 'Pool' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Pool cage' })).toBeChecked();
 
     pool = 'POSSIBLE';
     await lookUp();
-    await waitFor(() => expect(screen.getByLabelText('Pool')).toHaveValue('NO'));
-    expect(screen.getByLabelText('Pool Cage')).toHaveValue('NO');
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Pool' })).not.toBeChecked());
+    expect(screen.getByRole('switch', { name: 'Pool cage' })).not.toBeChecked();
 
-    fireEvent.change(screen.getByLabelText('Pool'), { target: { value: 'YES' } });
+    fireEvent.click(screen.getByRole('switch', { name: 'Pool' }));
     await lookUp();
-    await waitFor(() => expect(screen.getByLabelText('Pool')).toHaveValue('YES'));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Pool' })).toBeChecked());
   });
 
   it('a decided pool is, with its cage', async () => {
@@ -109,13 +109,13 @@ describe('lookup pool prefill', () => {
 // names the office starting size beside the profile (meta.poolCageStartSize).
 describe('lookup cage size prefill', () => {
   const lookUp = async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Property lookup', exact: true }));
     await screen.findByRole('region', { name: 'Property lookup results' });
   };
   const pricedProfile = async () => {
     const calls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/calculate-estimate'));
     const before = calls().length;
-    fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate', exact: true }));
     await waitFor(() => expect(calls().length).toBe(before + 1));
     return JSON.parse(calls()[before][1].body).profile;
   };
@@ -130,7 +130,7 @@ describe('lookup cage size prefill', () => {
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
     fireEvent.click(screen.getByRole('switch', { name: 'Pest Control', exact: true }));
     await lookUp();
-    expect(screen.getByLabelText('Pool Cage Size')).toHaveValue('LARGE');
+    expect(screen.getByLabelText('Pool cage size')).toHaveValue('LARGE');
     expect(await pricedProfile()).toMatchObject({ poolCage: 'YES', poolCageSize: 'LARGE' });
   });
 
@@ -139,7 +139,7 @@ describe('lookup cage size prefill', () => {
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
     fireEvent.click(screen.getByRole('switch', { name: 'Pest Control', exact: true }));
     await lookUp();
-    const sizeBox = () => screen.getByLabelText('Pool Cage Size');
+    const sizeBox = () => screen.getByLabelText('Pool cage size');
     expect(sizeBox()).toHaveValue('MEDIUM');
     expect([...sizeBox().options].map((o) => o.value)).toEqual(['SMALL', 'MEDIUM', 'LARGE', 'OVERSIZED']);
     expect(await pricedProfile()).toMatchObject({ poolCage: 'YES', poolCageSize: 'MEDIUM', poolCageSizeInferred: false });
@@ -156,7 +156,7 @@ describe('lookup cage size prefill', () => {
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
     fireEvent.click(screen.getByRole('switch', { name: 'Pest Control', exact: true }));
     await lookUp();
-    const sizeBox = screen.getByLabelText('Pool Cage Size');
+    const sizeBox = screen.getByLabelText('Pool cage size');
     expect([...sizeBox.options].map((o) => o.value)).toEqual(['MEDIUM', 'LARGE']);
     expect([...sizeBox.options].map((o) => o.textContent)).toEqual(['Medium (+$8)', 'Large (+$12)']);
     expect(sizeBox).toHaveValue('LARGE');
@@ -172,7 +172,7 @@ describe('lookup cage size prefill', () => {
       render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
       fireEvent.click(screen.getByRole('switch', { name: 'Pest Control', exact: true }));
       await lookUp();
-      const sizeBox = screen.getByLabelText('Pool Cage Size');
+      const sizeBox = screen.getByLabelText('Pool cage size');
       await waitFor(() => expect(sizeBox).toHaveValue(expected));
       expect([...sizeBox.options].map((o) => o.value)).toEqual(['MEDIUM', 'LARGE']);
       expect(await pricedProfile()).toMatchObject({ poolCageSize: expected });

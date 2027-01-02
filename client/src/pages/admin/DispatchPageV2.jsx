@@ -63,7 +63,6 @@ import {
   resolveDispatchStaff,
   useDispatchOnlineReplay,
 } from "./dispatchOfflineSupport";
-import { Plus } from "lucide-react";
 import { ScheduleStatusBar } from "../../components/schedule/ScheduleStatusTicker";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
@@ -130,9 +129,9 @@ import {
   isETToday as isETTodayStr,
 } from "../../lib/timezone";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
-import { alsoFinishFields } from "../../lib/finish-with-pest";
+import { alsoFinishFields, visitsBeside } from "../../lib/finish-with-pest";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
-import { offersInspectionCredit, reportFlowFields, stationMapKnownOff, stationMapKnownOn } from "../../lib/pest-fast-complete";
+import { reportFlowFields, stationMapKnownOff, stationMapKnownOn } from "../../lib/pest-fast-complete";
 import {
   mergePostPaymentService,
   fastCompleteSheetFor,
@@ -143,7 +142,10 @@ import {
 } from "../../lib/dispatchCompletionRouting";
 import RoutedFastSheet from "../../components/tech/RoutedFastSheet";
 import { shortAddress } from "../tech/visitBrief";
+import { assessmentSheetService } from "../tech/assessmentSheetService";
 import { serviceWindowLabel } from "../tech/routeStops";
+import { onSiteAtOf, shortFormSheetService } from "../tech/shortFormSheetService";
+import { treeShrubSheetService } from "../tech/treeShrubSheetService";
 import { lawnSheetService } from "../tech/lawnSheetService";
 
 // Tap-only sheets, modals, and secondary tabs stay out of the initial Schedule
@@ -394,41 +396,6 @@ function slotDurationMinutes(start, end) {
 }
 
 
-// The signed-in user scopes the Fast Complete attempts this device saves, as
-// Tech Home scopes them (staffIdForDevice), so either page finds them: the
-// profile AdminLayout verified, the stored copy only as a fallback (a failed
-// cache write can leave it missing; GitHub Codex P2 on #6001).
-// What the lawn re-service, termite, trapping and mosquito sheets read from the schedule row: its labels, and
-// the visit the user opened, checked against the live context.
-function onSiteAtOf(row) {
-  return [row?.onSiteAt, row?.arrivedAt, row?.arrived_at, row?.actualStartTime, row?.actual_start_time, row?.checkInTime, row?.check_in_time].find(Boolean) || null;
-}
-
-function lawnReserviceSheetService(row) {
-  return {
-    // What the Wrap-up reads: billing facts, the customer, the check-in time.
-    ...wrapUpSheetFields(row),
-    // The stop's gate and access codes for the sheet header.
-    ...accessSheetFields(row),
-    id: row.id,
-    customerName: row.customer_name || row.customerName,
-    serviceType: row.service_type || row.serviceType,
-    address: shortAddress(row.address) || row.address || "",
-    timeLabel: serviceWindowLabel(row) || "",
-    onSiteAt: onSiteAtOf(row),
-    routedCustomerId: row.customerId || row.customer_id || null,
-    routedScheduledDate: row.scheduledDate || row.scheduled_date || null,
-    routedPropertyId: "propertyId" in row ? row.propertyId : undefined,
-    routedAddress: typeof row.address === "string" ? row.address : null,
-    // Already invoiced from the payment flow: the sheet posts the full form's
-    // invoiceAlreadySent (lib/completion-invoice-fields.js).
-    completionInvoiceAlreadySent: !!row.completionInvoiceAlreadySent,
-    // GATE_RESERVICE_ASKS rides the same row: only an exact true shows "They told us" on the sheet.
-    reserviceAsksEnabled: row.reserviceAsksEnabled === true,
-    inspectionCredit: offersInspectionCredit(row),
-  };
-}
-
 // The customer shape CreateAppointmentModal's defaultCustomer takes, from a
 // GET /admin/customers/:id record.
 function modalCustomerFrom(record) {
@@ -446,7 +413,7 @@ function modalCustomerFrom(record) {
   };
 }
 
-const BOOKING_LINK_QUERY_KEYS = ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId", "line1", "city", "state", "zip", "lat", "lng", "service"];
+const BOOKING_LINK_QUERY_KEYS = ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId", "line1", "city", "state", "zip", "lat", "lng", "service", "servicePicked"];
 
 // The address picked on the call card for a caller with no customer record.
 function bookingLinkAddress(searchParams) {
@@ -475,6 +442,7 @@ function parseBookingLinkQuery(searchParams) {
     linkedTechId: searchParams.get("techId") || undefined,
     linkedAddress: customerId ? undefined : bookingLinkAddress(searchParams),
     linkedService: searchParams.get("service")?.trim() || undefined,
+    servicePicked: searchParams.get("servicePicked") === "1",
   };
 }
 
@@ -486,7 +454,7 @@ function buildBookingLinkDefaults(link, customer, openKey) {
     ...(link.linkedPropertyId ? { propertyId: link.linkedPropertyId } : {}),
     ...(link.linkedTechId ? { techId: link.linkedTechId } : {}),
     ...(link.linkedAddress ? { address: link.linkedAddress } : {}),
-    ...(link.linkedService ? { serviceName: link.linkedService } : {}),
+    ...(link.linkedService ? { service: { name: link.linkedService, picked: link.servicePicked } } : {}),
     customer,
     ...(customer && link.chooseTime && !link.linkedWindow ? { requireTimeChoice: true } : {}),
   };
@@ -554,7 +522,7 @@ function ScheduleBlockButton({ verifiedRole, onClick }) {
   if (verifiedRole !== "admin") return null;
   return (
     <Button density="comfortable" variant="primary" className="min-h-11" onClick={onClick}>
-      Block Time
+      Block
     </Button>
   );
 }
@@ -1405,7 +1373,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     void fetchSchedule(date, { silent: true });
   };
   const routedSheetProps = {
-    sheetService: lawnReserviceSheetService,
+    sheetService: (row) => ({ ...shortFormSheetService(row), ...visitsBeside(row, services, { stationMapOff, stationSheetOn }) }),
     holdFields: (row) => holds.sheetFields(row),
     request: adminFetch,
     operatorId: fastCompleteOperatorId,
@@ -1754,7 +1722,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
             defaultDurationMinutes={newApptDefaults?.durationMinutes}
             defaultTechId={newApptDefaults?.techId}
             defaultCustomer={newApptDefaults?.customer} defaultAddress={newApptDefaults?.address}
-            defaultInternalNotes={newApptDefaults?.internalNotes} defaultServiceName={newApptDefaults?.serviceName} defaultPayer={newApptDefaults?.payer}
+            defaultInternalNotes={newApptDefaults?.internalNotes} defaultService={newApptDefaults?.service} defaultPayer={newApptDefaults?.payer}
             // GATE_CALL_PREPAY_CHOICE: Book it on a call where the caller chose annual prepay.
             defaultAnnualPrepay={newApptDefaults?.annualPrepay === true}
             // GATE_NEW_CALLER_BOOKING: Book saves a new caller's visit by address, no customer yet.
@@ -2043,23 +2011,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       {treeShrubFastService && (
         <FastCompleteTreeShrubSheet
           key={treeShrubFastService.id}
-          service={{
-            id: treeShrubFastService.id,
-            customerName: treeShrubFastService.customer_name || treeShrubFastService.customerName,
-            serviceType: treeShrubFastService.service_type || treeShrubFastService.serviceType,
-            address: shortAddress(treeShrubFastService.address) || treeShrubFastService.address || "",
-            timeLabel: serviceWindowLabel(treeShrubFastService) || "",
-            // The Wrap-up: the customer for the next visit, the Time on-site clock, and the billing keys.
-            ...wrapUpSheetFields(treeShrubFastService),
-            // The stop's gate and access codes for the sheet header.
-            ...accessSheetFields(treeShrubFastService), ...holds.sheetFields(treeShrubFastService),
-            // The visit the user opened, checked against the live context
-            routedCustomerId: treeShrubFastService.customerId || treeShrubFastService.customer_id || null,
-            routedScheduledDate: treeShrubFastService.scheduledDate || treeShrubFastService.scheduled_date || null,
-            routedPropertyId: "propertyId" in treeShrubFastService ? treeShrubFastService.propertyId : undefined,
-            routedAddress: typeof treeShrubFastService.address === "string" ? treeShrubFastService.address : null,
-            completionInvoiceAlreadySent: !!treeShrubFastService.completionInvoiceAlreadySent,
-          }}
+          service={{ ...treeShrubSheetService(treeShrubFastService), ...holds.sheetFields(treeShrubFastService), ...visitsBeside(treeShrubFastService, services, { stationMapOff, stationSheetOn }) }}
           request={adminFetch}
           operatorId={fastCompleteOperatorId}
           onClose={closeFastSheet(setTreeShrubFastService)}
@@ -2116,29 +2068,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       {assessmentFastService && (
         <FastCompleteAssessmentSheet
           key={assessmentFastService.id}
-          service={{
-            // `recoveryOnly`: a saved closeout whose visit is not on this day can be sent again or dropped, never started over.
-            id: assessmentFastService.id, recoveryOnly: assessmentFastService.fastCompletionRecoveryOnly === true,
-            customerName: assessmentFastService.customer_name || assessmentFastService.customerName,
-            serviceType: assessmentFastService.service_type || assessmentFastService.serviceType,
-            address: shortAddress(assessmentFastService.address) || assessmentFastService.address || "",
-            // The whole address, for the "Create estimate" prefill (the line above is display only).
-            fullAddress: assessmentFastService.address || "",
-            // Call and Text in the contact row, and the same prefill.
-            customerPhone: assessmentFastService.customerPhone || "",
-            // The stop's gate and access codes for the sheet header.
-            ...accessSheetFields(assessmentFastService),
-            timeLabel: serviceWindowLabel(assessmentFastService) || "",
-            // The visit the user opened. The sheet sends it with the completion
-            // for the server to check against the live visit.
-            routedCustomerId: assessmentFastService.customerId || assessmentFastService.customer_id || null,
-            routedScheduledDate: assessmentFastService.scheduledDate || assessmentFastService.scheduled_date || null,
-            routedPropertyId: "propertyId" in assessmentFastService ? assessmentFastService.propertyId : undefined,
-            routedServiceType: assessmentFastService.serviceTypeRaw || null,
-            // What decides whether the sheet shows the inspection credit.
-            completionProfile: assessmentFastService.completionProfile || null,
-            inspectionCreditAvailable: assessmentFastService.inspectionCreditAvailable === true,
-          }}
+          service={assessmentSheetService(assessmentFastService)}
           request={adminFetch}
           operatorId={fastCompleteOperatorId}
           onClose={closeFastSheet(setAssessmentFastService)}
