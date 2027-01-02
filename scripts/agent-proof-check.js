@@ -60,7 +60,7 @@ function withSums(figures, numbers) {
 /** What two proven figures of one sentence give when divided, also for each 1,000 sq ft, and rounded to three digits as he is told it. */
 function withRates(sentence, numbers) {
   const own = (sentence.match(FIGURE) || []).filter((figure) => proven(figure, numbers)).flatMap(numbersIn).filter(Boolean);
-  const rates = own.flatMap((a) => own.filter((b) => b !== a).flatMap((b) => [a / b, (a / b) * 1000]));
+  const rates = own.flatMap((a, at) => own.filter((_, other) => other !== at).flatMap((b) => [a / b, (a / b) * 1000]));
   return [...numbers, ...rates, ...rates.map((rate) => Number(rate.toPrecision(3)))];
 }
 
