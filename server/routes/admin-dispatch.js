@@ -3883,12 +3883,13 @@ router.get('/:serviceId/complete-preview', async (req, res, next) => {
 router.get('/:serviceId/default-products', async (req, res, next) => {
   try {
     const scheduled = await technicianCurrentVisitFilter(req,
-      db('scheduled_services').where({ id: req.params.serviceId })).first('id', 'service_type', 'customer_id', 'property_id', 'scheduled_date', 'technician_id', 'assigned_equipment_system_id');
+      db('scheduled_services').where({ id: req.params.serviceId })).first('id', 'service_type', 'customer_id', 'property_id', 'scheduled_date', 'technician_id', 'assigned_equipment_system_id',
+        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip');
     if (!scheduled) return res.status(404).json({ error: 'Service not found' });
     const { resolveCompletionProductDefaults } = require('../services/completion-product-defaults');
     const defaults = await require('../services/pest-band-sprayer').withPestBand(await resolveCompletionProductDefaults({ db, serviceId: req.params.serviceId }), scheduled);
     // `grassType`: the visit's own lawn, for the full form's Bahia line on any product picked there, a one-time lawn visit's too.
-    const result = { ...defaults, materials: await require('../services/visit-stock-usage').materialsForVisit(db, req.params.serviceId),
+    const result = { ...await require('../services/tree-shrub-dose-plan').withBedDoses(defaults, scheduled), materials: await require('../services/visit-stock-usage').materialsForVisit(db, req.params.serviceId),
       grassType: await require('../services/job-card-lawn-grass').visitGrassType(req.params.serviceId, db) };
     // The resolution reads the visit's application history; a reassignment
     // during that read must not hand it to the former technician (same
@@ -4292,7 +4293,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     // 0-in-stock product through. The key exists only on a pest visit.
     const stockAdvisory = isPestStockAdvisoryCompletion({ service_type: ctx.service?.serviceType });
     const [taurusYearly, topchoice, handoff, treatmentAddons, undoSend] = await Promise.all([
-      // Taurus SC's yearly label limit at this home (from the compliance ledger): whether another 0.03% application fits, so the house mix can leave it out.
+      // The yearly Navigator and Taurus limit at this home (from the compliance ledger): whether another 0.06% application fits, so the house mix can leave it out.
       // Unknown (no key) leaves Taurus off the house mix; the count never blocks the sheet.
       require('../services/taurus-yearly-count').taurusYearlyCount({
         id: ctx.service?.id, customer_id: ctx.service?.customerId, property_id: ctx.service?.propertyId,
@@ -8393,7 +8394,6 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
       q,
       countQ.count({ count: '*' }).first(),
     ]);
-    const total = Number(totalRow?.count ?? rows.length);
 
     const alerts = rows.map(({ address_line1: line1, address_line2, city, state, zip, ...alert }) => {
       // Address normalization, same shape as /board and /jobs/:id.
@@ -8409,14 +8409,15 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
       return { ...alert, address };
     });
 
-    let enrichedAlerts = alerts;
-    try {
-      enrichedAlerts = await require('../services/not-closed-out').enrichUnbilledArrivedAlerts(alerts);
-    } catch (enrichErr) {
-      logger.warn(`[dispatch/alerts] unbilled arrived alert enrichment failed; returning base alerts: ${enrichErr.message}`);
-    }
-
-    res.json({ alerts: await require('../services/followup-due-alerts').withFollowupState(enrichedAlerts), total });
+    // Read together: each one adds its own fields, to its own kinds of alert.
+    const [withAmounts, withFollowups] = await Promise.all([
+      require('../services/not-closed-out').enrichUnbilledArrivedAlerts(alerts).catch((enrichErr) => {
+        logger.warn(`[dispatch/alerts] unbilled arrived alert enrichment failed; returning base alerts: ${enrichErr.message}`);
+        return alerts;
+      }),
+      require('../services/followup-due-alerts').withFollowupState(alerts),
+    ]);
+    res.json({ alerts: alerts.map((alert, i) => ({ ...withAmounts[i], ...withFollowups[i] })), total: Number(totalRow?.count ?? rows.length) });
   } catch (err) {
     logger.error(`[dispatch/alerts] hydration failed: ${err.message}`);
     next(err);

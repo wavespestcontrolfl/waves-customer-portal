@@ -124,6 +124,7 @@ const PROGRAM_KEYS = [
   'bee_wasp',
   'termite',
   'mosquito_misting',
+  'bed_weeds',
 ];
 
 function programSummary(key, program) {
@@ -2631,6 +2632,7 @@ router.get('/programs', async (req, res, next) => {
       bee_wasp: programSummary('bee_wasp', protocols.bee_wasp),
       termite: programSummary('termite', protocols.termite),
       mosquito_misting: programSummary('mosquito_misting', protocols.mosquito_misting),
+      bed_weeds: programSummary('bed_weeds', protocols.bed_weeds),
     }));
   } catch (err) { next(err); }
 });

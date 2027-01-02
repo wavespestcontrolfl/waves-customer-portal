@@ -179,7 +179,7 @@ describe("Links, Mentions", () => {
   it("opens each long list on twenty rows, with its own Load", async () => {
     answer({ "/admin/seo/llm-mentions": dash });
     renderPage("?view=backlinks&linksTab=llm");
-    await screen.findByText("Latest answer evidence");
+    await screen.findByText("Latest answers");
     const count = (pattern) => screen.queryAllByText(pattern).length;
     expect(count(/^synthetic question \d\d/)).toBe(20);
     expect(count(/^Synthetic Rival \d\d$/)).toBe(20);
@@ -196,13 +196,13 @@ describe("Links, Mentions", () => {
     const grid = [answers[0], { ...answers[1], check_date: "2026-12-14T00:00:00.000Z" }, answers[2]];
     answer({ "/admin/seo/llm-mentions": { ...dash, grid } });
     renderPage("?view=backlinks&linksTab=llm");
-    expect(await screen.findByText("25 active queries observed across 1 engines · last measured Dec 14, 2026")).toBeInTheDocument();
+    expect(await screen.findByText("25 questions, 1 engine · last measured Dec 14, 2026")).toBeInTheDocument();
   });
 
   it("says no day when there is no answer to date it by", async () => {
     answer({ "/admin/seo/llm-mentions": { ...dash, grid: [] } });
     renderPage("?view=backlinks&linksTab=llm");
-    expect(await screen.findByText("25 active queries observed across 1 engines")).toBeInTheDocument();
+    expect(await screen.findByText("25 questions, 1 engine")).toBeInTheDocument();
   });
 });
 
@@ -224,9 +224,32 @@ describe("Sites", () => {
     expect(screen.getByText("Leads from sites")).toBeInTheDocument();
     expect(screen.getByText("Other lines")).toBeInTheDocument();
     expect(screen.getByText("Other lead sources")).toBeInTheDocument();
-    expect(screen.getByText("Hub")).toBeInTheDocument();
+    expect(screen.getByText("hub.example.com (hub)")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Service" })).toBeInTheDocument();
     expect(screen.queryByText(/fleet domain/)).not.toBeInTheDocument();
+  });
+
+  it("leaves out a site with nothing in the period, and writes a zero as a blank", async () => {
+    const quiet = { domain: "quiet.example.com", kind: "spoke", lane: "pest", calls: 0, missedCalls: 0, formLeads: 0, callLeads: 0, leads: 0, won: 0 };
+    answer({ "/admin/seo/site-rollup": { ...rollup, sites: [...rollup.sites, quiet] } });
+    renderPage("?view=by-site");
+    const row = (await screen.findByText("spoke.example.com")).closest("tr");
+    expect(screen.queryByText("quiet.example.com")).not.toBeInTheDocument();
+    expect([...row.cells].map((cell) => cell.textContent)).toEqual(["spoke.example.com", "Lawn", "5", "", "1", "1", "2", ""]);
+
+    cleanup();
+    answer({ "/admin/seo/site-rollup": { ...rollup, sites: [quiet] } });
+    renderPage("?view=by-site");
+    expect(await screen.findByText("Other lines")).toBeInTheDocument();
+    expect(screen.queryByText("Calls and leads by site")).not.toBeInTheDocument();
+  });
+
+  it("says a period with no calls and no leads is empty, with no tiles of zero", async () => {
+    answer({ "/admin/seo/site-rollup": { totals: { calls: 0, missedCalls: 0, leads: 0, won: 0, siteCalls: 0, siteLeads: 0 }, sites: [] } });
+    renderPage("?view=by-site");
+    expect(await screen.findByText("No calls or leads in this period")).toBeInTheDocument();
+    expect(screen.queryByText("Calls from sites")).not.toBeInTheDocument();
+    expect(screen.queryByText("0")).not.toBeInTheDocument();
   });
 });
 
@@ -268,9 +291,118 @@ describe("Analytics", () => {
     expect(within(card).queryByText("Avg Time")).not.toBeInTheDocument();
 
     const row = within(card).getByText("/example-page").parentElement;
-    expect(row).toHaveTextContent("1,234 sessions");
+    expect(row).toHaveTextContent("1,234 visits");
     expect(row).toHaveTextContent("45.0% bounce");
     expect(row).not.toHaveTextContent("—");
+  });
+
+  const profile = { id: "office-one", name: "Example Office", trackingUrl: "https://example.com/office?utm_source=google", gbp: { websiteClicks: 31 }, ga4: { sessions: 22 }, crm: { leads: 5, bookedJobs: 2, acceptedEstimateRevenue: 1200, dataManagerEligible: 4 } };
+  const blended = {
+    gbp: { interactions: 90, calls: 12, directionRequests: 1, websiteClicks: 31 }, ga4Website: { sessions: 22, conversions: 3 },
+    crm: { leads: 5, bookedJobs: 2, acceptedEstimateRevenue: 1200 }, dataManagerReadiness: { leads: 5, eligible: 4 },
+  };
+  const local = { profiles: [profile, { id: "office-two", name: "Quiet Office", gbp: { websiteClicks: 0 }, ga4: { sessions: 0 }, crm: {} }], warnings: [], blended };
+
+  it("names the profile numbers in plain words, and links the office instead of printing its address", async () => {
+    answer({ "/admin/analytics/local-performance": local });
+    renderPage("?view=analytics");
+    expect(await screen.findByText("Visits from profiles")).toBeInTheDocument();
+    expect(screen.getByText("12 calls · 1 direction")).toBeInTheDocument();
+    expect(screen.getByText("4 of 5 leads ready for Google Ads")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Example Office" })).toHaveAttribute("href", profile.trackingUrl);
+    expect(screen.queryByText("Quiet Office")).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/GBP|GA4|UTM|CRM|utm_source|—/);
+  });
+
+  it("never shows a part that failed as zero: one line names it, and its numbers are left out", async () => {
+    answer({ "/admin/analytics/local-performance": {
+      ...local,
+      warnings: [{ source: "gbp_performance_daily", message: "Synthetic outage" }, { source: "ga4_utm", message: "Synthetic outage" }],
+    } });
+    renderPage("?view=analytics");
+    const line = await screen.findByRole("alert");
+    expect(line).toHaveTextContent("Google profile numbers, Visits from Google profiles could not be loaded: Synthetic outage");
+    expect(within(line).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByText("Revenue from profiles")).toBeInTheDocument();
+    for (const gone of ["Google profile actions", "Google profile clicks", "Visits from profiles"]) expect(screen.queryByText(gone)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["Profile", "Leads", "Booked", "Revenue", "Ready for Ads"]);
+  });
+
+  it("leaves out a visitor number Google did not send, and says when Google Analytics is not connected", async () => {
+    answer({ "/admin/analytics/overview": { configured: true, totals: { sessions: 40, users: 30, newUsers: 20, bounceRate: null, avgSessionDuration: 125, pageviews: 80 } } });
+    renderPage("?view=analytics");
+    expect(await screen.findByText("2 min 5 s")).toBeInTheDocument();
+    expect(screen.getByText("2.0")).toBeInTheDocument();
+    expect(screen.queryByText("Bounce rate")).not.toBeInTheDocument();
+
+    cleanup();
+    answer({ "/admin/analytics/overview": { configured: false, data: [] } });
+    renderPage("?view=analytics");
+    expect(await screen.findByText("Google Analytics is not connected.")).toBeInTheDocument();
+    expect(screen.queryByText("Visitors")).not.toBeInTheDocument();
+  });
+
+  it("tests an upload without sending it, and says how many events passed", async () => {
+    const ready = { configured: true, candidates: { eligible: 3, alreadySent: 0, missingMatchKeys: 1 } };
+    answer({
+      "/admin/analytics/local-performance": local,
+      "/admin/analytics/data-manager/readiness": { liveUploadsAllowed: false, conversions: { qualified_lead: ready } },
+      "/admin/analytics/data-manager/upload": { synced: true, conversionType: "qualified_lead", sent: 3 },
+    });
+    renderPage("?view=analytics");
+    expect(await screen.findByText("3 ready · 1 can't be matched")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Test qualified leads" }));
+    expect(await screen.findByText("Qualified leads: 3 events passed the test")).toBeInTheDocument();
+    const [, options] = fetch.mock.calls.find(([url]) => String(url).includes("/data-manager/upload"));
+    expect(JSON.parse(options.body)).toEqual({ conversionType: "qualified_lead", period: 30, limit: 100, validateOnly: true });
+  });
+});
+
+describe("Links, empty and failed", () => {
+  it("counts only the citation states that have listings", async () => {
+    answer({ "/admin/seo/backlinks": {
+      citations: [{ id: 1, directory_name: "Synthetic Directory", status: "fetch-blocked", status_detail: { reason: "challenge" } }],
+      citationStats: { total: 1, verified: 0, mismatched: 0, "fetch-blocked": 1, unverified: 0, missing: 0 },
+    } });
+    renderPage("?view=backlinks&linksTab=citations");
+    expect(await screen.findByText("Unreadable 1")).toBeInTheDocument();
+    expect(screen.getByText("Bot challenge or captcha")).toBeInTheDocument();
+    expect(screen.queryByText(/^(Verified|Mismatched|Unverified|Missing) /)).not.toBeInTheDocument();
+  });
+
+  it("shows a gap without a rating it does not have, and says when there are none", async () => {
+    answer({ "/admin/seo/backlinks": { competitorGaps: [
+      { id: 1, source_domain: "one.example.org", competitor_domain: "rival.example.com", source_domain_rating: 41, anchor_text: "pest help" },
+      { id: 2, source_domain: "two.example.org", competitor_domain: "rival.example.com", source_domain_rating: null, anchor_text: null },
+    ] } });
+    renderPage("?view=backlinks&linksTab=gaps");
+    expect(await screen.findByText("Competitor gaps (2)")).toBeInTheDocument();
+    expect(screen.getAllByText(/^DR/)).toHaveLength(1);
+    expect(screen.getByText("Links to rival.example.com")).toBeInTheDocument();
+
+    cleanup();
+    answer({ "/admin/seo/backlinks": { competitorGaps: [] } });
+    renderPage("?view=backlinks&linksTab=gaps");
+    expect(await screen.findByText("No competitor gaps")).toBeInTheDocument();
+    expect(screen.queryByText(/\(0\)/)).not.toBeInTheDocument();
+  });
+
+  it("says Mentions has nothing once, with no card titles", async () => {
+    answer({ "/admin/seo/llm-mentions": {
+      summary: { queriesTracked: 0, platforms: [] }, benchmark: { observedQuestions: 0, questions: 40 }, entity: { observedQuestions: 0, byQuestion: [{ key: "q", observed: 0 }] },
+      citedUrlHealth: { candidates: 0, checked: 0, bad: 0, badUrls: [] }, citedPageRanking: { since: "2026-12-01", pages: [], placements: [] }, grid: [],
+    } });
+    renderPage("?view=backlinks&linksTab=llm");
+    expect(await screen.findByText("No recent AI answers")).toBeInTheDocument();
+    expect(screen.queryAllByRole("heading", { level: 3 })).toHaveLength(0);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says a part of Mentions the server could not read failed, never that it is empty", async () => {
+    answer({ "/admin/seo/llm-mentions": { grid: [], citedPageRanking: null, citedUrlHealth: null } });
+    renderPage("?view=backlinks&linksTab=llm");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Some cited pages could not be loaded.");
+    expect(within(screen.getByRole("alert")).getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 });
 
@@ -279,13 +411,13 @@ describe("Links, Overview", () => {
     answer({ "/admin/seo/backlinks": { total: 7, citations: [], citationStats: { total: 0 } } });
     renderPage("?view=backlinks");
     expect(await screen.findByRole("button", { name: "Scan" })).toBeInTheDocument();
-    expect(screen.getByText("Total links")).toBeInTheDocument();
+    expect(screen.getByText("Critical")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Citations" }));
-    expect(await screen.findByText("Directory citations (0)")).toBeInTheDocument();
+    expect(await screen.findByText("No citations yet")).toBeInTheDocument();
     expect(screen.queryByRole("searchbox", { name: "Search citations" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Scan" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Total links")).not.toBeInTheDocument();
+    expect(screen.queryByText("Critical")).not.toBeInTheDocument();
   });
 });
 
@@ -395,18 +527,36 @@ describe("Health", () => {
     expect(screen.getByText("Pages (4)")).toBeInTheDocument();
   });
 
+  it("opens a page from the keyboard, and gives each number its unit", async () => {
+    const one = { ...audited(3), status_code: 200, response_time_ms: 450, word_count: 820 };
+    const gone = { ...audited(4), status_code: 404, response_time_ms: 90 };
+    answer({ "/admin/seo/audit": { ...audit, latestRun: { ...audit.latestRun, pages_critical: 0 }, pages: [one, gone] } });
+    renderPage("?view=site-audit");
+    const row = await screen.findByRole("button", { name: /audited-page-03/ });
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(row).toHaveTextContent("Answered in 450 ms · 820 words");
+    expect(screen.getByRole("button", { name: /audited-page-04/ })).toHaveTextContent("HTTP 404 · Answered in 90 ms");
+    fireEvent.click(row);
+    expect(row).toHaveAttribute("aria-expanded", "true");
+
+    // A count is red only when there is something to act on.
+    expect(screen.getByText("Critical").nextSibling).toHaveTextContent("0");
+    expect(screen.getByText("Critical").nextSibling).not.toHaveClass("text-alert-fg");
+    expect(screen.getByText("Warning").nextSibling).toHaveClass("text-warn-fg");
+  });
+
   it("keeps the opened page open when a search moves it up the list", async () => {
     const box = await open();
     fireEvent.click(screen.getByText("/audited-page-03/"));
-    expect(screen.getByText("Title (12 chars)")).toBeInTheDocument();
+    expect(screen.getByText("Title (12 characters)")).toBeInTheDocument();
     // The row's "healthy" pill says it: an opened page with no issues adds no line.
     expect(screen.queryByText(/No issues found/)).not.toBeInTheDocument();
 
     type(box, "audited-page-0");
-    expect(screen.getByText("Title (12 chars)")).toBeInTheDocument();
+    expect(screen.getByText("Title (12 characters)")).toBeInTheDocument();
 
     type(box, "audited-page-04");
-    expect(screen.queryByText("Title (12 chars)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Title (12 characters)")).not.toBeInTheDocument();
   });
 });
 
@@ -438,6 +588,19 @@ describe("Refresh", () => {
 
     type(box, "no such page");
     expect(screen.getByRole("status")).toHaveTextContent("No matching pages.");
+  });
+
+  it("says age, quality, traffic and why in plain words", async () => {
+    answer({ "/admin/seo/refresh-audit": { summary: { totalPublished: 1 }, candidates: [{
+      ...candidates[0], qaGrade: "D", qaScore: 30, decayPct: -38, decayType: "impression_drop",
+      reasons: ["200d since update", "QA D (30/50)", "not yet QA-scored", "impressions -38%"],
+    }] } });
+    renderPage("?view=refresh-audit");
+    const row = (await screen.findByText("Synthetic guide 01")).closest("tr");
+    expect([...row.cells].map((cell) => cell.textContent)).toEqual([
+      "Synthetic guide 01", "89", "200 days", "D (30/50)", "Views down 38%",
+      "not updated in 200 days · quality D (30/50) · not scored yet · views down 38%", "Queue",
+    ]);
   });
 });
 

@@ -28,6 +28,7 @@ const { launchBrowser, serviceReportPublicBase } = require('../service-report/pd
 const { fieldBrowserFooterTemplate } = require('./pdf-tokens');
 
 const DOC_PIN_TTL_SECONDS = 15 * 60;
+const DOCUMENT_READY_TIMEOUT_MS = 30000;
 
 function docPinSecret() {
   return process.env.ESTIMATE_DOC_PIN_SECRET || process.env.JWT_SECRET || null;
@@ -170,14 +171,45 @@ async function pageImageFailures(page) {
   }
 }
 
+// True once the document is on the page and its pictures and fonts are in, asked two frames later, so a picture that
+// failed has already been counted and dropped. A lazy picture far down the page may never start, so it is not waited for
+// here; once it starts, its open request is.
+async function documentIsSettled(page) {
+  return page.evaluate(async () => {
+    const { document: doc, requestAnimationFrame: nextFrame } = globalThis;
+    await new Promise((resolve) => { nextFrame(() => nextFrame(resolve)); });
+    return !!doc.querySelector('.estimate-document-v1')
+      && doc.fonts.status === 'loaded'
+      && [...doc.images].every((image) => image.complete || image.loading === 'lazy');
+  });
+}
+
+// Opens the document and returns when it is ready to print. Playwright's 'networkidle' waits for half a second of
+// silence after the last request, and staff wait for that on every send. This asks the page itself, and prints only when
+// two looks in a row find it settled with no request still open.
+async function openSettledDocument(page, url) {
+  const deadline = Date.now() + DOCUMENT_READY_TIMEOUT_MS;
+  const ended = new Set();
+  page.on('requestfinished', (request) => ended.add(request));
+  page.on('requestfailed', (request) => ended.add(request));
+  await page.goto(url, { waitUntil: 'load', timeout: DOCUMENT_READY_TIMEOUT_MS });
+  await page.waitForSelector('.estimate-document-v1', { timeout: 10000 });
+  let calmLooks = 0;
+  while (calmLooks < 2) {
+    if (Date.now() > deadline) throw new Error('estimate document did not finish loading');
+    const settled = await documentIsSettled(page) && (await page.requests()).every((request) => ended.has(request));
+    calmLooks = settled ? calmLooks + 1 : 0;
+  }
+}
+
 async function renderEstimateDocumentPdfInner(estimate, { validThrough = null, failOnImageErrors = false, staffPreview = false, deliveryRender = false } = {}) {
   const url = estimateDocumentUrl(estimate.token, { validThrough, staffPreview, deliveryRender });
   const browser = await launchBrowser();
   let page = null;
   try {
-    page = await browser.newPage({ viewport: { width: 1120, height: 1440 } });
-    await page.goto(url, { waitUntil: 'networkidle', timeout: 30000 });
-    await page.waitForSelector('.estimate-document-v1', { timeout: 10000 });
+    // No service worker: it would fill an app cache that this browser throws away.
+    page = await browser.newPage({ viewport: { width: 1120, height: 1440 }, serviceWorkers: 'block' });
+    await openSettledDocument(page, url);
     await page.emulateMedia({ media: 'print', colorScheme: 'light' });
     const pdf = await page.pdf({
       format: 'Letter',

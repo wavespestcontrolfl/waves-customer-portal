@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { READ_FAULT, SAVE_FAULT, midSentence, requestReason, thenTryAgain } from './requestReason';
+import { READ_FAULT, SAVE_FAULT, midSentence, notDone, requestReason, thenTryAgain } from './requestReason';
 
 describe('requestReason', () => {
   it("keeps the server's own reason", () => {
@@ -21,5 +21,13 @@ describe('requestReason', () => {
     expect(thenTryAgain('The visit is closed')).toBe('The visit is closed. Try again.');
     expect(thenTryAgain(READ_FAULT)).toBe(READ_FAULT);
     expect(thenTryAgain(SAVE_FAULT)).toBe(SAVE_FAULT);
+  });
+});
+
+describe('notDone', () => {
+  it('says what did not happen, then why, as sentences', () => {
+    expect(notDone('The template could not load', 'template not found')).toBe('The template could not load. Template not found.');
+    expect(notDone('The draft could not be saved', SAVE_FAULT)).toBe(`The draft could not be saved. ${SAVE_FAULT}`);
+    expect(notDone('Automations could not load', undefined)).toBe('Automations could not load.');
   });
 });

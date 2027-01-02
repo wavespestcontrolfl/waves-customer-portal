@@ -1591,7 +1591,7 @@ describe('r50 — statement anchors, guarded-void claim preservation, collected-
 
   test('the recorded-collected prepay route derives, 409s, re-derives in-trx, ledgers, and carves the setup out of the coverage basis (source contract)', () => {
     const customersSrc = fs.readFileSync(path.join(__dirname, '..', 'routes', 'admin-customers.js'), 'utf8');
-    const routeAt = customersSrc.indexOf("router.post('/:id/annual-prepay', requireAdmin");
+    const routeAt = customersSrc.indexOf("router.post('/:id/annual-prepay', billingAccess");
     expect(routeAt).toBeGreaterThan(-1);
     const deriveAt = customersSrc.indexOf('.findDirectRodentSetupObligationForCoverage(db, { customerId: customer.id, coverageServiceType })', routeAt);
     const trxAt = customersSrc.indexOf('await db.transaction(async (trx) => {', routeAt);

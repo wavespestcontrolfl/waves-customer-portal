@@ -121,7 +121,7 @@ it.each([['bahia', 1], ['st_augustine', 0]])('a one-time lawn visit on %s says w
 it('a re-service booked for a named pest opens on that card, never the house mix', async () => {
   const service = cockroachService({ serviceType: 'Pest Control Re-Service', isCallback: true, completionProfile: { serviceKey: 'pest_re_service' }, findingsSchema: null });
   const catalog = [{ id: 'on', name: 'Onslaught Fastcap', category: 'Insecticide' }, { id: 'tau', name: 'Taurus SC', category: 'Insecticide' }, { id: 'cc', name: 'LESCO Crosscheck Plus', category: 'Insecticide' }];
-  const card = { serviceId: service.id, unresolved: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 } };
+  const card = { serviceId: service.id, unresolved: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 } };
   stubFetchWithImmediateDefaults({ ...card, programKey: 'pest', matchedVisit: { visit: 7, reason: 'reservice_spiders', matched: true }, source: 'protocol_visit', products: [{ id: 'on', name: 'Onslaught Fastcap', completionApplicationMethod: 'spot_treatment' }] });
   render(<CompletionPanel service={service} products={catalog} onClose={() => {}} onSubmit={vi.fn()} />);
   await screen.findByText('Onslaught Fastcap');
@@ -274,7 +274,7 @@ it('a bed bug visit whose card lists no products (the inspection, a follow-up) s
 function stubFetchWithActions(actionsResponse) {
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     if (String(url).includes('/completion-actions')) return { ok: true, json: async () => actionsResponse };
-    return { ok: true, json: async () => ({ customer: {}, actions: [], available: false, source: 'none', products: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 } }) };
+    return { ok: true, json: async () => ({ customer: {}, actions: [], available: false, source: 'none', products: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 } }) };
   }));
 }
 const NO_CARD_NOTE = 'Inspection only, no product: this service has no protocol card.';
@@ -309,7 +309,7 @@ it('a no-card answer from the defaults read holds the house mix, whatever the ac
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     if (String(url).includes('/completion-actions')) return { ok: true, json: async () => ({ programKey: 'pest', programName: 'Pest Protocol', visit: { visit: 1, month: 'Any' }, actions: [] }) };
     if (String(url).includes('/default-products')) {
-      return { ok: true, json: async () => ({ serviceId: 'cockroach-visit-1', programKey: null, matchedVisit: { visit: null, reason: 'no_protocol', matched: false }, source: 'none', products: [], unresolved: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 } }) };
+      return { ok: true, json: async () => ({ serviceId: 'cockroach-visit-1', programKey: null, matchedVisit: { visit: null, reason: 'no_protocol', matched: false }, source: 'none', products: [], unresolved: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 } }) };
     }
     return { ok: true, json: async () => ({ customer: {}, actions: [], available: false }) };
   }));
@@ -373,7 +373,7 @@ it('a restored draft with an automatic row waits for the card answer before it c
     }
     if (String(url).includes('/default-products')) {
       await pending;
-      return { ok: true, json: async () => ({ serviceId: visit.id, programKey: null, matchedVisit: { visit: null, reason: 'no_protocol', matched: false }, source: 'none', products: [], unresolved: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 } }) };
+      return { ok: true, json: async () => ({ serviceId: visit.id, programKey: null, matchedVisit: { visit: null, reason: 'no_protocol', matched: false }, source: 'none', products: [], unresolved: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 } }) };
     }
     return { ok: true, json: async () => ({ customer: {}, actions: [], available: false }) };
   }));
@@ -450,7 +450,7 @@ it('a no-card answer from the defaults read alone shows the note and no action p
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     if (String(url).includes('/completion-actions')) return { ok: false, status: 500, json: async () => ({ error: 'down' }) };
     if (String(url).includes('/default-products')) {
-      return { ok: true, json: async () => ({ serviceId: 'cockroach-visit-1', programKey: null, matchedVisit: { visit: null, reason: 'no_protocol', matched: false }, source: 'none', products: [], unresolved: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 } }) };
+      return { ok: true, json: async () => ({ serviceId: 'cockroach-visit-1', programKey: null, matchedVisit: { visit: null, reason: 'no_protocol', matched: false }, source: 'none', products: [], unresolved: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 } }) };
     }
     return { ok: true, json: async () => ({ customer: {}, actions: [], available: false }) };
   }));

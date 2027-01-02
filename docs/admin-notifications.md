@@ -361,6 +361,8 @@ customer's message by this rule.
    Equipment service that newly came due is one row per nightly check (owner 2026-12-26, `server/services/service-due-bell.js`,
    `dedupeKey` `service-due:<first maintenance alert>`, done-when `service_alerts_resolved`): it names every item, an alert already
    open rings nothing, and a later check closes the row once every service it names is done.
+   Two kinds repeat (owner 2027-01-01): an overdue oil change on anything, and any overdue service on a pump. They ring again
+   every Monday until they are logged, together on one row (`service-due:weekly`, `dedupeVersion` the date). Done quiets it until the next Monday.
    A lead is one subject (owner 2026-12-24, `server/services/lead-one-alert.js`): after each relevance sweep's closes,
    the lead's newest alert stays and its older "reach this lead" alerts (`new_lead`, and the keys in `REACH_KEYS`) are
    done as "Replaced by a newer alert about this lead" (`metadata.foldedInto`). Never folded: a call-back at a set time, a
@@ -566,7 +568,7 @@ customer's message by this rule.
 | `invoice-unsent:` | a scheduled invoice failed five times, or its send stopped partway and nobody knows if it arrived | sent, scheduled again, voided or archived |
 | `promo-charge-blocked:` | a saved card was not charged by a grouped-visit closeout, the balance sweep or the failed-card retry, because the bill's promo code could not be applied (at once; `promo-charge-bell.js`) | the code is applied or cancelled, or the bill is paid or closed |
 | `unbilled-completion:` | a visit was completed with nothing billed and nothing covering it (at once; `unbilled-visit-bell.js`) | it has a bill that was sent, it is on the customer's annual prepay, or the office settled it in Billing Recovery |
-| `visit-overdue:` | the visit's day passed and it is still open; one per stop (customer, day, address), however many services | completed, cancelled or moved |
+| `visit-overdue:` | the visit's day passed and it is still open; one per stop (customer, day, address), however many services. The only alert for a past open visit: the 6 PM closeout alert counts today's stops, and the nightly stale-visits alert is gone (owner 2027-01-01) | completed, cancelled or moved |
 | `stock-low:` | at its low mark, or short for the booked visits; with two trucks in use, also each truck that is low | restocked |
 | `truck-restock:` | with two trucks in use, stock came in that names no technician | a truck is picked under Movement History, or the restock is undone |
 | `truck-count:` | with two trucks in use, a product's trucks do not add up to the company total, or one used more than it held | a truck is counted |
@@ -679,7 +681,8 @@ property-lookup canary failed for weeks with no row anywhere). The two drop poin
 `who = 'claude'`, `severity` `broken`, `claudeQueue` = the trigger key or class, and no phone push. Only an alert the
 policy would drop is rescued, so nothing that rings today stops ringing and nothing new rings. Rescued: the
 trigger-registry alerts named in `CLAUDE_FAULT_TRIGGERS` (`property_lookup_canary_failed`, `seo_sync_failed`,
-`event_sources_unhealthy`) and a `token_alert` row (an expired or failing platform credential). Left out on purpose,
+`event_sources_unhealthy`) and a `token_alert` row (a credential check that broke; an expired key is only on the owner's
+row, which names it, since 2027-01-01). Left out on purpose,
 with the reason in `CLAUDE_FAULT_TRIGGERS_LEFT_OUT`: `internal_admin_alert` (its text can be anything) and the three
 service-report failures (each is about one customer's report). A customer-tied alert (`customerId`, `customer_id`,
 `threadId`, `scopeCustomerId`, top level or in the payload) is never rescued. `server/tests/admin-alert-routing.test.js`
@@ -1203,7 +1206,7 @@ Since 2026-12-24 (#10858) both are on the quiet list (`LIST_KEYS` in `admin-aler
 
 **Broken jobs and look-ups** (owner 2026-12-30, "yes, build the alerts that way"). Each night after the failing-jobs check,
 `server/services/broken-lookups-check.js` runs every free look-up of Ask Waves that needs no details, and runs a failure again a minute later. What
-failed twice is one engineering `broken` row for Claude (`ops-digest`, key `broken-lookups-check`, retired on a clean night) and one line in the
+failed twice (unless the 7 AM check already reported its key as refused) is one engineering `broken` row for Claude (`ops-digest`, key `broken-lookups-check`, retired on a clean night) and one line in the
 5:30 AM Morning Ops email until it is fixed. A new look-up goes on one of that file's lists; its test fails otherwise. The phone rings only when
 what broke touches customers, money or the schedule: `server/services/broken-work-alert.js`, hourly from 7:05 AM to 10:05 PM ET on the external
 heartbeat cron, reads failing jobs (two failures in a row, or a run that never ended) against its `RING_JOBS` and last night's look-ups against
@@ -1370,7 +1373,7 @@ is left out of `total` and `counts`; `unsortedTotal` counts it. The bar tool ret
 `raiseAdminAlert` (or the trigger registry).
 An older raw call may stamp `area`, `severity` and `who` in its metadata instead, with its title unchanged, because closers match
 on titles and keys (owner 2026-12-28: the quote bells, new leads by email or calculator, accepted-plan schedule reviews, first
-visits to bill by hand, stale visits, edited reviews). It stamps no `doneWhen` unless a rule really closes it.
+visits to bill by hand, edited reviews). It stamps no `doneWhen` unless a rule really closes it.
 
 An item with `derived: true` comes from an older raw `notifyAdmin` call that never stamped
 the eight parts (a dashboard standing condition is not one of these: it is `derived: false`).

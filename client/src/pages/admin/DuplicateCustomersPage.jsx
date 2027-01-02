@@ -20,7 +20,7 @@ function api(path, options = {}) {
 
 const TIER_TONE = { green: "accent", yellow: "neutral", red: "alert" };
 const TIER_LABEL = {
-  green: "Auto-mergeable",
+  green: "Clear match",
   yellow: "Needs review",
   red: "Likely two people",
 };
@@ -59,6 +59,9 @@ function fmtDate(value) {
   if (Number.isNaN(date.getTime())) return "—";
   return date.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
 }
+
+// "active_customer" reads "active customer".
+const stageWords = (stage) => String(stage || "").replace(/_/g, " ");
 
 function displayName(customer) {
   return [customer?.first_name, customer?.last_name].filter(Boolean).join(" ").trim() || "Unknown";
@@ -194,7 +197,7 @@ function CustomerLine({ customer, isWinner, showPhone = false, matched = null, p
           : [customer.address_line1, customer.city, customer.zip]).filter(Boolean).join(", ") || "No address on file"}
       </div>
       <div className="break-words text-ui-body text-ink-secondary">
-        {[customer.email, customer.pipeline_stage, `added ${fmtDate(customer.created_at)}`].filter(Boolean).join(" · ")}
+        {[customer.email, stageWords(customer.pipeline_stage), `added ${fmtDate(customer.created_at)}`].filter(Boolean).join(" · ")}
       </div>
     </div>
   );
@@ -317,11 +320,11 @@ export default function DuplicateCustomersPage() {
             </div>
           )}
 
-          <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
+          <div className="border-b border-hairline border-zinc-200 pb-3">
             <CustomerLine customer={group.winner} isWinner showPhone={reviewOnly} fullAddress={sameName} matched={keptMatched} phoneState={group.candidates[0]?.evidence?.phones?.winner} />
           </div>
 
-          <div className="grid gap-2">
+          <ul className="m-0 list-none divide-x-0 divide-y divide-solid divide-zinc-200 p-0">
             {group.candidates.map(({ customer, tier, reasons, evidence }) => {
               const { winner: keptHere, loser: matchedAddress } = evidence?.matched_address || {};
               const acting = actionKey.startsWith(`${customer.id}:`);
@@ -340,9 +343,9 @@ export default function DuplicateCustomersPage() {
                 ? (!!customer.address_line1 && evidence?.address_outcome !== "copied")
                 : reasons.some((r) => r.startsWith("address_"));
               return (
-                <div
+                <li
                   key={customer.id}
-                  className="flex flex-wrap items-start justify-between gap-3 rounded-sm border-hairline border-zinc-200 px-3 py-2"
+                  className="flex flex-wrap items-start justify-between gap-3 py-3 last:pb-0"
                 >
                   {/* basis-full takes the whole row below md, so the action
                       buttons WRAP underneath on phones instead of crushing
@@ -434,10 +437,10 @@ export default function DuplicateCustomersPage() {
                       Not a duplicate
                     </Button>
                   </div>
-                </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         </CardBody>
       </Card>
       );
@@ -459,7 +462,7 @@ export default function DuplicateCustomersPage() {
       {loading && !groups.length && (
         <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Loading duplicate groups…</div>
       )}
-      {!loading && !pendingCount && (
+      {[loading, pendingCount, readError, sameAddressError, sameNameError].some(Boolean) ? null : (
         <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">
           No duplicate customers pending review.
         </div>
@@ -496,11 +499,11 @@ export default function DuplicateCustomersPage() {
           {merges.length > 0 && (
           <Card>
             <CardBody>
-              <div className="grid gap-2">
+              <div className="divide-x-0 divide-y divide-solid divide-zinc-200">
                 {merges.map((merge) => (
                   <div
                     key={merge.journalId}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-sm border-hairline border-zinc-200 px-3 py-2"
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
                   >
                     <div className="min-w-0 basis-full flex-1 md:basis-auto">
                       <div className="flex flex-wrap items-center gap-2">

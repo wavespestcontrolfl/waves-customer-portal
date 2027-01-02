@@ -283,8 +283,11 @@ const REAL_ANSWERS_VERSION_FAMILY = 'house_voice_v12_real_answers';
 // 2027-01-01 owner ruling ("go ahead and fix all 5"): a reply answers the customer's latest text, not the visit status beside it; a question the
 // facts cannot fully answer, or a payment the customer says they made, goes to a person. Prompt text and one check only: 129o / 130o (here) and
 // 131o / 132o (B1); COMPANY_FACTS_CURRENT_PROMPT_NUMBER stays 125.
+// 2027-01-02 owner ruling ("Yes, fix them"): a moved-visit sentence is history and not a conflict, a text that keeps or asks for the day already
+// booked gets that day, "are you still coming?" is never answered with the status sentence alone, and a quote that never went out stays out of
+// "how do I get a quote?". Prompt text and one check only: 133o / 134o (here) and 135o / 136o (B1); COMPANY_FACTS_CURRENT_PROMPT_NUMBER stays 125.
 // sms-sealed-eval.versionSuffixTokens splits /^(\d+)/ off automatically.
-const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}129o`;
+const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}133o`;
 // NEXT OF SERIES (#6172, 2026-10-08): with GATE_SMS_OFFERS_SCHEDULER on, an unnamed
 // scheduling text from a customer whose upcoming visits are ONE recurring series gets
 // OPEN TIMES for the next one, where it used to get none. A behavior change, not a fact
@@ -294,7 +297,7 @@ const REAL_ANSWERS_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}129o`;
 // stamps REAL_ANSWERS_PROMPT_VERSION. The two differ ONLY by that rule, and the two
 // behaviors never pool in graduation, exam, pathology or judge evidence whichever way the
 // gate moves. A prompt or facts revision moves BOTH numbers.
-const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}130o`;
+const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}134o`;
 // PROMPT B1 (owner 2026-10-24 "go b1" / "yes all", GATE_SMS_PROMPT_B1): the drafter stops stalling (a missed visit and a covered pest
 // re-service text get real times to offer) and stops false promises (no claimed sends, no promised office actions, the follow-up
 // wording promises only a reply, no name greeting mid-thread), and the latest finished visit's customer-safe notes and findings
@@ -302,8 +305,8 @@ const NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}130o`;
 // cumulative fact key 'n' (the openings section is optional, like OPEN TIMES, so no new marker). 'house_voice_v12_real_answers120n'
 // is 32 chars, 39 with the six tags b c e l m v (+ separator), 40 with a patch letter — under PROMPT_VERSION_COLUMN_MAX (40), pinned by a test. The
 // effective version follows the gate (realAnswersBaseVersion), so B1 drafts never pool with the earlier cohorts.
-const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}131o`;
-const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}132o`;
+const B1_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}135o`;
+const B1_NEXT_OF_SERIES_PROMPT_VERSION = `${REAL_ANSWERS_VERSION_FAMILY}136o`;
 const SHADOW_STATUS = 'shadow';
 
 // ── DRAFT KINDS (owner 2026-11-25) ──
@@ -4822,8 +4825,9 @@ async function fetchVoiceProfileForDrafter({ dbi = db } = {}) {
 // The status lines are background: 16 of 20 wrong replies in the 2027-01-01 read gave one instead of an answer.
 const ANSWER_THE_TEXT_RULES = `- ANSWER THE TEXT, NOT THE SCHEDULE: first work out what the customer's latest text says or asks, and reply to that. Write a visit's status (on the way, on site, delayed, not marked done, moved, skipped, cancelled or missed, or an apology for it) ONLY when the latest text asks about, or depends on, that visit's timing or progress. Every other text gets no status sentence, even when a line in this section or LIVE STATUS shows one and even when that line says to apologize or offer times. A thanks, a sign-off, an apology, a comment or a pest question is not a question about the visit.
 - When the customer says something the record does not match (nobody is at the door, the tech already left, no one came), never repeat the record back: return ABSTAIN and add {"type":"escalate","note":"needs_person"}. Do the same when a status sentence is all you have and it does not answer the text.
+- "Are you still coming today?" or "when will you be here?" after the window has passed: answer with the visit's own arrival sentence, LIVE ETA or ROUTE STATUS when the facts carry one. With none of them, return ABSTAIN with {"type":"escalate","note":"needs_person"}: that the visit is still on our schedule is not an answer.
 - A bare yes, no or ok answers our own last text: read it against that text. When the reply it needs is not in the facts, return ABSTAIN; never fill it with an unrelated fact (a payment, a refund, a visit).
-- Two short replies are full answers, not gaps. When the customer keeps, accepts or confirms a visit that UPCOMING SERVICES lists, confirm that visit's day and window. When only the customer can say what they mean (which link, which visit, which home), ask that one question.
+- Two short replies are full answers, not gaps. When the customer keeps, accepts or confirms a visit that UPCOMING SERVICES lists ("leave it for Saturday", "ok, approved"), or asks for the day or time it is already booked for, confirm that visit's day and window. When only the customer can say what they mean (which link, which visit, which home), ask that one question.
 `;
 const PAYMENT_MONEY_EXTRA_RULES = `
 - Payment-method questions ("how do I pay", "can I Zelle you", "do you take a card") are answerable RIGHT NOW — name the methods in the Payment options line (card or bank account through their pay link), and for ANYTHING about Zelle copy the Zelle sentence from "Payment status sentences" word for word (narrow exception: ONLY for general card-fee questions or asking how to switch from a saved card to Zelle, copy the matching sentence from PAYMENT POLICY word for word even when Payment options restricts invoice-specific Zelle instructions); never write a Zelle contact, an amount, or a Zelle answer in your own words. Point them to portal.wavespestcontrol.com (or the pay link already in this thread when BILLING's Recent pay link line confirms a live pay link covering their open balance was delivered within 7 days); NEVER write that a teammate will text a pay link. When money is due, add {"type":"send_payment_link"} so staff handles the link — unless BILLING's Recent pay link line confirms a live pay link covering their open balance was already delivered in this thread, in which case omit {"type":"send_payment_link"}, EXCEPT still add {"type":"send_payment_link"} if the customer asks to send or resend the link, says they cannot find it, or says the link itself will not open.
@@ -5000,6 +5004,7 @@ function realAnswersAttentionBullets() {
     '- A reply that answers some of the QUESTIONS and is silent on another reads as a full answer and is wrong. When the facts cannot answer one of them, return ABSTAIN, add {"type":"escalate","note":"needs_person"} and name the unanswered question in missing_info. This comes before every rule that says to answer only the parts the facts answer: those rules are for a request a person must carry out (a cancellation, an account change), not for a question. Two cases are full answers: real OPEN TIMES, or the visit\'s own listed day and window, answer "when" and "can you come" even when the exact time asked is not open; and a covered pest report always gets its free re-service offer, with {"type":"escalate","note":"needs_person"} added for any question beside it that the facts cannot answer.',
     '- When part of the text is a request a person must carry out, still answer the questions the facts DO answer in the same reply. Never reply with only "we\'ll get back to you" when a fact answers part of it.',
     `- When two facts give DIFFERENT dates or times for what looks like the same visit, do not pick one and do not tell the customer our records disagree: state neither time and promise no check or reply (answer what the facts do cover, or return ABSTAIN), and add {"type":"escalate","note":"needs_person"}.`,
+    '- That is not a conflict when one of the two is a SCHEDULE CHANGES sentence. It is history: the old day it names is over, and the day and window UPCOMING SERVICES lists now is the one to give.',
 ].map((l) => `${l}\n`).join('');
 }
 
@@ -5504,7 +5509,12 @@ function missedRebookOffered({ factsBlock, offeredTimes }) {
     && !visitLoopItemLinesIn(factsBlock).some((line) => /^- WINDOW PASSED\b/.test(line))
     && parseOpenTimesDaysFromFactsBlock(factsBlock).length > 0;
 }
-function validateOpenLoopAnswer({ reply, factsBlock, intendedActions = null, offeredTimes = null }) {
+// "Are you still planning to visit today?" answered with "Sorry for the delay. Your visit is still on our schedule and is not marked done yet."
+// tells them nothing (owner 2027-01-02): with no more than that to say, a person answers.
+const STILL_COMING_RE = /\b(?:still|plan(?:ning|ned)?|going|gonna)\b[^.!?\n]{0,40}\b(?:com(?:e|ing)|visit(?:ing)?|stop(?:ping)?|today|here|mak(?:e|ing)\s+it)\b|\b(?:when|what\s+time|how\s+(?:long|far|soon)|eta)\b/i;
+const ONLY_STATUS_RE = /^(?:(?:(?:hi|hey|hello)\b[^.!?]*[.!,]\s*)?(?:(?:we(?:'re| are)\s+|i(?:'m| am)\s+)?(?:so\s+|very\s+)?sorry|(?:our|my)\s+apologies|we\s+apologi[sz]e)\b[^.!?]*[.!]\s*)?your\s[^.!?]*\bis\s+still\s+on\s+our\s+schedule\s+and\s+is\s+not\s+marked\s+done\s+yet[.!]?$/i;
+const statusIsNoAnswer = (reply, inboundMessage) => STILL_COMING_RE.test(String(inboundMessage || '')) && ONLY_STATUS_RE.test(reply.replace(/\u2019/g, "'"));
+function validateOpenLoopAnswer({ reply, factsBlock, intendedActions = null, offeredTimes = null, inboundMessage = null }) {
   const text = String(reply || '').trim();
   // an ABSTAIN (no text) asserts nothing and hands the text to a person
   if (!text || !factsListHandoff(factsBlock)) return { ok: true, violations: [] };
@@ -5513,6 +5523,7 @@ function validateOpenLoopAnswer({ reply, factsBlock, intendedActions = null, off
   const escalated = Array.isArray(intendedActions) && intendedActions.some((a) => a && a.type === 'escalate');
   const violations = [];
   if (!escalated) violations.push('WINDOW PASSED / MISSED VISIT is listed: add {"type":"escalate","note":"needs_person"} to intended_actions (a reply promises no follow-up; with nothing else to say, return ABSTAIN)');
+  if (statusIsNoAnswer(text, inboundMessage)) violations.push('the customer asks if or when we are coming, and the status sentence does not say: copy the arrival sentence, LIVE ETA or ROUTE STATUS fact when there is one, or return ABSTAIN with {"type":"escalate","note":"needs_person"}');
   // the office rebooks a miss: no customer-selectable times beside it (a frozen block may still carry OPEN TIMES)
   // (B1: a covered pest report beside the miss may still offer the free re-service page's own openings - those are not rebooking times)
   if (offeredBeyondReserviceOpenings(offeredTimes, factsBlock).length && factsListMissedVisit(factsBlock)) {
@@ -6805,7 +6816,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
       singlePassCheck.ok = false;
       singlePassCheck.violations.push(...singlePassLiveEta.violations);
     }
-    const singlePassOpenLoop = validateOpenLoopAnswer({ reply: parsed?.reply, factsBlock, intendedActions: parsed?.intended_actions, offeredTimes: parsed?.offered_times });
+    const singlePassOpenLoop = validateOpenLoopAnswer({ reply: parsed?.reply, factsBlock, intendedActions: parsed?.intended_actions, offeredTimes: parsed?.offered_times, inboundMessage });
     if (!singlePassOpenLoop.ok) {
       singlePassCheck.ok = false;
       singlePassCheck.violations.push(...singlePassOpenLoop.violations);
@@ -6853,7 +6864,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
     const complianceCheck = validateComplianceCopy({ reply: parsed.reply, factsBlock, inboundMessage: askedTexts, bankAt });
     const liveEtaCheck = validateLiveEtaMinutes({ reply: parsed.reply, factsBlock, liveEtaStopCount: countEnRouteEtaStops(context), techNames: techNamesFromContext(context) });
     // Payment status (owner ruling 2026-10-01): only a word-for-word copy of a rendered "Payment status sentences" line may state one.
-    const openLoopCheck = validateOpenLoopAnswer({ reply: parsed.reply, factsBlock, intendedActions: parsed.intended_actions, offeredTimes: parsed.offered_times });
+    const openLoopCheck = validateOpenLoopAnswer({ reply: parsed.reply, factsBlock, intendedActions: parsed.intended_actions, offeredTimes: parsed.offered_times, inboundMessage });
     const paymentStatusCheck = draftPaymentStatusCheck({ realAnswersApplied, parsed, factsBlock, inboundMessage, context });
     const b1Check = validateReplyPromises({ reply: parsed.reply, context, factsBlock, inboundMessage, inboundPhone, intendedActions: parsed.intended_actions });
     for (const check of [reserviceCheck, complianceCheck, liveEtaCheck, openLoopCheck, paymentStatusCheck, b1Check]) {
@@ -6866,6 +6877,7 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
     let verdict;
     if (!timesCheck.ok) {
       verdict = { supported: false, violations: timesCheck.violations };
+      logger.warn(`[sms-shadow] pass ${passes} stopped by a fixed rule: ${timesCheck.violations.map((v) => String(v).slice(0, 120)).join('; ')}`);
     } else {
       try {
         const vResp = await verifyDraftOnce(client, {
@@ -6891,7 +6903,6 @@ async function generateGroundedDraft({ client, context, inboundMessage, inboundP
     if (verdict.supported) { converged = true; break; }
 
     // Violations present. Out of revision budget → stop, not converged.
-    converged = false;
     if (attempt === MAX_REVISIONS) break;
 
     let revised;

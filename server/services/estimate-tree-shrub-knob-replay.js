@@ -1126,6 +1126,7 @@ function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
 function applySavedPriceLists(v1Input, services, storedEstimateData) {
   delete v1Input.legacyMosquitoPlanPrices;
   delete v1Input.legacySealSpotPrice;
+  delete v1Input.legacyBirdBoxPrices;
   delete v1Input.legacyBedBugPrices1228;
   for (const stamp of require('./pricing-engine/one-time-minimum').STAMPS) delete v1Input[stamp];
   Object.assign(v1Input, require('./estimate-floor-signal-replay').quotedOneTimeMinimums(storedEstimateData));

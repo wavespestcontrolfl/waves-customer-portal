@@ -58,7 +58,7 @@ export function seedAddOnRows(own, products, buildRow) {
 }
 
 // The sheet's rows with each spot spray the add-on allows marked `spotSpray`: it takes a plain amount, never square feet.
-export const withSpotSprays = (own, rows) => (own?.spotSprayIds?.length
+export const withSpotSprays = (own, rows) => (own?.plan || own?.spotSprayIds?.length
   ? rows.map((row) => (isSpotSpray(own, row) ? { ...row, spotSpray: true } : row)) : rows);
 
 // Is this row the add-on's own, so its total follows its area and rate (AreaAddOnAmounts)?

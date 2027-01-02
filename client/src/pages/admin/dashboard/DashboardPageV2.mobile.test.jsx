@@ -190,7 +190,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
       cleanup();
     }
     render(<MemoryRouter initialEntries={["/admin/dashboard?tab=nope"]}><DashboardPageV2 /></MemoryRouter>);
-    expect(await screen.findByText("Customers won")).toBeInTheDocument();
+    expect(await screen.findByText("per tech today")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Business" }));
     await waitFor(() => expect(document.getElementById("today")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));

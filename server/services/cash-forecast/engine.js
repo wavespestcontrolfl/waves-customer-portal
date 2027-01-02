@@ -150,13 +150,14 @@ function collectionCurve(samples, { minCohort = MIN_COHORT } = {}) {
   return { curve, cohort: valued.length };
 }
 
-// The day money paid on day eventDay + t lands in the bank. Memoized per run: thousands of pairs.
+// The day money paid on day eventDay + t lands in the bank. Worked out once for each day it is paid on:
+// thousands of pairs fall on a few hundred days.
 function lander() {
-  const memo = new Map();
+  const landsOn = new Map();
   return (day, t) => {
-    const key = `${day}|${t}`;
-    if (!memo.has(key)) memo.set(key, addBusinessDays(addDays(day, t), SETTLE_BUSINESS_DAYS));
-    return memo.get(key);
+    const paid = dayDiff('1970-01-01', day) + t;
+    if (!landsOn.has(paid)) landsOn.set(paid, addBusinessDays(addDays(day, t), SETTLE_BUSINESS_DAYS));
+    return landsOn.get(paid);
   };
 }
 

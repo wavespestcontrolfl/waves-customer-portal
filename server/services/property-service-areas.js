@@ -181,6 +181,14 @@ function validateAreaChanges(input) {
 
 // The property a visit is for: the visit's own link, else the address or sole-property evidence (lawn-assessment-history scopeForAssessment).
 // null = it cannot be resolved. The ONE resolver: the area flow below, and the lawn places (lawn-trouble-areas.js propertyOf), use it.
+/** The same answer as the property itself, in one read of the customer's: for a caller that needs more than its id. */
+async function resolveVisitProperty(visit, knex) {
+  const history = require('./lawn-assessment-history');
+  const rows = await knex('customer_properties').where({ customer_id: visit.customer_id }).select('*');
+  const scope = await history.scopeForAssessment(history.visitEvidence(visit.customer_id, visit), knex, rows);
+  return rows.find((property) => property.id === scope.propertyId) || null;
+}
+
 async function resolveVisitPropertyId(visit, knex) {
   const history = require('./lawn-assessment-history');
   const scope = await history.scopeForAssessment(history.visitEvidence(visit.customer_id, visit), knex);
@@ -350,7 +358,7 @@ async function snapshotVisitArea(input, service, req, knex = db, { treatmentEvid
     propertyAreaSqft: sqft, measurementSource: source, reviewedAt };
 }
 
-module.exports = { resolveVisitPropertyId, AREA_KEYS, AREA_SOURCES, propertyServiceAreasEnabled, areaNumber, areaVersion, reviewedAreas,
+module.exports = { resolveVisitProperty, resolveVisitPropertyId, AREA_KEYS, AREA_SOURCES, propertyServiceAreasEnabled, areaNumber, areaVersion, reviewedAreas,
   savedEstimateSizing, savedPalmSizes, saveTreeShrubSizes, readFertilizerMap, saveFertilizerMap,
   validateAreaChanges, lookupSuggestions, loadAreaProperty, readAreaMeasurements, saveAreaMeasurements, snapshotVisitArea,
   hasAreaMeasurementsColumn, sameCustomerAddress,

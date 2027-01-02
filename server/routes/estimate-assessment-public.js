@@ -184,13 +184,14 @@ async function bookingSetup(customer, lead, leadId = null) {
   const location = await bookingLocationFor(customer);
   const areaHold = { blocked: { state: 'ok', lead, availability: null, needs_address: false, selfServeNotice: true, service_area_unavailable: true } };
   if (!location) return areaHold;
+  const booking = require('./booking');
+  booking._internals.readRainOutlook(); // not awaited: the list joins it, so the forecast and the county check run together
   // The inspection page's own service-area check at that pin and the stored address (the box, the county, the
   // excluded localities; Codex #6877 P2): out of the area, the estimate cannot book online (gone); a check that
   // cannot answer holds the times like a missing pin.
   const areaFailure = await inspection().serviceAreaFailure(location, customer);
   if (areaFailure?.failure === 'out_of_area') return { blocked: { state: 'gone' } };
   if (areaFailure) return areaHold;
-  const booking = require('./booking');
   const config = await booking._internals.loadBookingConfig();
   const range = inspection().bookingRange(config);
   const catalog = await inspection().loadAssessmentCatalog();

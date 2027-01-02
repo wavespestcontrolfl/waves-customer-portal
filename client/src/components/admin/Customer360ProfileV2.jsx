@@ -1205,7 +1205,7 @@ function ElectronicAuthorizationContractV2({
           </div>
         ) : (
           <div className="mb-4 text-14 text-ink-secondary">
-            No contract records created yet.
+            No contracts
           </div>
         )}
         {auditContractId && (
@@ -1213,7 +1213,7 @@ function ElectronicAuthorizationContractV2({
             <div className="flex items-start justify-between gap-3 mb-3">
               <div>
                 <SectionTitle>
-                  Delivery Audit
+                  Delivery audit
                 </SectionTitle>
                 <div className="text-14 text-ink-secondary">
                   {auditContract?.title || "Contract"} · {auditLoading ? "Loading events" : `${auditEvents.length} event${auditEvents.length === 1 ? "" : "s"}`}
@@ -1268,7 +1268,7 @@ function ElectronicAuthorizationContractV2({
               ))}
               {!auditLoading && auditEvents.length === 0 && (
                 <div className="px-3 py-4 text-14 text-ink-secondary">
-                  No audit events recorded for this contract.
+                  No events
                 </div>
               )}
               {auditLoading && (
@@ -1319,7 +1319,7 @@ function ElectronicAuthorizationContractV2({
                 },
                 {
                   key: "link",
-                  label: activeContract ? "New Link" : "Create Link",
+                  label: activeContract ? "New link" : "Create link",
                   onClick: activeContract
                   ? () => regenerateLink(activeContract)
                     : createContract,
@@ -1435,7 +1435,7 @@ function ElectronicAuthorizationContractV2({
           </div>{" "}
           <div className="rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3">
             {" "}
-            <div className="text-14 text-ink-secondary mb-2">Signing Link</div>
+            <div className="text-14 text-ink-secondary mb-2">Signing link</div>
             {answer.card ? null : <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
             {activeContract && (
               <div className="mt-2 text-14 text-ink-secondary">
@@ -1465,7 +1465,7 @@ function ElectronicAuthorizationContractV2({
             disabled={!canCreateDocument || documentTemplatesLoading}
           >
             <Link2 size={13} className="mr-1" />
-            {creatingDocument ? "Creating..." : "Create Link"}
+            {creatingDocument ? "Creating..." : "Create link"}
           </Button>
         </div>
         <div className="c360-contract-grid grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-3 p-4">
@@ -1527,12 +1527,11 @@ function ElectronicAuthorizationContractV2({
             </label>
             <label className="block sm:col-span-2">
               <div className="text-14 text-ink-secondary mb-1">
-                Property address (optional)
+                Property address, if different
               </div>
               <Input
                 value={documentPropertyAddress}
                 onChange={(e) => setDocumentPropertyAddress(e.target.value)}
-                placeholder="Overrides the customer's primary address on the document"
                 className="w-full"
               />
             </label>
@@ -1875,7 +1874,7 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
               <div className="flex items-center gap-2 text-ink-primary font-medium mb-1">
                 {" "}
                 <FileText size={14} strokeWidth={1.75} />{" "}
-                <span>Project Completion</span>{" "}
+                <span>Project completion</span>{" "}
               </div>{" "}
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-ink-secondary">
                 {" "}
@@ -2029,7 +2028,7 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
               <div className="flex items-center gap-2 text-ink-primary font-medium mb-1">
                 {" "}
                 <Droplets size={14} strokeWidth={1.75} />{" "}
-                <span>Tank Cleanout Audit</span>{" "}
+                <span>Tank cleanout audit</span>{" "}
               </div>{" "}
               <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-ink-secondary">
                 {" "}
@@ -2118,7 +2117,7 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
             !s.areas_treated &&
             !isProjectCompletion &&
             !hasWaveGuardAudit && (
-              <div className="text-ink-secondary">No additional details</div>
+              <div className="text-ink-secondary">No notes or products</div>
             )}
         </div>
       )}
@@ -2429,7 +2428,7 @@ function PropertyZonesPanel({ customerId }) {
     <div {...swipeHold(dirtyRef.current.size)} className="mb-4 pb-3 border-b border-hairline border-zinc-200">
       <div className="flex items-center justify-between gap-2">
         <SectionTitle className="mb-0">
-          Satellite Coverage Zones
+          Satellite coverage zones
         </SectionTitle>
         {open
           ? <Button variant="ghost" onClick={() => setOpen(false)}>Hide</Button>
@@ -2753,7 +2752,7 @@ function TermiteStationsPanel({ customerId }) {
   return (
     <div {...swipeHold(dirtyCount)} className="mb-4 pb-3 border-b border-hairline border-zinc-200">
       <div className="flex items-center justify-between gap-2">
-        <SectionTitle className="mb-0">Bait Stations</SectionTitle>
+        <SectionTitle className="mb-0">Bait stations</SectionTitle>
         {open
           ? <Button variant="ghost" onClick={() => setOpen(false)}>Hide</Button>
           : <Button onClick={() => setOpen(true)}>Mark stations</Button>}
@@ -2910,7 +2909,7 @@ function BillingLanePanelV2({ customerId, billingMode, billingLane, canEdit, onS
           >
             {BILLING_LANE_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
-                {o.value ? o.label : `${inferred} (not set)`}
+                {o.value ? o.label : `Not set: ${inferred.toLowerCase()}`}
               </option>
             ))}
           </Select>{" "}
@@ -3362,11 +3361,10 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
                 : "No payment booked. This does not count as revenue."}
             </div>
             <label className="block mb-2">
-              <span className="text-14 text-ink-secondary block mb-1">Note (optional)</span>
+              <span className="text-14 text-ink-secondary block mb-1">Note</span>
               <Input
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="e.g. Q3 quarterly prepay collected by check"
                 className="w-full"
               />
             </label>
@@ -3483,7 +3481,14 @@ export function estimateSuggestionMatchesService(suggestion, serviceType, covera
 
 // Both prepay paths use the service library for label selection only; prices
 // and coverage still come from their existing, independently guarded handlers.
+// The services a technician books, in the shape of the office's list, without what they cost us.
+async function bookedServices() {
+  const { groups } = await adminFetch("/admin/schedule/services-dropdown");
+  return groups.flatMap(({ items }) => items).filter((item) => item.id && !item.retiredForSale).map((item) => ({ name: item.name, service_key: item.serviceKey }));
+}
+
 function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, customerId = null }) {
+  const office = useIsStaffAdmin();
   const listId = useId();
   const [catalog, setCatalog] = useState([]);
   const [catalogError, setCatalogError] = useState(false);
@@ -3499,11 +3504,11 @@ function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, cust
     // same filter the booking pickers read, so every choice here saves.
     const params = new URLSearchParams({ sellable: "true" });
     if (customerId) params.set("sellable_customer_id", String(customerId));
-    adminFetch(`/admin/services/dropdown?${params}`)
+    (office ? adminFetch(`/admin/services/dropdown?${params}`) : bookedServices())
       .then((rows) => { if (!cancelled) setCatalog(rows); })
       .catch(() => { if (!cancelled) setCatalogError(true); });
     return () => { cancelled = true; };
-  }, [customerId]);
+  }, [customerId, office]);
 
   // Locally derived options (history, prior plans, old terms) can still name
   // the retired plan for a customer who no longer holds it; the sellable
@@ -3545,6 +3550,20 @@ function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, cust
     </label>
   </>;
 }
+
+// A refusal sits under a long form.
+const scrollToIt = (node) => node?.scrollIntoView?.({ block: "nearest" });
+
+// A technician records what they were handed.
+const prepayMethods = (office) => [
+  ["card_present", "In-person card"],
+  ["cash", "Cash"],
+  ["check", "Check"],
+  ["zelle", "Zelle"],
+  ["venmo", "Venmo"],
+  ["paypal", "PayPal"],
+  ["other", "Other"],
+].filter(([value]) => office || ["cash", "check"].includes(value));
 
 export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], estimateSuggestion = null, onClose, onSaved }) {
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -3604,7 +3623,8 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
   const [serviceType, setServiceType] = useState(defaultServiceType);
   const [coverageCadence, setCoverageCadence] = useState(defaultCoverageCadence);
   const [visitCount, setVisitCount] = useState(defaultVisitCount);
-  const [method, setMethod] = useState("card_present");
+  const methodOptions = prepayMethods(useIsStaffAdmin());
+  const [method, setMethod] = useState(methodOptions[0][0]);
   const [termStart, setTermStart] = useState(initialStart);
   const [termEnd, setTermEnd] = useState(addMonthsInput(initialStart, 12));
   const [reference, setReference] = useState("");
@@ -3796,16 +3816,6 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
     }
   };
 
-  const methodOptions = [
-    ["card_present", "In-person card"],
-    ["cash", "Cash"],
-    ["check", "Check"],
-    ["zelle", "Zelle"],
-    ["venmo", "Venmo"],
-    ["paypal", "PayPal"],
-    ["other", "Other"],
-  ];
-
   // Commercial invoices add county sales tax on top of the entered amount
   // (residential is tax-free by operator policy), and the server records the
   // taxed invoice total as the paid amount. So this field is the PRE-TAX service
@@ -3951,7 +3961,7 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
             />
           </label>
         {error && (
-            <div role="alert" className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
+            <div role="alert" ref={scrollToIt} className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
             {error}
           </div>
         )}
@@ -4020,13 +4030,36 @@ function prepayFirstVisit(chosen, visits, { serviceType, coverageCadence, visitC
   const visit = wanted && (visits || []).find((row) => {
     const date = dateInputValue(row.scheduled_date);
     const label = String(row.service_type || "");
-    if (row.is_callback || row.annual_prepay_term_id || /re-?service/i.test(label)) return false;
+    if ([row.is_callback, row.annual_prepay_term_id, row.prepay_skips].some(Boolean) || /re-?service/i.test(label)) return false;
     if (/palm/i.test(label) && !row.is_recurring) return false;
     return annualPrepaySuggestionLabelKey(label) === wanted && date >= termStart && date <= termEnd && lastVisit(date) <= termEnd;
   });
   if (!visit) return { date: "", time: "", hint };
   const hour = /^(\d{2}:00)(?::00)?$/.exec(String(visit.window_start || ""));
   return { date: dateInputValue(visit.scheduled_date), time: hour ? hour[1] : "", hint: "From the visit already on the schedule." };
+}
+
+// A technician's year is billed first, then goes out as every invoice of theirs does (`sendNext`). The office's is already sent.
+async function sendPrepayInvoice({ sendNext, ...result }) {
+  if (!sendNext) return result;
+  try {
+    return { ...result, delivery: await adminFetch(`/admin/invoices/${result.invoice.id}/send`, { method: "POST", body: JSON.stringify({ firstDelivery: true }) }) };
+  } catch (err) {
+    // Only an answer from us that it was refused says nothing went out.
+    return { ...result, delivery: { ok: false, code: err.status >= 400 && err.status < 500 ? err.body?.code : "OUTCOME_UNCERTAIN", error: err.message } };
+  }
+}
+
+// What the page says when the year's invoice was made and its send was not plainly a success, or nothing. Only a clear refusal says
+// to send it again: one that went out, or may have, would reach the customer twice.
+function prepaySendProblem(delivery) {
+  if (delivery?.ok !== false) return "";
+  const legs = [delivery, delivery.sms, delivery.email].filter(Boolean);
+  const reason = legs.map(({ error }) => error).find(Boolean) || "no reason given";
+  const outcome = legs.map(({ code, deliveryOutcome }) => `${code} ${deliveryOutcome}`).join(" ");
+  if (/RECORD_FAILED/.test(outcome)) return `Invoice created. ${reason}`;
+  if (/uncertain/i.test(outcome)) return `Invoice created, but it may already have gone out (${reason}). Check it in Invoices before sending it again.`;
+  return `Invoice created, but delivery failed: ${reason}. Open Invoices to resend.`;
 }
 
 export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], upcomingScheduled, onClose, onSaved }) {
@@ -4261,7 +4294,7 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
       if (Array.isArray(result?.warnings) && result.warnings.length) {
         await confirm(result.warnings.join("\n\n"), { title: "Schedule warning", confirmLabel: "OK", cancelLabel: null });
       }
-      await onSaved?.(result);
+      await onSaved?.(await sendPrepayInvoice(result));
     } catch (err) {
       setError(err.message || "Annual prepay invoice failed");
       setSaving(false);
@@ -4373,7 +4406,7 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
             />
           </label>
           <label className="block">
-            <div className="text-14 text-ink-secondary mb-1">First visit (optional)</div>
+            <div className="text-14 text-ink-secondary mb-1">First visit</div>
             <Input
               type="date"
               value={firstVisitDate}
@@ -4415,7 +4448,7 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
             />
           </label>
         {error && (
-            <div role="alert" className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
+            <div role="alert" ref={scrollToIt} className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
             {error}
           </div>
         )}
@@ -5133,7 +5166,7 @@ function CustomerProfileOverview({
       {accountProperties.length > 0 && (
         <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
           {" "}
-          <SectionTitle>Other Properties For This Customer</SectionTitle>{" "}
+          <SectionTitle>Other properties for this customer</SectionTitle>{" "}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {accountProperties.map((p) => {
               const addr = [
@@ -5363,7 +5396,7 @@ function SavedCards({ cards, onRemove }) {
 }
 
 // The office's tab without the office's controls (owner 2026-12-23). Only who handles billing may refund, or open an invoice.
-function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPayment, cards, estimates, canOpenEstimates }) {
+function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPayment, cards, estimates, canOpenEstimates, prepay }) {
   const mayBill = useCanHandleBilling();
   return (
     <div className="c360-billing-content">
@@ -5375,6 +5408,7 @@ function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPay
       <SavedCards cards={cards} />
       <AdminAutopayPanelV2 customerId={c.id} />
       <AccountCreditPanelV2 customerId={c.id} />
+      {mayBill && prepay}
       {estimates?.length > 0 && <Customer360Estimates estimates={estimates} hrefFor={canOpenEstimates ? technicianHref : null} />}
       <BillingFacts c={c} showLane />
     </div>
@@ -5403,9 +5437,11 @@ function CustomerProfileBilling({
   reloadCustomer,
 }) {
   const plans = (displayedAnnualPrepayTerm || data.prepaidPlans?.length > 0) && billingSummary;
+  const prepay = <AnnualPrepayPanelV2 activeTerm={displayedAnnualPrepayTerm} onOpen={() => setAnnualPrepayOpen(true)} onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)} />;
   if (!isAdmin) {
     return (
       <TechnicianBilling
+        prepay={prepay}
         c={c}
         balance={<CustomerBalance owed={balanceOwed} overdue={overdueBalance} />}
         plans={plans || (c.servicePausedAt && billingSummary)}
@@ -5457,12 +5493,7 @@ function CustomerProfileBilling({
         canEdit={isAdmin}
         onChanged={onRefresh}
       />{" "}
-      <AnnualPrepayPanelV2
-        customer={c}
-        activeTerm={displayedAnnualPrepayTerm}
-        onOpen={() => setAnnualPrepayOpen(true)}
-        onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
-      />
+      {prepay}
       {data.estimates?.length > 0 && <Customer360Estimates estimates={data.estimates} />}
       <BillingFacts c={c} />
       {isAdmin && (
@@ -5487,7 +5518,7 @@ function CustomerProfileServices({
   return (
     <details className="c360-service-records c360-fold" open={expanded}>
       <summary>Service records, reports & photos<ChevronDown size={16} aria-hidden="true" /></summary>{" "}
-      <SectionTitle>Service History ({services.length})</SectionTitle>
+      <SectionTitle>Service history ({services.length})</SectionTitle>
       {services.length === 0 ? (
         <div className="text-14 text-ink-secondary">No service records</div>
       ) : (
@@ -5509,7 +5540,7 @@ function CustomerProfileServices({
         <div className="mt-6">
           {" "}
           <SectionTitle>
-            Scheduled Services ({upcomingScheduled.length})
+            Scheduled services ({upcomingScheduled.length})
           </SectionTitle>
           {upcomingScheduled.map((s, i) => (
             <div
@@ -5540,7 +5571,7 @@ function CustomerProfileServices({
       {photos.length > 0 && (
         <div className="mt-6">
           {" "}
-          <SectionTitle>Service Photos ({photos.length})</SectionTitle>{" "}
+          <SectionTitle>Service photos ({photos.length})</SectionTitle>{" "}
           <div className="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-2">
             {photos.map((p, i) => (
               <div
@@ -5610,15 +5641,15 @@ const ACCESS_PREFS_TIMER_BRAND_OPTIONS = accessPrefsTimerOptions(CONTROLLER_BRAN
 const ACCESS_PREFS_TIMER_MODEL_OPTIONS = accessPrefsTimerOptions(CONTROLLER_MODELS);
 const ACCESS_PREFS_TIMER_APP_OPTIONS = accessPrefsTimerOptions(CONTROLLER_APP_ANSWERS);
 const ACCESS_PREFS_HOA_ROWS = [
-  ["HOA Name", "hoa_name"],
-  ["HOA Company", "hoa_company"],
-  ["HOA Phone", "hoa_phone"],
-  ["HOA Email", "hoa_email"],
-  ["Lawn Height Rule", "hoa_lawn_height"],
-  ["Inspection Period", "hoa_inspection_period"],
+  ["HOA name", "hoa_name"],
+  ["HOA company", "hoa_company"],
+  ["HOA phone", "hoa_phone"],
+  ["HOA email", "hoa_email"],
+  ["Lawn height rule", "hoa_lawn_height"],
+  ["Inspection period", "hoa_inspection_period"],
   ["Restrictions", "hoa_restrictions"],
-  ["Signage Rules", "hoa_signage_rules"],
-  ["Timing Restrictions", "hoa_timing_restrictions"],
+  ["Signage rules", "hoa_signage_rules"],
+  ["Timing restrictions", "hoa_timing_restrictions"],
 ];
 
 // Legacy rows can hold full day names ("Monday") or retired sprinkler types
@@ -5734,12 +5765,12 @@ function accessPrefsSavePayload(draft, keys) {
 // limited to that day — the tech app shows them on the visit itself.
 const ACCESS_PREFS_SENSITIVE_ROWS = [
   ["Yard gate", "property_gate_code"],
-  ["Neighborhood Gate", "neighborhood_gate_code"],
-  ["Garage Code", "garage_code"],
-  ["Lockbox Code", "lockbox_code"],
-  ["Side Gate", "side_gate_access"],
-  ["Parking Notes", "parking_notes"],
-  ["Access Notes", "access_notes"],
+  ["Neighborhood gate", "neighborhood_gate_code"],
+  ["Garage code", "garage_code"],
+  ["Lockbox code", "lockbox_code"],
+  ["Side gate", "side_gate_access"],
+  ["Parking notes", "parking_notes"],
+  ["Access notes", "access_notes"],
 ];
 
 function accessPrefsOptionLabel(options, value) {
@@ -5840,7 +5871,7 @@ function AccessPrefsPillToggle({ options, value, onChange, disabled }) {
 
 // A single control sits inside a <label>. A pill group uses fieldset/legend
 // instead: a label wrapping several buttons forwards a click on its text to
-// the first button, which would toggle Monday from the "Watering Days" title.
+// the first button, which would toggle Monday from the "Watering days" title.
 function AccessPrefsField({ label, error, group, children }) {
   const Wrapper = group ? "fieldset" : "label";
   const Title = group ? "legend" : "div";
@@ -5977,7 +6008,7 @@ function AccessPrefsSodReadBlock({ p, sodInfo }) {
   return (
     <>
       <AccessPrefsSubheading>New sod</AccessPrefsSubheading>
-      <AccessPrefRow label="Sod Laid On" value={fmtDateOnly(p.sod_laid_on)} />
+      <AccessPrefRow label="Sod laid on" value={fmtDateOnly(p.sod_laid_on)} />
       <AccessPrefRow label="Covers" value={covers} />
       <AccessPrefsSodLines sodInfo={sodInfo} />
       <AccessPrefsLastPreEmergent info={sodInfo?.lastPreEmergent} />
@@ -5991,46 +6022,46 @@ function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hi
     <div>
       {" "}
       <div className="mb-2 flex items-center justify-between gap-3"><SectionTitle className="!mb-0">Access</SectionTitle>
-      <Button onClick={onEdit} aria-label="Edit Access &amp; Preferences">Edit</Button></div>
+      <Button onClick={onEdit} aria-label="Edit access &amp; preferences">Edit</Button></div>
       {isAdmin
         ? ACCESS_PREFS_SENSITIVE_ROWS.map(([label, key]) => <AccessPrefRow key={key} label={label} value={p[key]} />)
         : <p className="text-14 text-ink-secondary">Gate and garage codes show on the visit card on service day.</p>}
 
-      <AccessPrefRow label="Pet Count" value={p.pet_count ?? null} />
+      <AccessPrefRow label="Pet count" value={p.pet_count ?? null} />
       <AccessPrefRow label="Pets" value={p.pet_details} />
-      <AccessPrefRow label="Pets Secured Plan" value={p.pets_secured_plan} />
+      <AccessPrefRow label="Pets secured plan" value={p.pets_secured_plan} />
       {accessPrefsFormatPetsStructured(p.pets_structured).map((line, i) => (
         <AccessPrefRow
           key={`pet-${i}`}
-          label={i === 0 ? "Pets on File" : ""}
+          label={i === 0 ? "Pets on file" : ""}
           value={line}
         />
       ))}
 
       <AccessPrefGroup title="Scheduling" rows={[
-        ["Preferred Day", accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_DAY_OPTIONS, p.preferred_day)],
-        ["Preferred Time", accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_TIME_OPTIONS, preferredHalfDay(p.preferred_time))],
-        ["Contact Preference", accessPrefsOptionLabel(ACCESS_PREFS_CONTACT_OPTIONS, p.contact_preference)],
-        ["Blackout Dates", dates(p.blackout_start, p.blackout_end)],
+        ["Preferred day", accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_DAY_OPTIONS, p.preferred_day)],
+        ["Preferred time", accessPrefsOptionLabel(ACCESS_PREFS_PREFERRED_TIME_OPTIONS, preferredHalfDay(p.preferred_time))],
+        ["Contact preference", accessPrefsOptionLabel(ACCESS_PREFS_CONTACT_OPTIONS, p.contact_preference)],
+        ["Blackout dates", dates(p.blackout_start, p.blackout_end)],
         ["Away Watch", awayWatchEnabled && p.away_watch_from && p.away_watch_until && dates(p.away_watch_from, p.away_watch_until)],
       ]} />
 
-      <AccessPrefGroup title="Lawn & Irrigation" rows={[
-        ["Irrigation System Type", [].concat(p.irrigation_system_type ?? [])],
-        ["Inches / Week", p.irrigation_inches_per_week],
-        ["Run Minutes / Zone", p.irrigation_run_minutes],
-        ["Watering Days", p.watering_days],
-        ["Controller Location", p.irrigation_controller_location],
-        ["Timer Brand", CONTROLLER_BRANDS[p.irrigation_controller_brand], true],
-        ["Timer Model", p.irrigation_controller_brand === "hunter" && CONTROLLER_MODELS[p.irrigation_controller_model]],
-        ["Runs From Phone App", controllerAsksAboutApp(p.irrigation_controller_brand, p.irrigation_controller_model) && CONTROLLER_APP_ANSWERS[p.irrigation_controller_app]],
+      <AccessPrefGroup title="Lawn & irrigation" rows={[
+        ["Irrigation system type", [].concat(p.irrigation_system_type ?? [])],
+        ["Inches / week", p.irrigation_inches_per_week],
+        ["Run minutes / zone", p.irrigation_run_minutes],
+        ["Watering days", p.watering_days],
+        ["Controller location", p.irrigation_controller_location],
+        ["Timer brand", CONTROLLER_BRANDS[p.irrigation_controller_brand], true],
+        ["Timer model", p.irrigation_controller_brand === "hunter" && CONTROLLER_MODELS[p.irrigation_controller_model]],
+        ["Runs from phone app", controllerAsksAboutApp(p.irrigation_controller_brand, p.irrigation_controller_model) && CONTROLLER_APP_ANSWERS[p.irrigation_controller_app]],
         ["Zones", p.irrigation_zones],
-        ["Rain Sensor", p.rain_sensor && "Yes"],
-        ["Irrigation Notes", p.irrigation_schedule_notes],
-        ["Irrigation Issues", p.irrigation_issues],
-        ["Mowing Days", p.mowing_days],
-        ["Mowing Time", accessPrefsOptionLabel(ACCESS_PREFS_MOWING_TIME_OPTIONS, p.mowing_time_of_day)],
-        ["Mowing Notes", p.mowing_notes],
+        ["Rain sensor", p.rain_sensor && "Yes"],
+        ["Irrigation notes", p.irrigation_schedule_notes],
+        ["Irrigation issues", p.irrigation_issues],
+        ["Mowing days", p.mowing_days],
+        ["Mowing time", accessPrefsOptionLabel(ACCESS_PREFS_MOWING_TIME_OPTIONS, p.mowing_time_of_day)],
+        ["Mowing notes", p.mowing_notes],
       ]} />
 
       {!hideNewSod && <AccessPrefsSodReadBlock p={p} sodInfo={sodInfo} />}
@@ -6042,7 +6073,7 @@ function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hi
         value={p.chemical_sensitivities ? "Yes" : "No"}
       />
       {p.chemical_sensitivities && (
-        <AccessPrefRow label="Sensitivity Details" value={p.chemical_sensitivity_details} />
+        <AccessPrefRow label="Sensitivity details" value={p.chemical_sensitivity_details} />
       )}
       <AccessPrefRow label="Instructions" value={p.special_instructions} />
     </div>
@@ -6184,12 +6215,12 @@ function AccessPrefsTimer({ d, set, setDraft, fieldErrors }) {
       : { ...prev, irrigationControllerModel: model, irrigationControllerApp: "" }));
   return (
     <>
-      <AccessPrefsSelect {...f} set={setBrand} label="Timer Brand" field="irrigationControllerBrand" options={ACCESS_PREFS_TIMER_BRAND_OPTIONS} />
+      <AccessPrefsSelect {...f} set={setBrand} label="Timer brand" field="irrigationControllerBrand" options={ACCESS_PREFS_TIMER_BRAND_OPTIONS} />
       {d.irrigationControllerBrand === "hunter" && (
-        <AccessPrefsSelect {...f} set={setModel} label="Timer Model" field="irrigationControllerModel" options={ACCESS_PREFS_TIMER_MODEL_OPTIONS} />
+        <AccessPrefsSelect {...f} set={setModel} label="Timer model" field="irrigationControllerModel" options={ACCESS_PREFS_TIMER_MODEL_OPTIONS} />
       )}
       {controllerAsksAboutApp(d.irrigationControllerBrand, d.irrigationControllerModel) && (
-        <AccessPrefsSelect {...f} label="Runs From Phone App" field="irrigationControllerApp" options={ACCESS_PREFS_TIMER_APP_OPTIONS} />
+        <AccessPrefsSelect {...f} label="Runs from phone app" field="irrigationControllerApp" options={ACCESS_PREFS_TIMER_APP_OPTIONS} />
       )}
     </>
   );
@@ -6200,13 +6231,13 @@ function AccessPrefsCodes(f) {
   return (
     <>
       <AccessPrefsSubheading>Access</AccessPrefsSubheading>
-      <AccessPrefsTextInput {...f} label="Property/Yard Gate" field="propertyGateCode" maxLength={100} />
-      <AccessPrefsTextInput {...f} label="Neighborhood Gate" field="neighborhoodGateCode" maxLength={100} />
-      <AccessPrefsTextInput {...f} label="Garage Code" field="garageCode" maxLength={100} />
-      <AccessPrefsTextInput {...f} label="Lockbox Code" field="lockboxCode" maxLength={100} />
-      <AccessPrefsTextInput {...f} label="Side Gate" field="sideGateAccess" maxLength={200} />
-      <AccessPrefsTextInput {...f} multiline label="Parking Notes" field="parkingNotes" />
-      <AccessPrefsTextInput {...f} multiline label="Access Notes" field="accessNotes" />
+      <AccessPrefsTextInput {...f} label="Property/yard gate" field="propertyGateCode" maxLength={100} />
+      <AccessPrefsTextInput {...f} label="Neighborhood gate" field="neighborhoodGateCode" maxLength={100} />
+      <AccessPrefsTextInput {...f} label="Garage code" field="garageCode" maxLength={100} />
+      <AccessPrefsTextInput {...f} label="Lockbox code" field="lockboxCode" maxLength={100} />
+      <AccessPrefsTextInput {...f} label="Side gate" field="sideGateAccess" maxLength={200} />
+      <AccessPrefsTextInput {...f} multiline label="Parking notes" field="parkingNotes" />
+      <AccessPrefsTextInput {...f} multiline label="Access notes" field="accessNotes" />
     </>
   );
 }
@@ -6232,17 +6263,17 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
           This customer's pet list comes from their portal and is what the technician sees; pet count and details are locked while it exists.
         </div>
       )}
-      <AccessPrefsTextInput {...f} label="Pet Count" field="petCount" type="number" min="0" max="20" disabled={hasStructuredPets} />
-      <AccessPrefsTextInput {...f} multiline label="Pet Details" field="petDetails" disabled={hasStructuredPets} />
-      <AccessPrefsTextInput {...f} multiline label="Pets Secured Plan" field="petsSecuredPlan" />
+      <AccessPrefsTextInput {...f} label="Pet count" field="petCount" type="number" min="0" max="20" disabled={hasStructuredPets} />
+      <AccessPrefsTextInput {...f} multiline label="Pet details" field="petDetails" disabled={hasStructuredPets} />
+      <AccessPrefsTextInput {...f} multiline label="Pets secured plan" field="petsSecuredPlan" />
 
       <AccessPrefsSubheading>Scheduling</AccessPrefsSubheading>
-      <AccessPrefsSelect {...f} label="Preferred Day" field="preferredDay" options={ACCESS_PREFS_PREFERRED_DAY_OPTIONS} />
-      <AccessPrefsSelect {...f} label="Preferred Time" field="preferredTime" options={ACCESS_PREFS_PREFERRED_TIME_OPTIONS} />
-      <AccessPrefsSelect {...f} label="Contact Preference" field="contactPreference" options={ACCESS_PREFS_CONTACT_OPTIONS} />
+      <AccessPrefsSelect {...f} label="Preferred day" field="preferredDay" options={ACCESS_PREFS_PREFERRED_DAY_OPTIONS} />
+      <AccessPrefsSelect {...f} label="Preferred time" field="preferredTime" options={ACCESS_PREFS_PREFERRED_TIME_OPTIONS} />
+      <AccessPrefsSelect {...f} label="Contact preference" field="contactPreference" options={ACCESS_PREFS_CONTACT_OPTIONS} />
       {isAdmin && (<div className="grid grid-cols-2 gap-2">
-        <AccessPrefsTextInput {...f} label="Blackout Start" field="blackoutStart" type="date" />
-        <AccessPrefsTextInput {...f} label="Blackout End" field="blackoutEnd" type="date" />
+        <AccessPrefsTextInput {...f} label="Blackout start" field="blackoutStart" type="date" />
+        <AccessPrefsTextInput {...f} label="Blackout end" field="blackoutEnd" type="date" />
       </div>)}
       {awayWatchEnabled && (
         <>
@@ -6256,22 +6287,22 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
         </>
       )}
 
-      <AccessPrefsSubheading>Lawn &amp; Irrigation</AccessPrefsSubheading>
-      <AccessPrefsPills {...f} label="Irrigation System Type" field="irrigationSystemType" options={ACCESS_PREFS_IRRIGATION_TYPE_OPTIONS} />
+      <AccessPrefsSubheading>Lawn &amp; irrigation</AccessPrefsSubheading>
+      <AccessPrefsPills {...f} label="Irrigation system type" field="irrigationSystemType" options={ACCESS_PREFS_IRRIGATION_TYPE_OPTIONS} />
       <div className="grid grid-cols-2 gap-2">
-        <AccessPrefsTextInput {...f} label="Inches / Week" field="irrigationInchesPerWeek" type="number" inputMode="decimal" min="0" max="5" step="0.01" />
-        <AccessPrefsTextInput {...f} label="Run Minutes / Zone" field="irrigationRunMinutes" type="number" inputMode="numeric" min="1" max="240" step="1" />
+        <AccessPrefsTextInput {...f} label="Inches / week" field="irrigationInchesPerWeek" type="number" inputMode="decimal" min="0" max="5" step="0.01" />
+        <AccessPrefsTextInput {...f} label="Run minutes / zone" field="irrigationRunMinutes" type="number" inputMode="numeric" min="1" max="240" step="1" />
       </div>
-      <AccessPrefsPills {...f} label="Watering Days" field="wateringDays" options={DAY_KEYS} />
-      <AccessPrefsTextInput {...f} label="Controller Location" field="irrigationControllerLocation" maxLength={200} />
+      <AccessPrefsPills {...f} label="Watering days" field="wateringDays" options={DAY_KEYS} />
+      <AccessPrefsTextInput {...f} label="Controller location" field="irrigationControllerLocation" maxLength={200} />
       <AccessPrefsTimer {...f} setDraft={setDraft} />
       <AccessPrefsTextInput {...f} label="Zones" field="irrigationZones" type="number" min="0" max="100" />
-      <AccessPrefsSwitchRow label="Rain Sensor" checked={d.rainSensor} onChange={set("rainSensor")} />
-      <AccessPrefsTextInput {...f} multiline label="Irrigation Notes" field="irrigationScheduleNotes" />
-      <AccessPrefsTextInput {...f} multiline label="Irrigation Issues" field="irrigationIssues" />
-      <AccessPrefsPills {...f} label="Mowing Days" field="mowingDays" options={DAY_KEYS} />
-      <AccessPrefsSelect {...f} label="Mowing Time" field="mowingTimeOfDay" options={ACCESS_PREFS_MOWING_TIME_OPTIONS} />
-      <AccessPrefsTextInput {...f} multiline label="Mowing Notes" field="mowingNotes" />
+      <AccessPrefsSwitchRow label="Rain sensor" checked={d.rainSensor} onChange={set("rainSensor")} />
+      <AccessPrefsTextInput {...f} multiline label="Irrigation notes" field="irrigationScheduleNotes" />
+      <AccessPrefsTextInput {...f} multiline label="Irrigation issues" field="irrigationIssues" />
+      <AccessPrefsPills {...f} label="Mowing days" field="mowingDays" options={DAY_KEYS} />
+      <AccessPrefsSelect {...f} label="Mowing time" field="mowingTimeOfDay" options={ACCESS_PREFS_MOWING_TIME_OPTIONS} />
+      <AccessPrefsTextInput {...f} multiline label="Mowing notes" field="mowingNotes" />
 
       {!hideNewSod && (
         <AccessPrefsNewSod {...f} setDraft={setDraft} sodInfo={sodInfo} hasSavedSod={hasSavedSod} sodUnchanged={sodUnchanged} />
@@ -6279,20 +6310,20 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
 
       <AccessPrefsSubheading>HOA</AccessPrefsSubheading>
       <div className="grid grid-cols-2 gap-2">
-        <AccessPrefsTextInput {...f} label="HOA Name" field="hoaName" maxLength={150} />
-        <AccessPrefsTextInput {...f} label="HOA Company" field="hoaCompany" maxLength={200} />
-        <AccessPrefsTextInput {...f} label="HOA Phone" field="hoaPhone" maxLength={30} />
-        <AccessPrefsTextInput {...f} label="HOA Email" field="hoaEmail" type="email" maxLength={100} />
-        <AccessPrefsTextInput {...f} label="Lawn Height Rule" field="hoaLawnHeight" maxLength={100} />
-        <AccessPrefsTextInput {...f} label="Inspection Period" field="hoaInspectionPeriod" maxLength={100} />
+        <AccessPrefsTextInput {...f} label="HOA name" field="hoaName" maxLength={150} />
+        <AccessPrefsTextInput {...f} label="HOA company" field="hoaCompany" maxLength={200} />
+        <AccessPrefsTextInput {...f} label="HOA phone" field="hoaPhone" maxLength={30} />
+        <AccessPrefsTextInput {...f} label="HOA email" field="hoaEmail" type="email" maxLength={100} />
+        <AccessPrefsTextInput {...f} label="Lawn height rule" field="hoaLawnHeight" maxLength={100} />
+        <AccessPrefsTextInput {...f} label="Inspection period" field="hoaInspectionPeriod" maxLength={100} />
       </div>
       <AccessPrefsTextInput {...f} multiline label="Restrictions" field="hoaRestrictions" />
-      <AccessPrefsTextInput {...f} multiline label="Signage Rules" field="hoaSignageRules" />
-      <AccessPrefsTextInput {...f} multiline label="Timing Restrictions" field="hoaTimingRestrictions" />
+      <AccessPrefsTextInput {...f} multiline label="Signage rules" field="hoaSignageRules" />
+      <AccessPrefsTextInput {...f} multiline label="Timing restrictions" field="hoaTimingRestrictions" />
 
-      <AccessPrefsSubheading>Health &amp; Safety</AccessPrefsSubheading>
-      <AccessPrefsSwitchRow label="Chemical Sensitivities" checked={d.chemicalSensitivities} onChange={set("chemicalSensitivities")} />
-      <AccessPrefsField label="Sensitivity Details" error={fieldErrors.chemicalSensitivityDetails}>
+      <AccessPrefsSubheading>Health &amp; safety</AccessPrefsSubheading>
+      <AccessPrefsSwitchRow label="Chemical sensitivities" checked={d.chemicalSensitivities} onChange={set("chemicalSensitivities")} />
+      <AccessPrefsField label="Sensitivity details" error={fieldErrors.chemicalSensitivityDetails}>
         <Textarea
           rows={2}
           className="w-full"
@@ -6300,7 +6331,7 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
           onChange={(e) => setSensitivityDetails(e.target.value)}
         />
       </AccessPrefsField>
-      {isAdmin && <AccessPrefsTextInput {...f} multiline label="Special Instructions" field="specialInstructions" />}
+      {isAdmin && <AccessPrefsTextInput {...f} multiline label="Special instructions" field="specialInstructions" />}
     </div>
   );
 }
@@ -6941,7 +6972,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
       {homeSelectorBar}
       {" "}
       <div className="flex items-center justify-between mb-2">
-        <SectionTitle className="mb-0">Access &amp; Preferences</SectionTitle>
+        <SectionTitle className="mb-0">Access &amp; preferences</SectionTitle>
       </div>
       {/* Locked while a save is in flight: edits typed then would miss the
           submitted snapshot and be dropped when the editor closes. */}
@@ -6995,10 +7026,10 @@ function CustomerProfileProperty({
   const sqft = (value) => value && `${parseInt(value).toLocaleString()} sq ft`;
   const propertyFacts = [
     ["Type", c.property?.type],
-    ["Lawn Type", c.property?.lawnType],
+    ["Lawn type", c.property?.lawnType],
     ["Lawn size", sqft(c.property?.sqft)],
     ["Lot size", sqft(c.property?.lotSqft)],
-    ["Palm Count", c.property?.palmCount],
+    ["Palm count", c.property?.palmCount],
     ["Pool", prefs.has_pool && "Yes"],
     ["Irrigation", prefs.has_irrigation && "Yes"],
   ].filter(([, value]) => value);
@@ -7006,7 +7037,7 @@ function CustomerProfileProperty({
     <div className="c360-details-content">
       <div className="c360-property-grid grid grid-cols-2 gap-5">
         <div>
-          {propertyFacts.length > 0 && <SectionTitle>Property Details</SectionTitle>}
+          {propertyFacts.length > 0 && <SectionTitle>Property details</SectionTitle>}
           {propertyFacts.map(([label, val]) => (
             <div key={label} className="flex justify-between py-1 text-14 border-b border-hairline border-zinc-200">
               <span className="text-ink-secondary">{label}</span>
@@ -7066,7 +7097,7 @@ function CustomerProfileCompliance({
     <div>
       {showLawnData && (
         <>
-          <SectionTitle>Nutrient Ledger YTD</SectionTitle>{" "}
+          <SectionTitle>Nutrient ledger YTD</SectionTitle>{" "}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
             {" "}
             <Card>
@@ -7164,7 +7195,7 @@ function CustomerProfileCompliance({
           )}
         </>
       )}
-      <SectionTitle>Application History ({compliance.length})</SectionTitle>
+      <SectionTitle>Application history ({compliance.length})</SectionTitle>
       {compliance.length > 0 ? (
         <Table className="mb-6">
 
@@ -7790,9 +7821,9 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
           </div>
           {[
             { key: "displayName", label: "Payer name *", type: "text" },
-            { key: "companyName", label: "Company (optional)", type: "text" },
+            { key: "companyName", label: "Company", type: "text" },
             { key: "apEmail", label: "Invoice email (AP)", type: "email" },
-            { key: "apPhone", label: "Phone (optional)", type: "tel" },
+            { key: "apPhone", label: "Phone", type: "tel" },
           ].map((field) => (
             <div key={field.key}>
               <label
@@ -8092,7 +8123,7 @@ function CustomerRecipientDetails({
   const Row = isAdmin ? SwitchRow : FieldSwitchRow;
   return (
     <div>
-      <SectionTitle>Contacts &amp; Recipients</SectionTitle>
+      <SectionTitle>Contacts &amp; recipients</SectionTitle>
         {isAdmin ? <CustomerPayerEditor c={c} isAdmin={isAdmin} payer={payer} /> : <CustomerPayerName name={c.payerName} />}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mb-3">
           {[
@@ -9263,9 +9294,7 @@ function useCustomerProfileNavigation({
     setAnnualPrepayOpen(false);
     setAnnualPrepayInvoiceOpen(false);
     requestTabChange("billing");
-    const delivery = result?.delivery;
-    const reason = delivery?.error || delivery?.sms?.error || delivery?.email?.error || "no reason given";
-    await refreshAfterSave(delivery?.ok === false ? `Invoice created, but delivery failed: ${reason}. Open Invoices to resend.` : "");
+    await refreshAfterSave(prepaySendProblem(result?.delivery));
   };
   useEffect(() => {
     setAnnualPrepayOpen(false);

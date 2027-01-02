@@ -37,7 +37,8 @@ const {
   usageOncePerPackage,
 } = require('./product-costing');
 const { SERVICE_MAP, MOSQUITO_PLAN_LISTS, keyFromName } = require('./estimate-pricing-audit');
-const { isLaterPackageVisit } = require('./protocol-package-stage');
+const { isLaterPackageVisit, packageSeriesOf } = require('./protocol-package-stage');
+const { mapInTurns } = require('../utils/yield-to-loop');
 
 const DEFAULT_FULL_BAND_PCT = 15;
 const DEFAULT_ZERO_BAND_PCT = 40;
@@ -399,14 +400,14 @@ function resolveUsageRowsForVisit(visit, usageByLabel) {
   return [];
 }
 
-async function isPackageFollowupVisit(visit, conn) {
+async function isPackageFollowupVisit(visit, conn, series = null) {
   if (visit.followup_source_service_id) return true;
   if (!visit.scheduled_service_id || visit.recurring_ongoing !== false) return false;
   return isLaterPackageVisit(conn, {
     id: visit.scheduled_service_id,
     recurring_parent_id: visit.recurring_parent_id,
     recurring_ongoing: visit.recurring_ongoing,
-  });
+  }, { series });
 }
 
 function accumulateExpectedProduct(byProduct, distinctVisits, visitKey, row, visitUsage, usageUnit) {
@@ -476,21 +477,21 @@ async function readUsageRows(conn) {
 }
 
 /** The usage rows one visit should have used, and the area they are sized by. A later visit of a package skips its once-per-package products. */
-async function usageOfVisit(visit, usageByLabel, conn) {
+async function usageOfVisit(visit, usageByLabel, conn, series = null) {
   const mappings = resolveUsageRowsForVisit(visit, usageByLabel);
-  const isFollowup = mappings.some((row) => usageOncePerPackage(row)) && await isPackageFollowupVisit(visit, conn);
+  const isFollowup = mappings.some((row) => usageOncePerPackage(row)) && await isPackageFollowupVisit(visit, conn, series);
   return { rows: mappings.filter((row) => !(isFollowup && usageOncePerPackage(row))), areaSqFt: areaForVisit(visit, resolveServiceKey(visit)) };
 }
 
 const BOOKED = '(SELECT id, id AS scheduled_service_id, customer_id, service_type, scheduled_date AS service_date FROM scheduled_services)';
 
-/** The same for finished visits by service record, or for `booked` ones by visit: `[{ id, service_date, rows, areaSqFt }]` (planned-costs.js). */
-async function usageOfRecords(conn, ids, { booked = false } = {}) {
+/** The same for finished visits by service record, or for `booked` ones by visit: `[{ id, service_date, rows, areaSqFt }]` (planned-costs.js). `usage`: the stored amounts, where the caller has read them. */
+async function usageOfRecords(conn, ids, { booked = false, usage = null } = {}) {
   const visits = (await conn.raw(`SELECT cr.id, cr.service_date, ${VISIT_COLUMNS} FROM ${booked ? BOOKED : 'service_records'} cr ${VISIT_JOINS} WHERE cr.id = ANY(?::uuid[])`, [ids])).rows;
-  const usageByLabel = indexUsageRows(await readUsageRows(conn));
-  const used = [];
-  for (const visit of visits) used.push({ id: visit.id, service_date: visit.service_date, ...await usageOfVisit(visit, usageByLabel, conn) });
-  return used;
+  const usageByLabel = indexUsageRows(usage || await readUsageRows(conn));
+  const inPackage = (visit) => visit.scheduled_service_id && visit.recurring_ongoing === false && resolveUsageRowsForVisit(visit, usageByLabel).some(usageOncePerPackage);
+  const series = await packageSeriesOf(conn, (await mapInTurns(visits, (visit) => inPackage(visit) && visit)).filter(Boolean));
+  return mapInTurns(visits, async (visit) => ({ id: visit.id, service_date: visit.service_date, ...await usageOfVisit(visit, usageByLabel, conn, series) }));
 }
 
 /**

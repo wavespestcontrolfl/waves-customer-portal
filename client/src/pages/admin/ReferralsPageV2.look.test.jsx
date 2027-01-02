@@ -78,7 +78,8 @@ describe('Referrals: the queue rows', () => {
   it('an empty queue keeps its title and writes no "none" line', async () => {
     routes['GET /admin/referrals/queue'] = () => json(200, { referrals: [] });
     open('queue');
-    expect(await screen.findByText('Referral queue (0)')).toBeInTheDocument();
+    expect(await screen.findByText('Referral queue')).toBeInTheDocument();
+    expect(page()).not.toHaveTextContent('(0)');
     expect(page()).not.toHaveTextContent(/No pending|No referrals/);
   });
 
@@ -87,7 +88,7 @@ describe('Referrals: the queue rows', () => {
     open('queue');
     expect(await screen.findByText('Could not load the referral queue.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-    expect(screen.queryByText(/Referral queue \(/)).toBeNull();
+    expect(screen.queryByText(/^Referral queue/)).toBeNull();
   });
 });
 

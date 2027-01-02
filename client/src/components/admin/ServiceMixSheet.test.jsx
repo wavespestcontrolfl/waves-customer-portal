@@ -80,7 +80,7 @@ describe("a pest re-service where the customer mentioned spiders", () => {
   const amounts = (name) => section(name).getAllByText(/^Add /).map((one) => one.textContent);
   const slideTo = (name, at) => fireEvent.change(section(name).getByRole("slider"), { target: { value: String(at) } });
   const tank = (name, size) => fireEvent.click(section(name).getByRole("button", { name: `${size} gal` }));
-  const NAMES = ["Onslaught FastCap", "Demand CS", /Crosscheck/i];
+  const NAMES = ["Onslaught FastCap", "Cyzmic CS", /Crosscheck/i];
   beforeEach(() => localStorage.clear());
 
   it("each product is its own section, and only Crosscheck brings the surfactant", () => {
@@ -108,13 +108,13 @@ describe("a pest re-service where the customer mentioned spiders", () => {
   it("changing the tank keeps that tank's strength for the finish, leaves the others alone, and opens there again", () => {
     show("pest", 7, "visit-1");
     const kept = (product) => visitGallonRate("visit-1", idOf(product))?.amount;
-    expect(kept("Demand CS")).toBe(0.4);
-    tank("Demand CS", 4);
-    expect(kept("Demand CS")).toBe(0.2675);
+    expect(kept("Cyzmic CS")).toBe(0.4);
+    tank("Cyzmic CS", 4);
+    expect(kept("Cyzmic CS")).toBe(0.2675);
     expect(kept("LESCO Crosscheck Plus")).toBe(0.5);
     cleanup();
     show("pest", 7, "visit-1");
-    expect(amounts("Demand CS")).toEqual(["Add 1.07 fl oz"]);
+    expect(amounts("Cyzmic CS")).toEqual(["Add 1.07 fl oz"]);
   });
 
   it("the product details, the Ask context and the protocol table give the tank's own amounts too", () => {
@@ -129,9 +129,9 @@ describe("a pest re-service where the customer mentioned ants", () => {
   const ROOM = { high: 0, low: 1, count: 1, eligible: true, eligibleHigh: true };
   const plan = protocols.pest.visits.find(({ visit }) => visit === 8);
   const showAnts = ({ text = "Ants in the kitchen", taurusYearly = ROOM, visitId = null } = {}) => {
-    // The server cuts High from the Taurus row where the year has no room for it (pest-tank-sizing.js).
-    const cut = ({ tankSteps: _steps, highNote: _note, ...row }) => ({ ...row, perGallon: { amount: 0.4, unit: "fl oz" } });
-    const mixRates = plan.mixRates.map((row) => ({ ...(row.product === "Taurus SC" && !taurusYearly?.eligibleHigh ? cut(row) : row), productId: idOf(row.product) }));
+    // As the visit card sends it once Navigator is in stock (server pest-tank-sizing.js).
+    const named = plan.mixRates.map((row) => (row.product === "Taurus SC" ? { ...row, product: "Navigator SC" } : row));
+    const mixRates = named.map((row) => ({ ...row, productId: idOf(row.product) }));
     const products = [...new Set(mixRates.map(({ product }) => product))].map((name) => ({ id: idOf(name), name, verdict: "ok" }));
     render(<VisitRatesContext.Provider value={visitId}><ServiceMixSheet colors={{}} card={{ serviceLine: "pest", products, pestSizing: { taurusYearly }, notes: { customerRequest: { text } }, protocol: { procedure: { mixRates, forPest: "ants" }, addons: [] } }} /></VisitRatesContext.Provider>);
   };
@@ -140,14 +140,13 @@ describe("a pest re-service where the customer mentioned ants", () => {
   const slide = (name, at) => fireEvent.change(side(name).getByRole("slider"), { target: { value: String(at) } });
   beforeEach(() => localStorage.clear());
 
-  it("outside is Taurus in the 4 gal at the two label rates, and Low is where it opens", () => {
+  it("outside is Navigator in the 4 gal at our one strength, with no slider", () => {
     showAnts();
     expect(screen.getByText(/They mentioned ants\./)).toBeInTheDocument();
-    expect(amount("Outside")).toBe("Add 1.6 fl oz");
-    expect(side("Outside").getByText(/1,280 linear ft/)).toBeInTheDocument();
-    slide("Outside", 1);
     expect(amount("Outside")).toBe("Add 3.2 fl oz");
-    expect(side("Outside").getByRole("alert")).toBeInTheDocument();
+    expect(side("Outside").getByText("Navigator")).toBeInTheDocument();
+    expect(side("Outside").getByText(/1,280 linear ft/)).toBeInTheDocument();
+    expect(side("Outside").queryByRole("slider")).toBeNull();
   });
 
   it("inside is 10 g for house ants with no slider, and 10, 15 or 20 g for carpenter ants", () => {
@@ -169,11 +168,9 @@ describe("a pest re-service where the customer mentioned ants", () => {
     expect(kept()).toBe(10);
   });
 
-  it("a home with no room for High is offered Low only; with no room at all, or no count, no amount", () => {
+  it("no outside amount where the year has no room for it, room for a weaker mix included, or the count was not read", () => {
     showAnts({ taurusYearly: { high: 1, low: 1, count: 2, eligible: true, eligibleHigh: false } });
-    expect(amount("Outside")).toBe("Add 1.6 fl oz");
-    expect(side("Outside").queryByRole("slider")).toBeNull();
-    expect(side("Outside").getByText("Low only: this home has had 2 Taurus treatments this year.")).toBeInTheDocument();
+    expect(side("Outside").queryByText(/^Add /)).toBeNull();
     cleanup();
     showAnts({ taurusYearly: { high: 2, low: 0, count: 2, eligible: false, eligibleHigh: false } });
     expect(side("Outside").queryByText(/^Add /)).toBeNull();

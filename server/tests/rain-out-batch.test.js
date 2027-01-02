@@ -4248,3 +4248,79 @@ describe('linked jobs in the rain mover (owner 2026-12-30: linked jobs are one v
     expect((await placesOf(options)).pest).toBe('12-01 13:00-14:00');
   });
 });
+
+describe('one text for linked jobs the rain mover moved (owner 2026-12-30: one text naming both)', () => {
+  const GATES = ['GATE_LINKED_VISITS_TOGETHER', 'GATE_LINKED_JOBS_ONE_INVOICE'];
+  const before = GATES.map((gate) => process.env[gate]);
+  beforeEach(() => GATES.forEach((gate) => { process.env[gate] = 'true'; }));
+  afterAll(() => GATES.forEach((gate, i) => { if (before[i] === undefined) delete process.env[gate]; else process.env[gate] = before[i]; }));
+
+  const DAY = '2026-12-02';
+  const run = async ({ now = MID_MORNING_ET, lawnStart = '09', linked = ['pest', 'lawn'], sent = { sent: true }, conn = makeFakeConn(), reschedule = async () => ({ ok: true }), labelOf = async () => 'Pest Control and Lawn Care', ...rest } = {}) => {
+    const at = { pest: '08', lawn: lawnStart };
+    const target = (id) => ({ date: DAY, window: { start: `${at[id]}:00`, end: `${String(Number(at[id]) + 1).padStart(2, '0')}:00` } });
+    const sendMovedSms = jest.fn(async ({ renderOnly, job }) => (renderOnly ? { sent: false, rendered: true, body: `Moved: ${job.service_type}`, renderedKey: 'rain_out_moved_v4', templateKey: 'rain_out_moved_v4' } : sent));
+    const syncReminder = jest.fn(async () => true);
+    const args = {
+      date: '2026-12-01', block: 'morning', batchKey: 'rain-1', now, conn,
+      moves: [{ serviceId: 'pest', target: target('pest') }, { serviceId: 'lawn', target: target('lawn') }],
+      deps: {
+        rebooker: { reschedule: jest.fn(reschedule), rescheduleSeries: jest.fn() },
+        rainOut: { sendMovedSms, MOVABLE_STATUSES: RainOut.MOVABLE_STATUSES },
+        loadDayStops: async () => [
+          makeStop({ id: 'pest', service_type: 'Pest Control', is_recurring: false }),
+          makeStop({ id: 'lawn', service_type: 'Lawn Care', is_recurring: false, window_start: '09:00:00', window_end: '10:00:00' }),
+        ],
+        loadGroupMembers: async () => [], loadReminderOffIds: async () => new Set(), syncRescheduleReminder: syncReminder,
+        captureReminderGuards: async () => [], rearmReminderWindows: async () => {}, labelOf,
+        openLinkedJobs: async () => linked.map((id) => ({ id, scheduled_date: DAY, window_start: `${at[id]}:00:00` })),
+      },
+      ...rest,
+    };
+    const result = await RainOutBatch.commitBatchRainOut(args);
+    return { result, conn, sendMovedSms, args, texts: sendMovedSms.mock.calls.map(([a]) => a).filter((a) => !a.renderOnly).map((a) => a.job.service_type) };
+  };
+  const heldRows = (conn) => conn._smsInserts.map((row) => ({ ...row, meta: JSON.parse(row.metadata) }));
+
+  test('sent now: one text, both reported as told, counted once', async () => {
+    const { result, texts, sendMovedSms, conn, args } = await run();
+    expect(texts).toEqual(['Pest Control and Lawn Care']);
+    expect(sendMovedSms.mock.calls[0][0]).toMatchObject({ serviceId: 'pest', chosen: { date: DAY, window: { start: '08:00' } } });
+    expect(result).toMatchObject({ movedCount: 2, sentSmsCount: 1 });
+    expect(result.results).toEqual([expect.objectContaining({ id: 'pest', smsSent: true }), expect.objectContaining({ id: 'lawn', smsSent: true, toldWith: 'pest' })]);
+    for (const id of ['pest', 'lawn']) expect(JSON.parse(conn._settings.get(RainOutBatch.stopClaimKey('rain-1', id)))).toMatchObject({ state: 'done', smsSent: true });
+    sendMovedSms.mockClear();
+    await RainOutBatch.commitBatchRainOut(args);
+    expect(sendMovedSms).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['not linked where they landed', { linked: ['pest'] }],
+    ['two hours or more apart', { lawnStart: '10' }],
+    ['no name for them', { labelOf: async () => { throw new Error('down'); } }],
+  ])('%s: each job its own text', async (_name, options) => {
+    const { texts, result } = await run(options);
+    expect(texts).toEqual(['Pest Control', 'Lawn Care']);
+    expect(result.sentSmsCount).toBe(2);
+  });
+
+  test('only one could move: its own text, about that one', async () => {
+    const { texts } = await run({ reschedule: async (id) => { if (id === 'lawn') throw Object.assign(new Error('Slot taken'), { code: 'SLOT_TAKEN', statusCode: 409 }); return { ok: true }; } });
+    expect(texts).toEqual(['Pest Control']);
+  });
+
+  test('switch off: each job its own text', async () => {
+    process.env.GATE_LINKED_VISITS_TOGETHER = 'false';
+    expect((await run()).texts).toEqual(['Pest Control', 'Lawn Care']);
+  });
+
+  test('held until 7:30: the first names both and keeps its own words beside them; the other waits for it', async () => {
+    const { conn, result } = await run({ now: EARLY_MORNING_ET });
+    const [pest, lawn] = heldRows(conn);
+    expect(pest).toMatchObject({ message_body: 'Moved: Pest Control and Lawn Care', meta: { message_body: 'Moved: Pest Control and Lawn Care', alone_body: 'Moved: Pest Control' } });
+    expect(lawn).toMatchObject({ message_body: 'Moved: Lawn Care', meta: { told_with_key: pest.meta.notificationEventKey } });
+    expect(lawn.scheduled_for.getTime()).toBeGreaterThan(pest.scheduled_for.getTime());
+    expect(pest.meta.told_members.map((m) => `${m.id} ${m.date} ${m.start}`)).toEqual([`pest ${DAY} 08:00`, `lawn ${DAY} 09:00`]);
+    expect(result.deferredSmsCount).toBe(1);
+  });
+});

@@ -201,6 +201,16 @@ describe('TimeTrackingPage team account actions', () => {
     expect(screen.getByText('No one found')).toBeInTheDocument();
   });
 
+  it('a tab shows its count only above zero', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => apiResponse({
+      technicians: [{ id: '1', name: 'River Tech', role: 'technician', active: true, employment_status: 'active' }],
+    })));
+    render(<TeamTab showToast={vi.fn()} />);
+    await screen.findByText('River Tech');
+    const tabs = within(screen.getByRole('group', { name: 'Staff view' })).getAllByRole('button');
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['All 1', 'Attention', 'Hiring', 'Inactive']);
+  });
+
   it('a phone calls, an email opens Gmail, and tapping either leaves the row closed', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => apiResponse({
       technicians: [{ id: '1', name: 'River Tech', role: 'technician', active: true, phone: '+19415550112', email: 'river@example.com' }],

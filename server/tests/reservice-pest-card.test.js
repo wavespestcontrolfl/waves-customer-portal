@@ -19,14 +19,14 @@ describe('a pest re-service gets the card of the pest it was booked for', () => 
     expect(products).not.toContain('LESCO Crosscheck Plus');
   });
 
-  test('spiders get Onslaught FastCap, Demand CS or Crosscheck', () => {
-    expect(cardOf(reservice({ customer_request: 'Worried about spiders on the lanai' }))).toEqual({ card: 'reservice_spiders', products: ['Onslaught FastCap', 'Demand CS', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant'] });
+  test('spiders get Onslaught FastCap, Cyzmic CS or Crosscheck', () => {
+    expect(cardOf(reservice({ customer_request: 'Worried about spiders on the lanai' }))).toEqual({ card: 'reservice_spiders', products: ['Onslaught FastCap', 'Cyzmic CS', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant'] });
   });
 
-  test('ants get Antapex inside and Taurus SC outside, from a picker chip too', () => {
+  test('ants get Antapex inside and Navigator SC outside, from a picker chip too', () => {
     const { card, products } = cardOf(reservice({ customer_request_pests: ['ants'] }));
     expect(card).toBe('reservice_ants');
-    expect(products).toEqual(['Atticus Antapex WSG', 'Atticus Antapex WSG', 'Taurus SC', 'LESCO Crosscheck Plus', 'LESCO Crosscheck Plus']);
+    expect(products).toEqual(['Atticus Antapex WSG', 'Atticus Antapex WSG', 'Navigator SC', 'LESCO Crosscheck Plus', 'LESCO Crosscheck Plus']);
     expect(cardOf(reservice({ customer_request_pests: '["ants"]' })).card).toBe('reservice_ants');
   });
 
@@ -85,7 +85,7 @@ describe('what the truck and the buy list plan for it', () => {
 
   test('a spider re-service plans Onslaught, not the house mix', () => {
     const row = (id, name, epa) => ({ id, name, epa_reg_number: epa, active: true, inventory_unit: 'fl_oz', inventory_on_hand: 16, aliases: [] });
-    const catalog = [row('onslaught', 'Onslaught Fastcap', '1021-2574'), row('crosscheck', 'LESCO Crosscheck Plus', '10404-120'), row('taurus', 'Taurus SC', '53883-279')];
+    const catalog = [row('onslaught', 'Onslaught Fastcap', '1021-2574'), row('crosscheck', 'LESCO Crosscheck Plus', '10404-120'), row('navigator', 'Navigator SC', '93182-23')];
     const facts = { serviceType: 'Pest Control Re-Service', serviceKey: KEY, serviceCategory: 'pest_control', scheduledDate: '2026-12-24', addons: [] };
     const idsOf = (cardKey) => plannedVisitUse({ ...facts, cardKey }, { catalog, protocols }).items.map((item) => item.productId);
     expect(idsOf(cardKeyFor(reservice({ notes: 'spiders' }), KEY))).toEqual(['onslaught']);
@@ -97,7 +97,7 @@ describe('what the truck and the buy list plan for it', () => {
     // Any one of the three is enough: with no Onslaught on the truck, the next one on hand is planned.
     catalog[0].inventory_on_hand = 0;
     expect(idsOf(cardKeyFor(reservice({ notes: 'spiders' }), KEY))).toEqual(['crosscheck']);
-    catalog.push(row('demand', 'Demand CS', '100-1066'));
-    expect(idsOf(cardKeyFor(reservice({ notes: 'spiders' }), KEY))).toEqual(['demand']);
+    catalog.push(row('cyzmic', 'Cyzmic CS', '53883-389'));
+    expect(idsOf(cardKeyFor(reservice({ notes: 'spiders' }), KEY))).toEqual(['cyzmic']);
   });
 });

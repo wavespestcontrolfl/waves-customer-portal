@@ -328,7 +328,6 @@ function authHeaders() {
 }
 
 const WARN_WORDS = 'text-14 text-alert-fg';
-const ALERT_BOX = 'rounded-[14px] border border-solid border-red-200 bg-alert-bg px-3 py-2 text-14 text-alert-fg';
 
 // Whole hours from 6 AM to 10 PM. A picked hour outside them stays listed, so the field always shows what is booked.
 function startChoices(current) {
@@ -861,7 +860,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
 
   return (
     <UiSurface density="comfortable">
-      <Dialog open className="admin-shell-v2 staff-visit-move" onClose={closeIfIdle} layer={110} aria-label="Quick Move Appointment">
+      <Dialog open className="admin-shell-v2 staff-visit-move" onClose={closeIfIdle} layer={110} aria-label="Quick Move">
         <DialogHeader onClose={closeIfIdle} closeDisabled={busy}><DialogTitle>Quick Move</DialogTitle></DialogHeader>
         <DialogBody className="space-y-4">
           <MoveHeading service={service} options={options} />
@@ -930,12 +929,12 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
           )}
 
           {routeLoadError && (
-            <div role="alert" className={ALERT_BOX}>
+            <div role="alert" className={WARN_WORDS}>
               {`Could not refresh the rest of the route for this reason (${midSentence(routeLoadError)}). This stop alone still works.`}
               <Button className="mt-2 w-full" onClick={() => setRouteRetry((n) => n + 1)}>Retry</Button>
             </div>
           )}
-          {error && <div role="alert" ref={showNow} className={ALERT_BOX}>{error}</div>}
+          {error && <div role="alert" ref={showNow} className={WARN_WORDS}>{error}</div>}
           {/* At the end of the page, not pinned: a move is pressed after its warnings and the text choice have been passed. */}
           <div className={committed ? 'grid' : 'grid grid-cols-2 gap-2'}>
             {!committed && <Button variant="ghost" onClick={closeIfIdle} disabled={busy}>Cancel</Button>}

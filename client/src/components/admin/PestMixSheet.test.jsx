@@ -13,12 +13,13 @@ import PestMixSheet, { usePickedHomeFeet } from "./PestMixSheet";
 afterEach(() => { cleanup(); pickedFeetByStop.clear(); shownFeetByStop.clear(); });
 
 const rowsOf = (visit) => protocols.pest.visits.find((v) => v.visit === visit).mixRates.map((row) => ({ ...row, productId: row.product }));
-const HOUSE = rowsOf(1);
+// As the visit card sends it once Navigator is in stock (server pest-tank-sizing.js).
+const HOUSE = rowsOf(1).map((row) => (row.product === "Taurus SC" ? { ...row, product: "Navigator SC", productId: "Navigator SC" } : row));
 const cardWith = ({ mixRates = HOUSE, addons = [], products = [], ...extra } = {}) => ({
   enabled: true, serviceLine: "pest", serviceId: "visit-1",
   products: [...mixRates.map((row) => ({ id: row.product, name: row.product, verdict: "ok" })), ...products],
   protocol: { procedure: { mixRates }, addons },
-  pestSizing: { homeSqft: 2350, linearFtPerimeter: 220, taurusYearly: { eligible: true, count: 1 } },
+  pestSizing: { homeSqft: 2350, linearFtPerimeter: 220, taurusYearly: { eligible: true, eligibleHigh: true, count: 1 } },
   ...extra,
 });
 function Panel({ card, save = async () => ({}) }) {
@@ -27,7 +28,7 @@ function Panel({ card, save = async () => ({}) }) {
 }
 const show = (card) => render(<Panel card={card} />);
 const section = (title) => within(screen.getByRole("heading", { name: title }).closest("section"));
-const TAURUS = "1. Taurus", CROSSCHECK = "2. Crosscheck";
+const TAURUS = "1. Foundation", CROSSCHECK = "2. Crosscheck";
 // The product's own line: its name, then what to add.
 const amount = (title, name) => {
   let node = section(title).getAllByText(name).at(-1);
@@ -37,7 +38,7 @@ const amount = (title, name) => {
 const heading = () => screen.getAllByRole("heading").map((node) => node.textContent);
 
 describe("the pest mix sheet", () => {
-  it("opens on the home's two tanks, Taurus first, each with its own fill and amounts", () => {
+  it("opens on the home's two tanks, the foundation first, each with its own fill and amounts", () => {
     show(cardWith());
     expect(heading().slice(0, 2)).toEqual([TAURUS, CROSSCHECK]);
     const first = section(TAURUS), second = section(CROSSCHECK);
@@ -45,14 +46,14 @@ describe("the pest mix sheet", () => {
     expect(first.getByRole("button", { name: "220 ft" })).toHaveAttribute("aria-pressed", "true");
     expect(first.getByText("Fill ½ gal once.")).toBeInTheDocument();
     expect(first.queryByText(/Rinse/)).toBeNull();
-    expect(amount(TAURUS, "Taurus")).toBe("Add 0.2 fl oz");
+    expect(amount(TAURUS, "Navigator")).toBe("Add 0.4 fl oz");
     expect(first.queryByText("Crosscheck")).toBeNull();
     expect(second.getByText("Rinse the tank or switch tanks.")).toBeInTheDocument();
     expect(second.getByText("Fill 1¾ gal once.")).toBeInTheDocument();
     expect(second.getByText(/6 ft band.*Trelona/)).toBeInTheDocument();
     expect(amount(CROSSCHECK, "Crosscheck")).toBe("Add 1.09 fl oz");
     expect(amount(CROSSCHECK, "90/10 Surfactant")).toBe("Add 0.11 fl oz");
-    expect(second.queryByText("Taurus")).toBeNull();
+    expect(second.queryByText("Navigator")).toBeNull();
     expect(second.queryByText("Antapex")).toBeNull();
     expect(screen.queryByText("Full cards")).toBeNull();
   });
@@ -60,7 +61,7 @@ describe("the pest mix sheet", () => {
   it("mixes Crosscheck weaker for a sprayer over the label, says why, and Waves AI and the close-out get the same amount", () => {
     const pestBand = { status: "tested", galPer1000: 2, crosscheckPerGal: 0.5, lowered: true, note: "Crosscheck is mixed weaker." };
     const mixRates = HOUSE.map((row) => (row.epa === "10404-120" ? { ...row, perGallon: { ...row.perGallon, amount: 0.5 } } : row));
-    show(cardWith({ mixRates, pestSizing: { linearFtPerimeter: 220, pestBand, taurusYearly: { eligible: true } } }));
+    show(cardWith({ mixRates, pestSizing: { linearFtPerimeter: 220, pestBand, taurusYearly: { eligible: true, eligibleHigh: true } } }));
     expect(section(CROSSCHECK).getByText("Fill 2½ gal once.")).toBeInTheDocument();
     expect(section(CROSSCHECK).getByText("Crosscheck is mixed weaker.")).toBeInTheDocument();
     expect(amount(CROSSCHECK, "Crosscheck")).toBe("Add 1.25 fl oz");
@@ -89,7 +90,7 @@ describe("the pest mix sheet", () => {
 
     it("saves any size when none is on file, the typical one too", async () => {
       const save = vi.fn(async () => ({}));
-      render(<Panel card={cardWith({ pestSizing: { taurusYearly: { eligible: true } } })} save={save} />);
+      render(<Panel card={cardWith({ pestSizing: { taurusYearly: { eligible: true, eligibleHigh: true } } })} save={save} />);
       tap(240);
       await vi.waitFor(() => expect(save.mock.calls).toEqual([["visit-1", 240]]));
     });
@@ -122,7 +123,7 @@ describe("the pest mix sheet", () => {
 
   describe("the way around the pool cage", () => {
     // Its own stop each time: a stop remembers that a size was saved for it.
-    const withCage = (serviceId, linearFtWithCage = 318) => cardWith({ serviceId, pestSizing: { linearFtPerimeter: 260, linearFtWithCage, taurusYearly: { eligible: true } } });
+    const withCage = (serviceId, linearFtWithCage = 318) => cardWith({ serviceId, pestSizing: { linearFtPerimeter: 260, linearFtWithCage, taurusYearly: { eligible: true, eligibleHigh: true } } });
     const cage = () => section(TAURUS).queryByRole("button", { name: "320 ft with the pool cage" });
     const tap = (feet) => fireEvent.click(section(TAURUS).getByRole("button", { name: `${feet} ft` }));
 
@@ -161,7 +162,7 @@ describe("the pest mix sheet", () => {
   });
 
   it("splits a bigger home into fills, never a double dose in one tank", () => {
-    show(cardWith({ pestSizing: { linearFtPerimeter: 500, taurusYearly: { eligible: true } } }));
+    show(cardWith({ pestSizing: { linearFtPerimeter: 500, taurusYearly: { eligible: true, eligibleHigh: true } } }));
     expect(section(TAURUS).getByText("Fill 1½ gal once.")).toBeInTheDocument();
     expect(section(CROSSCHECK).getByText("Fill 4 gal, then ½ gal.")).toBeInTheDocument();
     expect(amount(CROSSCHECK, "Crosscheck")).toBe("Add 2.5 fl oz");
@@ -171,19 +172,19 @@ describe("the pest mix sheet", () => {
   });
 
   it("fills a very large job as many times as it takes", () => {
-    show(cardWith({ pestSizing: { linearFtPerimeter: 1000, taurusYearly: { eligible: true } } }));
+    show(cardWith({ pestSizing: { linearFtPerimeter: 1000, taurusYearly: { eligible: true, eligibleHigh: true } } }));
     expect(section(CROSSCHECK).getByText("Fill 4 gal twice, then 1 gal.")).toBeInTheDocument();
   });
 
-  it("leaves Taurus and the rinse out at its yearly limit, or when the count is not known", () => {
-    show(cardWith({ pestSizing: { homeSqft: 2350, taurusYearly: { eligible: false, count: 4 } } }));
-    expect(section("Skip today").getByText("Skip Taurus: yearly label limit reached (4 this year).")).toBeInTheDocument();
+  it("leaves the foundation tank and the rinse out at its yearly limit, or when the count is not known", () => {
+    show(cardWith({ pestSizing: { homeSqft: 2350, taurusYearly: { eligible: true, eligibleHigh: false, count: 2 } } }));
+    expect(section("Skip today").getByText("Skip Navigator and Taurus: yearly label limit reached (2 this year).")).toBeInTheDocument();
     expect(heading()[0]).toBe("Crosscheck");
     expect(screen.queryByText(/Rinse/)).toBeNull();
     cleanup();
     show(cardWith({ pestSizing: undefined }));
     expect(section("Crosscheck").getByText("Home size not on file")).toBeInTheDocument();
-    expect(section("Skip today").getByText("Skip Taurus: yearly count unavailable.")).toBeInTheDocument();
+    expect(section("Skip today").getByText("Skip Navigator and Taurus: yearly count unavailable.")).toBeInTheDocument();
   });
 
   it("gives the inside ant mix only as a spot treatment, in the 1 gal sprayer", () => {
@@ -202,7 +203,7 @@ describe("the pest mix sheet", () => {
   });
 
   it("shows a tank product's warning beside its amount", () => {
-    show(cardWith({ mixRates: HOUSE.map((row) => (row.product === "Taurus SC" ? { ...row, labelWarning: "Label rate not yet verified" } : row)) }));
+    show(cardWith({ mixRates: HOUSE.map((row) => (row.product === "Navigator SC" ? { ...row, labelWarning: "Label rate not yet verified" } : row)) }));
     expect(section(TAURUS).getByRole("alert")).toHaveTextContent("Label rate not yet verified");
   });
 
@@ -247,7 +248,7 @@ describe("the pest mix sheet", () => {
     expect(asked()).toMatchObject({
       sized_from: "Home 2,350 sq ft · 220 ft around",
       steps: [
-        { tank: "Taurus", rinse_or_switch_tanks_first: false, gallons: 0.5, fills_gal: [0.5], mix: [{ product: "Taurus SC", amount_each_fill: ["0.2 fl oz"] }] },
+        { tank: "Foundation", rinse_or_switch_tanks_first: false, gallons: 0.5, fills_gal: [0.5], mix: [{ product: "Navigator SC", amount_each_fill: ["0.4 fl oz"] }] },
         { tank: "Crosscheck", rinse_or_switch_tanks_first: true, gallons: 1.75, mix: [{ product: "LESCO Crosscheck Plus" }, {}] },
       ],
     });
@@ -257,9 +258,9 @@ describe("the pest mix sheet", () => {
     expect(asked().sized_from).toBe("Home 2,350 sq ft · 220 ft around");
   });
 
-  it("tells Waves AI when Taurus is skipped, and sends no tank on another card", () => {
-    const { outside_tanks: tanks } = visitProtocolForAsk(cardWith({ pestSizing: { homeSqft: 3000, taurusYearly: { eligible: false, count: 4 } } }));
-    expect(tanks).toMatchObject({ steps: [{ tank: "Crosscheck", rinse_or_switch_tanks_first: false }], skip_today: [{ name: "Taurus SC" }] });
+  it("tells Waves AI when the foundation is skipped, and sends no tank on another card", () => {
+    const { outside_tanks: tanks } = visitProtocolForAsk(cardWith({ pestSizing: { homeSqft: 3000, taurusYearly: { eligible: true, eligibleHigh: false, count: 2 } } }));
+    expect(tanks).toMatchObject({ steps: [{ tank: "Crosscheck", rinse_or_switch_tanks_first: false }], skip_today: [{ name: "Navigator SC" }] });
     expect(visitProtocolForAsk(cardWith({ mixRates: rowsOf(3) })).outside_tanks).toBeUndefined();
   });
 });

@@ -125,7 +125,7 @@ export function PestStatusHero({ status, supportingMetric, aiSummary, mode = 'li
       <TechCareStrip techCare={techCareCard} />
       {supportingMetric ? <SupportingMetric metric={supportingMetric} /> : null}
       <ReportText
-        heading="What we found and did"
+        heading={aiSummary?.plain ? null : 'What we found and did'}
         text={narrative}
         sections={reportSections}
         nextVisitLabel={nextVisitLabel}

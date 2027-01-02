@@ -34,7 +34,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 const input = () => screen.getByRole("searchbox", { name: "Search customers by first name, last name, or full name" });
-const loyalty = () => document.getElementById("estimate-isRecurringCustomer");
+const loyalty = () => screen.getByRole("switch", { name: "Recurring customer" });
 async function pick(rows, term, nameRe) {
   searchRows = rows;
   fireEvent.change(input(), { target: { value: term } });
@@ -49,7 +49,7 @@ describe("one-time loyalty preview follows the server membership verdict (F2)", 
     render(<MemoryRouter><EstimateToolViewV2 /></MemoryRouter>);
     await pick([customer], "fixture", nameRe);
     expect(await screen.findByText(/15% loyalty discount applied/)).toBeInTheDocument();
-    expect(loyalty().value).toBe("YES");
+    expect(loyalty()).toBeChecked();
   });
 
   it("a Commercial customer with a rate previews without the loyalty perk", async () => {
@@ -57,19 +57,19 @@ describe("one-time loyalty preview follows the server membership verdict (F2)", 
     await pick([ROWS.commercial], "fixture", /Commercial Fixture/);
     await screen.findByText(/No active plan/);
     expect(screen.queryByText(/15% loyalty discount applied/)).not.toBeInTheDocument();
-    expect(loyalty().value).toBe("NO");
+    expect(loyalty()).not.toBeChecked();
   });
 
   it("picking a non-member after a member does not keep the member's loyalty flag", async () => {
     render(<MemoryRouter><EstimateToolViewV2 /></MemoryRouter>);
     await pick([ROWS.tierNoRate, ROWS.none], "fixture", /Tiered Fixture/);
     await screen.findByText(/15% loyalty discount applied/);
-    expect(loyalty().value).toBe("YES");
+    expect(loyalty()).toBeChecked();
     fireEvent.change(input(), { target: { value: "plain" } });
     fireEvent.click(await screen.findByRole("button", { name: /Plain Fixture/ }));
     await screen.findByText(/No active plan/);
     expect(screen.queryByText(/15% loyalty discount applied/)).not.toBeInTheDocument();
-    expect(loyalty().value).toBe("NO");
+    expect(loyalty()).not.toBeChecked();
   });
 });
 
@@ -84,7 +84,7 @@ describe("customer switching while revising (F3)", () => {
     result: { recurring: { grandTotal: 0, serviceCount: 0, services: [] }, oneTime: { total: 0, items: [] }, results: {}, totals: { year1: 0 } },
     token: "synthetic-preview-token",
   };
-  it("turns the customer search off and says a different customer needs a new estimate", async () => {
+  it("takes the customer search away and offers a new estimate instead", async () => {
     vi.stubGlobal("fetch", vi.fn((url) => {
       if (String(url).endsWith("/edit-source")) return json(source);
       if (String(url).includes("/discounts")) return json([]);
@@ -92,13 +92,14 @@ describe("customer switching while revising (F3)", () => {
     }));
     render(<MemoryRouter><EstimateToolViewV2 editEstimateId={source.id} /></MemoryRouter>);
     await screen.findByDisplayValue("QA Member");
-    expect(input()).toBeDisabled();
-    expect(screen.getByText(/To quote a different customer, start a new estimate/)).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox", { name: /Search customers/ })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Search customers/)).toBeDisabled();
+    expect(screen.getByRole("button", { name: "New estimate" })).toBeInTheDocument();
   });
 
   it("leaves the customer search on for a new estimate", () => {
     render(<MemoryRouter><EstimateToolViewV2 /></MemoryRouter>);
     expect(input()).toBeEnabled();
-    expect(screen.queryByText(/start a new estimate/)).not.toBeInTheDocument();
+    expect(input()).toBeVisible();
   });
 });

@@ -102,20 +102,22 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
   });
 
   const mix = [
-    { productId: 't1', name: 'Taurus SC', active: true, totalAmount: '0.3', amountUnit: 'fl_oz' },
+    { productId: 't1', name: 'Navigator SC', active: true, totalAmount: '0.6', amountUnit: 'fl_oz' },
     { productId: 'c1', name: 'LESCO Crosscheck Plus', active: true, totalAmount: '1.25', amountUnit: 'fl_oz' },
   ];
 
-  it('gives Taurus and Crosscheck their own tanks, sized by the feet around the home', () => {
+  it('gives Navigator and Crosscheck their own tanks, sized by the feet around the home', () => {
     const hints = { homeSqft: 2500, linearFtPerimeter: 265 };
     const sized = applyPropertySizedPestRows(mix, { propertySizedAutofill: true, dosageHints: hints });
-    expect(sized[0]).toMatchObject({ totalAmount: '0.3', rateInput: '0.4', rateUnitOverride: 'fl_oz/gal' });
+    expect(sized[0]).toMatchObject({ totalAmount: '0.6', rateInput: '0.8', rateUnitOverride: 'fl_oz/gal' });
     expect(sized[1]).toMatchObject({ totalAmount: '1.406', amountUnit: 'fl_oz', rateInput: '0.625', rateUnitOverride: 'fl_oz/gal', rateAutoSized: true });
     expect(productSizingBadge({ houseMix: true, rows: sized, dosageHints: hints })).toEqual({
-      text: 'Auto · Taurus ¾ gal, then Crosscheck 2¼ gal · Home 2,500 sq ft · 265 ft around',
-      tank: 'Taurus ¾ gal, then Crosscheck 2¼ gal', size: 'Home 2,500 sq ft · 265 ft around', unknown: false,
+      text: 'Auto · Navigator ¾ gal, then Crosscheck 2¼ gal · Home 2,500 sq ft · 265 ft around',
+      tank: 'Navigator ¾ gal, then Crosscheck 2¼ gal', size: 'Home 2,500 sq ft · 265 ft around', unknown: false,
     });
     expect(productSizingBadge({ houseMix: true, rows: [{ ...sized[0], active: false }, sized[1]], dosageHints: hints }).tank).toBe('Crosscheck 2¼ gal');
+    // Until Navigator is in stock the sheet opens on the Taurus that is left, and the badge names it.
+    expect(productSizingBadge({ houseMix: true, rows: [{ ...sized[0], name: 'Taurus SC' }, sized[1]], dosageHints: hints }).tank).toBe('Taurus ¾ gal, then Crosscheck 2¼ gal');
     expect(productSizingBadge({ houseMix: true, rows: [{ ...sized[0], totalAmount: '0.9' }, sized[1]], dosageHints: hints }).tank).toBe('Custom');
   });
 
@@ -145,7 +147,7 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
     }
     // A rate typed in bare oz is no strength per gallon: the known one stands, with its unit.
     const bare = stronger.map((row) => ({ ...row, rateUnitOverride: null }));
-    expect(pestGallonsPatches(bare, 'taurus', { sprayedGallons: 2 }).t1).toMatchObject({ totalAmount: '0.8', rateInput: '0.4', rateUnitOverride: 'fl_oz/gal' });
+    expect(pestGallonsPatches(bare, 'taurus', { sprayedGallons: 2 }).t1).toMatchObject({ totalAmount: '1.6', rateInput: '0.8', rateUnitOverride: 'fl_oz/gal' });
     // Switched off when the gallons are tapped, it comes back on with them.
     const off = rows.map((row) => (row.productId === 's1' ? { ...row, active: false } : row));
     expect(pestGallonsPatches(off, 'crosscheck', { sprayedGallons: 4 }).s1).toMatchObject({ sprayedGallons: 4, totalAmount: '0.25' });

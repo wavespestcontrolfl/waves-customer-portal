@@ -45,6 +45,33 @@ const SERVICE = { id: "svc-auto-1", customerId: "cust-1" };
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(AUTO_COMPARE_DELAY_MS + 50); });
 
 describe("LawnAssessmentCompletionBlock automatic comparison", () => {
+  it("starts the background read 2 seconds after the last photo", async () => {
+    const reads = [];
+    const request = vi.fn((path, opts) => {
+      if (path.endsWith("/assess")) { reads.push(JSON.parse(opts.body)); return new Promise(() => {}); }
+      return Promise.resolve({ shotListEnabled: true, lastVisit: null, assessment: null });
+    });
+    render(<LawnAssessmentCompletionBlock compact service={SERVICE} request={request} />);
+    await waitFor(() => expect(screen.queryByTestId("lawn-photo-mode-pending")).toBeNull());
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    const wait = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const add = async (...names) => {
+      fireEvent.change(screen.getByLabelText("Add turf photos"), {
+        target: { files: names.map((name) => new File(["x"], name, { type: "image/jpeg" })) },
+      });
+      await wait(20);
+    };
+
+    await add("front.jpg", "close.jpg");
+    await wait(1500);
+    await add("late.jpg");
+    await wait(1500);
+    expect(reads).toHaveLength(0);
+    await wait(600);
+    expect(reads).toHaveLength(1);
+    expect(reads[0].photos).toHaveLength(3);
+  });
+
   it("reads the photos in the background once they settle, says nothing about it, and Confirm reuses that read", async () => {
     let resolveAssess;
     const assessCalls = [];

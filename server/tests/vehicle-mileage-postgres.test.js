@@ -7,7 +7,7 @@ jest.mock('../models/db', () => {
   return db;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
-const { fuelCharges, truckUse, oneTruck, truckDays, fillTripGallons } = require('../services/vehicle-mileage');
+const { fuelCharges, truckUse, vanCosts, oneTruck, truckDays, fillTripGallons } = require('../services/vehicle-mileage');
 
 describeDb('truck miles, gallons and fuel dollars', () => {
   let database;
@@ -47,6 +47,35 @@ describeDb('truck miles, gallons and fuel dollars', () => {
     await charge('2031-08-01', 70);
     expect((await truckUse(JULY, trx)).fuelCost).toBe(100);
     expect(await fuelCharges(JULY, trx)).toHaveLength(3);
+  });
+
+  test('sets booked gas and upkeep beside the miles and the cost cards, from the first day a trip was logged', async () => {
+    await trx('mileage_log').del();
+    const named = async (name) => (await trx('expense_categories').where({ name }).first('id'))?.id || (await trx('expense_categories').insert({ name }).returning('id'))[0].id;
+    const [vehicle, meals] = [await named('Vehicle Expenses'), await named('Sample meals')];
+    const book = (expense_date, amount, vendor_name, category_id = vehicle) => trx('expenses').insert({ description: 'Synthetic', vendor_name, amount, expense_date, category_id });
+    const costs = (from) => vanCosts({ from, to: '2031-07-31' }, null, trx);
+    await book('2031-06-20', 900, 'Shell'); // before any trip was logged
+    await book('2031-07-05', 40, 'Shell');
+    await book('2031-07-31', 20, 'Costco Gas');
+    await book('2031-07-08', 15, 'Sample tire shop');
+    await book('2031-07-09', 12, 'Wawa', meals);
+    await book('2031-08-01', 70, 'Shell');
+    expect(await costs('2031-07-01')).toEqual({ since: null, miles: 0, gas: 60, upkeep: 15, target: null });
+    const [one, two] = [await truck('Sample one'), await truck('Sample two')];
+    const card = (equipment_id, effective_date, fuel_per_mile, upkeep_per_mile) => trx('vehicle_cost_cards').insert({ equipment_id, effective_date, fuel_per_mile, upkeep_per_mile });
+    await trip(one, '2031-07-02', 300, 20);
+    await trip(two, '2031-07-31', 100, 5);
+    await trip(two, '2031-08-01', 999, 50);
+    await card(one, '2031-01-01', 0.9, 0.9);
+    await card(one, '2031-07-10', 0.2, 0.04);
+    expect(await costs('2031-01-01')).toEqual({ since: '2031-07-02', miles: 400, gas: 60, upkeep: 15, target: null }); // the second truck has no card
+    await card(two, '2031-07-01', 0.4, 0.08);
+    const { target, ...rest } = await costs('2031-07-05');
+    expect(rest).toEqual({ since: null, miles: 100, gas: 60, upkeep: 15 });
+    expect(target).toEqual({ gas: 0.4, upkeep: 0.08 });
+    const both = (await costs('2031-07-02')).target;
+    expect([both.gas, both.upkeep].map((value) => Math.round(value * 1000) / 1000)).toEqual([0.25, 0.05]);
   });
 
   test('shares each month by the gallons burned that month, or by miles when a truck has no gallons', async () => {

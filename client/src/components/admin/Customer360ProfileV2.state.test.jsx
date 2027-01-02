@@ -704,13 +704,12 @@ describe('Customer360ProfileV2 profile state', () => {
       render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="comms" />);
       expect(await screen.findByRole('alert')).toHaveTextContent('Could not load customer history.');
       expect(screen.getByRole('heading', { name: 'Avery Customer' })).toBeInTheDocument();
-      expect(screen.queryByText('No activity in this category.')).not.toBeInTheDocument();
-      expect(screen.queryByText('0 events loaded')).not.toBeInTheDocument();
+      expect(screen.queryByText('No activity')).not.toBeInTheDocument();
       failTimeline = false;
       fireEvent.click(screen.getByRole('button', { name: 'Retry customer history' }));
-      expect(await screen.findByText(events.length ? 'Recovered fixture note' : 'No activity in this category.')).toBeInTheDocument();
+      expect(await screen.findByText(events.length ? 'Recovered fixture note' : 'No activity')).toBeInTheDocument();
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-      expect(screen.getByText(events.length ? '1 event loaded' : '0 events loaded')).toBeInTheDocument();
+      expect(screen.queryByText(/events? loaded/)).not.toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'Avery Customer' })).toBeInTheDocument();
       expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/customers/customer-a'))).toHaveLength(1);
     },

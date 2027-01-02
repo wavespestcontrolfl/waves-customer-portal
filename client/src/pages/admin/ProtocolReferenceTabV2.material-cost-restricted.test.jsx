@@ -40,7 +40,7 @@ it("hides the Material Cost card and the Mat$ column for a technician (restricte
       onToggleConditional={() => {}}
     />,
   );
-  expect(screen.queryByText("Material Cost")).not.toBeInTheDocument();
+  expect(screen.queryByText("Material cost")).not.toBeInTheDocument();
   expect(screen.queryByText("Mat$")).not.toBeInTheDocument();
   expect(screen.queryByText(/lines priced/)).not.toBeInTheDocument();
 });
@@ -57,7 +57,7 @@ it("control: an admin viewer still sees the Material Cost card and Mat$ column",
       onToggleConditional={() => {}}
     />,
   );
-  expect(screen.getByText("Material Cost")).toBeInTheDocument();
+  expect(screen.getByText("Material cost")).toBeInTheDocument();
   expect(screen.getAllByText("Mat$").length).toBeGreaterThan(0);
   expect(screen.getByText(/1\/1 lines priced/)).toBeInTheDocument();
 });

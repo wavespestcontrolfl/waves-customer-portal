@@ -28,12 +28,12 @@ function IssueRow({ issue, onOpen }) {
     </>
   );
   if (!issue.id || !onOpen) {
-    return <div className="flex flex-wrap items-start gap-2 rounded-md bg-zinc-50 px-3 py-2 text-ui-body">{body}</div>;
+    return <div className="flex flex-wrap items-start gap-2 px-4 py-3 text-ui-body">{body}</div>;
   }
   return (
     <Button
       variant="ghost"
-      className="h-auto min-h-11 w-full justify-start whitespace-normal rounded-md bg-zinc-50 px-3 py-2 text-left"
+      className="h-auto min-h-11 w-full justify-start whitespace-normal rounded-none px-4 py-3 text-left"
       onClick={() => onOpen(issue)}
     >
       <span className="flex w-full min-w-0 flex-wrap items-start gap-2 text-ui-body">{body}</span>
@@ -44,7 +44,7 @@ function IssueRow({ issue, onOpen }) {
 // One question the assistants could not answer: the question on its own line, then how it stands.
 function GapRow({ gap }) {
   return (
-    <div className="rounded-md bg-zinc-50 px-3 py-2 text-ui-body">
+    <div className="px-4 py-3 text-ui-body">
       <div className="font-medium text-zinc-900">{gap.question}</div>
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-caption text-ink-secondary u-nums">
         <Badge tone={gap.coverage === "none" ? "alert" : "strong"}>{gap.coverage === "none" ? "Unanswered" : "Partial"}</Badge>
@@ -76,26 +76,17 @@ function SearchIndex({ corpora }) {
       <CardHeader>
         <CardTitle className="text-18">Search index</CardTitle>
       </CardHeader>
-      <CardBody>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
-          {corpora.map((corpus) => (
-            <div
-              key={corpus.source}
-              className="rounded-md border-hairline border-zinc-200 bg-zinc-50 px-3 py-2"
-            >
-              <div className="text-ui-body font-medium text-zinc-900">{plainLabel(corpus.source)}</div>
-              <div className="mt-0.5 text-ui-caption text-ink-secondary u-nums">
-                {corpus.docs} docs · {corpus.chunks} chunks
-              </div>
-              {corpus.lastSyncedAt && (
-                <div className="mt-0.5 text-ui-caption text-ink-secondary u-nums">
-                  Synced {formatDate(corpus.lastSyncedAt, true)}
-                </div>
-              )}
+      <div className="divide-x-0 divide-y divide-solid divide-zinc-200">
+        {corpora.map((corpus) => (
+          <div key={corpus.source} className="px-4 py-3">
+            <div className="text-ui-body font-medium text-zinc-900">{plainLabel(corpus.source)}</div>
+            <div className="mt-0.5 flex flex-wrap gap-x-3 text-ui-caption text-ink-secondary u-nums">
+              <span>{corpus.docs} docs · {corpus.chunks} chunks</span>
+              {corpus.lastSyncedAt && <span>Synced {formatDate(corpus.lastSyncedAt, true)}</span>}
             </div>
-          ))}
-        </div>
-      </CardBody>
+          </div>
+        ))}
+      </div>
     </UiSurface>
   );
 }
@@ -119,43 +110,39 @@ function HealthReport({ health, onOpenArticle }) {
               <span className="text-ui-caption leading-tight">of 100</span>
             </div>
             <div className="min-w-0 flex-1">
-              <CardTitle className="text-18">Knowledge health & freshness</CardTitle>
+              <CardTitle className="text-18">Health score</CardTitle>
               <p className="mt-1 text-ui-caption text-ink-secondary u-nums">
-                {[[health.totalArticles, "written articles"], [health.issues?.length, "issues"],
-                  [health.techVisibleCount, "tech-visible"], [health.citedResearchCount, "cited facts"]]
+                {[[health.totalArticles, health.totalArticles === 1 ? "written article" : "written articles"], [health.issues?.length, issues.length === 1 ? "issue" : "issues"],
+                  [health.techVisibleCount, "tech-visible"], [health.citedResearchCount, health.citedResearchCount === 1 ? "cited fact" : "cited facts"]]
                   .filter(([count]) => typeof count === "number").map(([count, noun]) => `${count} ${noun}`).join(" • ")}
               </p>
             </div>
           </div>
         </CardHeader>
-        <CardBody>
-          {!issuesAvailable ? (
-            <ActionFeedback error>Health issues are unavailable.</ActionFeedback>
-          ) : issues.length > 0 ? (
-            <div className="space-y-2">
-              {issues.map((issue, index) => (
-                <IssueRow key={`${issue.article || issue.title || "issue"}-${index}`} issue={issue} onOpen={onOpenArticle} />
-              ))}
-            </div>
-          ) : (
-            <ActionFeedback>No issues found</ActionFeedback>
-          )}
-        </CardBody>
+        {issues.length > 0 ? (
+          <div className="divide-x-0 divide-y divide-solid divide-zinc-200">
+            {issues.map((issue, index) => (
+              <IssueRow key={`${issue.article || issue.title || "issue"}-${index}`} issue={issue} onOpen={onOpenArticle} />
+            ))}
+          </div>
+        ) : (
+          <CardBody>
+            {issuesAvailable ? <ActionFeedback>No issues found</ActionFeedback> : <ActionFeedback error>Health issues are unavailable.</ActionFeedback>}
+          </CardBody>
+        )}
       </UiSurface>
 
       <UiSurface as={Card}>
         <CardHeader>
-          <CardTitle className="text-18">Unanswered knowledge gaps (last 30 days)</CardTitle>
+          <CardTitle className="text-18">Unanswered, last 30 days</CardTitle>
         </CardHeader>
-        <CardBody>
-          {gaps.length === 0 ? (
-            <ActionFeedback>No unanswered knowledge gaps in the last 30 days.</ActionFeedback>
-          ) : (
-            <div className="space-y-2">
-              {gaps.map((gap, index) => <GapRow key={`${gap.question}-${index}`} gap={gap} />)}
-            </div>
-          )}
-        </CardBody>
+        {gaps.length === 0 ? (
+          <CardBody><ActionFeedback>No questions</ActionFeedback></CardBody>
+        ) : (
+          <div className="divide-x-0 divide-y divide-solid divide-zinc-200">
+            {gaps.map((gap, index) => <GapRow key={`${gap.question}-${index}`} gap={gap} />)}
+          </div>
+        )}
       </UiSurface>
 
       {corpora.length > 0 && <SearchIndex corpora={corpora} />}

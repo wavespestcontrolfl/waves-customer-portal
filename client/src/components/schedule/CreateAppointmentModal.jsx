@@ -36,6 +36,7 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 //   availability API responds slowly.
 import { Fragment, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { X } from 'lucide-react';
 import AddressAutocomplete from '../AddressAutocomplete';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
@@ -1772,7 +1773,6 @@ function desktopCloseButtonStyle(disabled) {
     background: 'none',
     border: 'none',
     color: D.muted,
-    fontSize: 22,
     cursor: disabled ? 'not-allowed' : 'pointer',
     opacity: disabled ? 0.45 : 1,
     minWidth: 48,
@@ -1902,12 +1902,12 @@ function ScheduleModalHeader({
   onClose,
   onSave,
 }) {
-  const title = isReminderMode ? 'New Reminder' : 'New Appointment';
+  const title = isReminderMode ? 'New reminder' : 'New appointment';
   if (!isMobile) {
     return (
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
         <h1 id="new-appointment-title" style={{ fontFamily: ROBOTO_STACK, fontSize: 28, fontWeight: 600, color: D.text, margin: 0 }}>{title}</h1>
-        <button type="button" onClick={onClose} disabled={closeDisabled} aria-label="Close" style={desktopCloseButtonStyle(closeDisabled)}>✕</button>
+        <button type="button" onClick={onClose} disabled={closeDisabled} aria-label="Close" style={desktopCloseButtonStyle(closeDisabled)}><X size={20} aria-hidden /></button>
       </div>
     );
   }
@@ -1934,10 +1934,10 @@ function ScheduleModalHeader({
           style={{
             position: 'absolute', left: 0, top: '50%', transform: 'translateY(-50%)',
             width: 44, height: 44, borderRadius: 10, border: 'none',
-            background: 'transparent', color: D.text, fontSize: 18, lineHeight: 1,
+            background: 'transparent', color: D.text, padding: 0,
             cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
           }}
-        >×</button>
+        ><X size={20} aria-hidden /></button>
         {!isReminderMode && (
           <button
             type="button"
@@ -2509,9 +2509,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       return list;
     })()
       .then((list) => { if (!cancelled) setScheduleEstimates(list); })
-      .catch((e) => {
+      .catch(() => {
         if (cancelled) return;
-        setScheduleEstimateError(e.message || 'Could not load estimates');
+        setScheduleEstimateError('Could not load the estimates.');
         setScheduleEstimates([]);
       })
       .finally(() => {
@@ -6261,7 +6261,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     <div><label style={labelStyle}>State</label><input value={quickAdd.state} onChange={e => setQuickAddField('state', e.target.value.toUpperCase().slice(0, 2))} style={inputStyle} /></div>
                   </div>
                   <div style={{ marginBottom: 8 }}><label style={labelStyle}>ZIP</label><input value={quickAdd.zip} onChange={e => setQuickAddField('zip', e.target.value)} style={inputStyle} /></div>
-                  <div style={{ marginBottom: 8 }}><label style={labelStyle}>Property Label</label><input value={quickAdd.profileLabel || ''} onChange={e => setQuickAdd(q => ({ ...q, profileLabel: e.target.value }))} style={inputStyle} placeholder="Rental - Cape Coral" /></div>
+                  <div style={{ marginBottom: 8 }}><label style={labelStyle}>Property label</label><input value={quickAdd.profileLabel || ''} onChange={e => setQuickAdd(q => ({ ...q, profileLabel: e.target.value }))} style={inputStyle} /></div>
                   {quickAddConflict && (
                     <div role="status" style={{ marginBottom: 8, padding: 10, background: D.bg, border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, color: D.text, display: 'flex', flexDirection: 'column', gap: 8 }}>
                       <div>
@@ -6284,7 +6284,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   )}
                   {newCallerBookMode && (
                     <div role="group" aria-label="New caller booking" style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8, padding: 10, background: D.bg, border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, color: D.text }}>
-                      <div>Book saves this visit with the address only. Nothing goes to the caller now: the call-recording agent adds the customer after the call and sends the confirmation.</div>
+                      <div>Nothing goes to the caller now. The reminders and confirmation wait until a customer is linked.</div>
                       {newCallerLine?.cadence && newCallerLine.cadence !== 'one_time' && (
                         <div>This service repeats. Book saves the first visit only; the plan comes from the estimate once the customer is linked.</div>
                       )}
@@ -6564,7 +6564,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               {scheduleEstimatesLoading ? (
                 <div style={{ fontSize: 14, color: D.muted, minHeight: 36, display: 'flex', alignItems: 'center' }}>Loading estimates...</div>
               ) : scheduleEstimateError ? (
-                <div style={{ fontSize: 14, color: D.red }}>{scheduleEstimateError}</div>
+                <div role="alert" style={{ fontSize: 14, color: D.red }}>{scheduleEstimateError}</div>
               ) : scheduleEstimates.length > 0 ? (
                 <>
                   <select
@@ -7431,7 +7431,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   </div>
                   <input
                     type="text"
-                    placeholder="Note (optional)"
+                    aria-label="Note"
+                    placeholder="Note"
                     value={prepayNote}
                     onChange={(e) => setPrepayNote(e.target.value)}
                     style={{ ...inputStyle, padding: '6px 10px', borderRadius: 6 }}
@@ -7484,7 +7485,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 maxLength={CUSTOMER_WORDS_MAX}
                 onChange={e => setCustomerWords(e.target.value)}
                 rows={2}
-                placeholder="Optional, what the customer said is wrong"
                 style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }}
               />
             </div>

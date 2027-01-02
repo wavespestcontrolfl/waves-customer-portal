@@ -43,7 +43,7 @@ it("locks the open email when its new read fails", async () => {
   cleanup();
   vi.stubGlobal("fetch", vi.fn(async (url) => (String(url).endsWith("/tpl_a") ? answer({ error: "Offline" }, false) : answer({ templates: [template], groups: [] }))));
   render(panel());
-  expect(await screen.findByText("Template load failed: Offline")).toBeInTheDocument();
+  expect(await screen.findByText("The template could not load. Offline.")).toBeInTheDocument();
   expect(screen.getByDisplayValue("Subject A")).toBeDisabled();
   expect(screen.getByRole("button", { name: "Reload" })).toBeEnabled();
 });

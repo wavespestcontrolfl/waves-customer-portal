@@ -51,4 +51,13 @@ function billingDaysForDate(year, month, day) {
   return days;
 }
 
-module.exports = { isBillingDayMatch, effectiveBillingDay, daysInMonth, billingDaysForDate };
+/**
+ * The day this month's dues are charged, given this month's billing day changes, oldest first
+ * ({ on: ET day of the change, previous, next }). A move to a day still ahead counts at once.
+ * A move to a day already past keeps the old day for this month, or the month is never billed.
+ */
+function billingDayThisMonth(changes) {
+  return changes.reduce((day, { on, next }) => (next > on || day < on ? next : day), changes[0].previous);
+}
+
+module.exports = { isBillingDayMatch, billingDayThisMonth, effectiveBillingDay, daysInMonth, billingDaysForDate };

@@ -189,7 +189,7 @@ function whatWeDidParts(data, slots, story) {
   ) : null;
   const visitSummary = summaryText ? (
     <section data-glass="card" className="sr-section visit-summary-section" id="visit-summary">
-      <h2>Visit Summary</h2>
+      <h2 hidden={data.plainText === true}>Visit Summary</h2>
       <ReportText text={summaryText} sections={summary.sections} nextVisitLabel={summaryNextLabel} />
     </section>
   ) : null;

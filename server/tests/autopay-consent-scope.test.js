@@ -190,6 +190,34 @@ describe('PUT /billing/autopay — Auto Pay-off notice sent once (GH codex r1 P2
     }));
 });
 
+describe('PUT /billing/autopay — a billing day change is logged with the save (the dues run reads it)', () => {
+  const { logAutopay } = require('../services/autopay-log');
+  const saveDay = (body) => withServer('/billing/autopay', require('../routes/customer-autopay'), (baseUrl) => fetch(`${baseUrl}/billing/autopay`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }));
+  let trx;
+  beforeEach(() => {
+    Object.assign(state.customers[0], { autopay_enabled: true, autopay_payment_method_id: 'pm-old', billing_day: 20 });
+    trx = (table) => builderFor(table);
+    db.transaction = async (fn) => fn(trx);
+  });
+
+  test.each([
+    ['day alone', { billing_day: 5 }, ['billing_day_changed']],
+    ['day and Auto Pay off together', { billing_day: 5, autopay_enabled: false }, ['autopay_disabled', 'billing_day_changed']],
+  ])('%s: each event once, in the save transaction', async (_label, body, types) => {
+    expect((await saveDay(body)).status).toBe(200);
+    expect(logAutopay.mock.calls.map(([, type]) => type).sort()).toEqual(types);
+    expect(logAutopay).toHaveBeenCalledWith('cust-1', 'billing_day_changed',
+      { details: { previous: 20, next: 5 }, db: trx, required: true });
+  });
+
+  test('a log row that cannot be written fails the save, so the month is never silently skipped', async () => {
+    logAutopay.mockRejectedValueOnce(new Error('insert failed'));
+    expect((await saveDay({ billing_day: 5 })).status).toBe(500);
+  });
+});
+
 describe('PUT /billing/autopay consent scope', () => {
   const router = () => require('../routes/customer-autopay');
 

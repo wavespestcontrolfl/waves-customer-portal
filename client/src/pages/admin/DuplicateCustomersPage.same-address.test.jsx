@@ -97,7 +97,7 @@ it("lists same-address groups in their own section with phones, address, added d
 it("Merge on a same-address pair names the kind and reports where the phone went", async () => {
   mockApi({ list: withSameAddress });
   renderPage();
-  const card = (await screen.findByText("Blake Sample")).closest("div.rounded-sm");
+  const card = (await screen.findByText("Blake Sample")).closest("li");
   await tapAndAnswer(card, "Merge into kept");
   await waitFor(() => expect(posts()).toHaveLength(1));
   const [path, options] = posts()[0];
@@ -110,7 +110,7 @@ it("Merge on a same-address pair names the kind and reports where the phone went
 it("a merge with no free contact slot tells the office to add the number by hand", async () => {
   mockApi({ list: withSameAddress, mergeResult: { ok: true, journalId: "j1", phoneCarry: { status: "no_free_slot" } } });
   renderPage();
-  const card = (await screen.findByText("Blake Sample")).closest("div.rounded-sm");
+  const card = (await screen.findByText("Blake Sample")).closest("li");
   await tapAndAnswer(card, "Merge into kept");
   expect(await screen.findByText(/no free contact slot\. Add \(941\) 555-0102 to them manually/)).toBeInTheDocument();
 });
@@ -118,7 +118,7 @@ it("a merge with no free contact slot tells the office to add the number by hand
 it("Not a duplicate on a same-address pair uses the existing dismiss endpoint with both ids", async () => {
   mockApi({ list: withSameAddress });
   renderPage();
-  const card = (await screen.findByText("Blake Sample")).closest("div.rounded-sm");
+  const card = (await screen.findByText("Blake Sample")).closest("li");
   await tapAndAnswer(card, "Not a duplicate");
   await waitFor(() => expect(posts()).toHaveLength(1));
   const [path, options] = posts()[0];
@@ -129,7 +129,7 @@ it("Not a duplicate on a same-address pair uses the existing dismiss endpoint wi
 it("an ordinary phone-group merge is unchanged: no kind in the body", async () => {
   mockApi({ list: withSameAddress, mergeResult: { ok: true, journalId: "j2" } });
   renderPage();
-  const card = (await screen.findByText("Phone Loser")).closest("div.rounded-sm");
+  const card = (await screen.findByText("Phone Loser")).closest("li");
   await tapAndAnswer(card, "Merge into kept");
   await waitFor(() => expect(posts()).toHaveLength(1));
   expect(JSON.parse(posts()[0][1].body)).toEqual({ winnerId: "p-winner", loserId: "p-loser" });
@@ -252,7 +252,7 @@ it.each([
 ])("the merge confirmation for %s / %s says exactly what will happen", async (state, carry, expected, _who, winnerState, loserState) => {
   mockApi({ list: listWithPhones({ state, carry, winnerState, loserState, winnerPhone: winnerState === "none" ? "" : "+19415550101", loserPhone: loserState === "none" ? "" : "+19415550102" }) });
   renderPage();
-  const card = (await screen.findByText("Blake Sample")).closest("div.rounded-sm");
+  const card = (await screen.findByText("Blake Sample")).closest("li");
   const said = await tapAndAnswer(card, "Merge into kept");
   expect(said).toMatch(expected);
   if (state !== "both_usable") expect(said).not.toMatch(/different phones/);
@@ -270,7 +270,7 @@ it.each([
     mergeResult: { ok: true, journalId: "j", phoneCarry: { status } },
   });
   renderPage();
-  const card = (await screen.findByText("Blake Sample")).closest("div.rounded-sm");
+  const card = (await screen.findByText("Blake Sample")).closest("li");
   await tapAndAnswer(card, "Merge into kept");
   const text = await screen.findByText(expected);
   expect(text).toBeInTheDocument();
@@ -285,7 +285,7 @@ it("a same-address pair that shares a phone (kept out of the phone list) says so
   mockApi({ list, mergeResult: { ok: true, journalId: "j", phoneCarry: { status: "not_applicable" } } });
   renderPage();
   expect(await screen.findByText(/Same address and the same phone/)).toBeInTheDocument();
-  const card = screen.getByText("Blake Sample").closest("div.rounded-sm");
+  const card = screen.getByText("Blake Sample").closest("li");
   const text = await tapAndAnswer(card, "Merge into kept");
   expect(text).toMatch(/with the same phone number \(one record is not marked active/);
   expect(text).toMatch(/They already share a phone number, so there is no number to save\./);

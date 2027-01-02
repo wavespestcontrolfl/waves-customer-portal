@@ -196,6 +196,19 @@ describe('ScheduleAccessSection (Details)', () => {
 
 });
 
+describe('ScheduleAccessSection (when a code last worked)', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('shows the day in Details under a code that worked, and nothing under one nobody marked', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-02T15:00:00Z') });
+    fetch.mockResolvedValue(json(404, {}));
+    const code = (id, value, neighborhoodLastWorkedAt) => ({ type: 'gate', text: `Gate: ${value} (neighborhood)`, neighborhoodEntryId: id, neighborhoodEntryCode: value, neighborhoodLastWorkedAt });
+    render(<ScheduleAccessSection service={{ ...SERVICE, propertyAlerts: [code('a', '1111', '2027-01-01T15:00:00Z'), code('b', '2222', '2026-12-12T15:00:00Z'), code('c', '3333')] }} variant="sheet" actions />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(screen.getAllByText(/^Worked ./).map((line) => line.textContent)).toEqual(['Worked yesterday', 'Worked Dec 12, 2026']);
+  });
+});
+
 describe('ScheduleAccessSection (Report gate issue)', () => {
   const GATED = {
     id: 'visit-7',

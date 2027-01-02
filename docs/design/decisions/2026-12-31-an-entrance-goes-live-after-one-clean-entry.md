@@ -8,7 +8,7 @@
 
 **Reasoning:**
 - A van that got in without a transmitter and reached the home is the proof the office was being asked to confirm by hand.
-- Known to be gated means a code on file or an access entry the office confirmed (a customer's unreviewed note does not count), an entrance a person saved or answered, or a stop of 20 seconds or more at the entrance. Without one of these the scan still only suggests, so an open neighborhood does not get a pin that Directions would stop at.
+- Known to be gated means a code on file or an access entry the office confirmed (a customer's unreviewed note does not count), or an entrance a person saved or answered. A stop of 20 seconds or more counted too until [January 2](2027-01-02-a-van-stop-is-no-proof-of-a-gate.md). Without one of these the scan still only suggests, so an open neighborhood does not get a pin that Directions would stop at.
 - The track cannot tell a visitor gate from a resident gate someone opened for the van. That case is what the one tap is for. A gate a person blocked is never put live by a later scan, and an entrance the scan put live is paused for the office when a later trip is turned back there.
 - Each change the scan makes leaves a `gate_observations` row whose note starts with "Scan:".
 - Advised by Fable.

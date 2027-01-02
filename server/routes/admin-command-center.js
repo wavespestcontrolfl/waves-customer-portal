@@ -555,8 +555,8 @@ async function getEodReconciliationExtras(now = new Date()) {
 
 // Past-dated open visits (pending/confirmed/en_route/on_site) — the backlog the
 // today-scoped late detectors never see. Shares applyStaleVisitEligibility with
-// the nightly stale-visit sweep (services/stale-visit-sweep.js) so the bell
-// count and dashboard card always match.
+// the overdue-visit alerts (services/stale-visit-sweep.js) so the bell
+// and dashboard card always match.
 async function getStaleVisits(now = new Date(), { limit = STALE_VISIT_LIST_LIMIT, offset = 0, sort = 'newest' } = {}) {
   const today = etDateString(now);
   const reviewWindowStart = etDateString(addETDays(now, -LATE_CLOSE_ASK_MAX_DAYS));

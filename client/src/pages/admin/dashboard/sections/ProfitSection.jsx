@@ -15,7 +15,7 @@ import { ebitdaHead, techHead } from "../section-headlines";
 function PaidHourTile({ data }) {
   const paid = data?.profitPerPaidHour;
   if (paid?.value == null) return null;
-  return <KpiTile label="Job Profit / Paid Hour" value={fmtMoney(paid.value)} sub={`${paid.paidHours}h paid · last 12 months`} />;
+  return <KpiTile label="Job profit per paid hour" value={fmtMoney(paid.value)} sub={`${paid.paidHours}h paid · last 12 months`} />;
 }
 
 const HOURS_FROM = { time_clock: "from the time clock", stops_standard: "estimated from stops" };
@@ -25,7 +25,7 @@ function OwnerHoursTile({ data }) {
   const field = data?.ownerReliance?.ownerFieldHoursPerWeek;
   if (field?.last4Weeks == null) return null;
   const from = HOURS_FROM[field.sources?.last4Weeks];
-  return <KpiTile label="Your Field Hours" value={`${field.last4Weeks.toFixed(1)}h`} sub={`a week, last 4 weeks${from ? ` · ${from}` : ""}`} />;
+  return <KpiTile label="Your field hours" value={`${field.last4Weeks.toFixed(1)}h`} sub={`a week, last 4 weeks${from ? ` · ${from}` : ""}`} />;
 }
 
 function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
@@ -34,7 +34,7 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
     <>
       <KnownTile
         known={f.grossMarginWeighted}
-        label="Job Margin"
+        label="Job margin"
         metricKey="gross_margin"
         targets={kpiTargets}
         history={kpiHistory}
@@ -44,7 +44,7 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
       />
       <KnownTile
         known={f.rpmh}
-        label="Revenue / Man-Hour"
+        label="Revenue per man-hour"
         metricKey="revenue_per_man_hour"
         historyKey="revenue_per_labor_hour"
         targets={kpiTargets}
@@ -55,7 +55,7 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
       />
       <KnownTile
         known={f.revPerJob}
-        label="Revenue / Job"
+        label="Revenue per job"
         metricKey="revenue_per_job"
         metricValue={f.revPerJob}
         targets={kpiTargets}
@@ -66,7 +66,7 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
       {/* With hours logged and no share, the technicians could not be counted: a dash. */}
       <KnownTile
         known={f.laborHours || null}
-        label="Tech Utilization"
+        label="Workday spent on jobs"
         metricKey="tech_utilization"
         historyKey="field_utilization"
         targets={kpiTargets}
@@ -77,7 +77,7 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
       />
       <KnownTile
         known={f.stopsPerHour}
-        label="Stops / Hour"
+        label="Stops an hour"
         metricKey="stops_per_hour"
         metricValue={f.stopsPerHour}
         targets={kpiTargets}

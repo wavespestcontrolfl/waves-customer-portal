@@ -184,6 +184,8 @@ function makeApplyDeps(db, { now, blocks = [], over = {} } = {}) {
     isPersonPlacedVisit: jest.fn(async () => ({ placed: false })),
     loadProofreaderHoldIds: jest.fn(async () => new Set()),
     loadSameNightAutoDispatchMoveIds: jest.fn(async () => new Set()),
+    // The AI move check is off unless a test turns it on (day-replan-move-check.test.js).
+    newMoveCheck: jest.fn(() => null),
   };
   const liveRows = (dateStr) => db.rows.filter((r) => String(r.scheduled_date).slice(0, 10) === dateStr && !excludedStatuses.includes(r.status) && !r.reservation_expires_at);
   const deps = {

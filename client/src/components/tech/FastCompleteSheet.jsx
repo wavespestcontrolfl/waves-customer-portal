@@ -75,7 +75,7 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
 import { atMixedRate, mixFor, perGallonOf, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
-import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
+import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isFoundationProduct, isHouseTaurusAmount, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
 import { listChanged } from '../../lib/talk-products';
 import { useNoteProductRead, useTalkSheet } from './useTalkProducts';
@@ -144,9 +144,10 @@ import {
   EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, ReportCard, SentSummary, StepFooter, SweepChip,
   TechNoteBoxPhotos, TraceSection, TypedRecordCard, changeTypedRecord, laneWorkHold, mergeTypedRecord, scoreTypedRecord, typedCardFields,
   typedScoreIsTechs,
-  WritingView, changeLaneRecord, customerHomeWriterLabel, mergeLaneRecord, perimeterFeetOf, photoCaptionsOf, useBlogPostOffer,
+  WritingView, changeLaneRecord, mergeLaneRecord, perimeterFeetOf, photoCaptionsOf, useBlogPostOffer,
   useVisitPhotos, useVisitTrace,
 } from './FastCompleteReport';
+import { customerHomeWriterLabel } from '../../lib/customer-home-choices';
 import { NO_STATION_GATE, NO_STATION_READ, NO_STATION_MAP, StationCard, stationMapOf, useStationChecks } from './FastCompleteStations';
 import { SERVICE_COMPLETION_PRESETS } from '../../lib/service-completion-presets';
 import AREA_SCOPES from '../../../../shared/treatment-area-scopes.json';
@@ -387,12 +388,11 @@ function rowRate(row, sprayMethod) {
   // for a catalog row that names no unit at all.
   const labelRate = !(row.added && (resolved.usePestSprayDefault || !row.labelUnit));
   const rateUnit = labelRate && isSendableRateUnit(resolved.rateUnit) ? resolved.rateUnit : '';
-  // The house mix's Taurus row is mixed at the house concentration (1.6 fl oz in 4 gal = 0.4 fl oz/gal, 0.03%,
-  // owner ruling 2026-11-19): a per-gallon catalog rate (0.8, the 0.06% rate) would record a stronger mix than
-  // went out, and the yearly label count reads the recorded concentration. The 0.4 is inferred from the house
+  // The house mix's Navigator row is mixed at the house concentration (0.8 fl oz/gal, 0.06%, owner ruling
+  // 2027-01-01) whatever its catalog rate says: the yearly label count reads the recorded concentration. It is inferred from the house
   // amount, so it holds only while the amount is still the house amount: an edited amount sends no inferred rate, and
   // the count (and the warning) read the amount.
-  const houseTaurus = !row.added && isTaurusProduct(row.product) && isFlOzPerGal(rateUnit);
+  const houseTaurus = !row.added && isFoundationProduct(row.product) && isFlOzPerGal(rateUnit);
   const seedRate = houseTaurus
     ? (isHouseTaurusAmount(row.totalAmount, row.amountUnit) ? HOUSE_FL_OZ_PER_GAL : 0)
     : Number(resolved.rate);
@@ -1033,6 +1033,8 @@ export function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo
   }, [ctx]);
   // A product the technician adds: its row, this visit's strength and sprayers for it, and its amount when it is an outside spray.
   const addedRow = useCallback((product, visitMethod, { method = null, ...set } = {}) => {
+    const granule = ctx.rows.find((row) => row.bedDose && row.productId === product.id);
+    if (granule) return granule; // taken off and added back: the card's pounds again
     const row = productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane });
     const own = { ...row, ...(method && { methodInput: method }), ...set, ...mixFor(product, ctx), sprayers: sprayersFor(product, ctx) };
     return withOutsideSpray(ctx.houseMix || onPestLines(ctx) ? inOneUnit(own) : own, ctx, rowMethod(own, visitMethod));
@@ -1063,7 +1065,7 @@ export function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo
     setEditingId(null);
   }, []);
   useVisitPicks(ctx.finished ? null : ctx.visit?.id, pickLineFor(serviceType), ctx.products, rows, addProduct, removeRow);
-  // A rate typed for one spray method doesn't carry to another; keep auto-sized tank concentration (0.4 fl oz/gal Taurus).
+  // A rate typed for one spray method doesn't carry to another; keep auto-sized tank concentration (0.8 fl oz/gal Navigator).
   const followVisitMethod = useCallback((visitMethod) => {
     setRows((prev) => prev.map((row) => {
       if (!followsVisitMethod(row)) return row;
@@ -2924,7 +2926,7 @@ function VisitStep({
         request={request} hidden={diagUi.active} talk={talk} productVoice={productVoice} products={products} active={active}
         sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
         editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
-        phase1={phase1} stationBaits={stationBaits} baitOnItsPage={stopSheet.several} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn} boraCare={boraCare} materials={materials}
+        phase1={phase1} stationBaits={stationBaits} baitOnItsPage={stopSheet.baitOnPages} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn} boraCare={boraCare} materials={materials}
       />
       <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional outlineReuse={outlineReuse} />
       <TreatmentAddonsSection check={addonCheck} locked={locked} />

@@ -153,7 +153,7 @@ describe('Customer\'s words section', () => {
     await mountWithService();
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(submit.disabled).toBe(false));
-    fireEvent.change(await screen.findByPlaceholderText(/Optional/), { target: { value: '  Spiders on the lanai  ' } });
+    fireEvent.change(await screen.findByLabelText("Customer's words"), { target: { value: '  Spiders on the lanai  ' } });
     fireEvent.click(submit);
     await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
     expect(JSON.parse(schedulePosts(fetcher)[0][1].body).customerRequest).toEqual({ text: 'Spiders on the lanai' });

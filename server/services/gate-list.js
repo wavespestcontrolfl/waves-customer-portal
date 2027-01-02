@@ -27,6 +27,7 @@ const fs = require('fs');
 const path = require('path');
 const featureGates = require('../config/feature-gates');
 const { etParts } = require('../utils/datetime-et');
+const { yieldToLoop } = require('../utils/yield-to-loop');
 // Plain names for staff: { GATE_X: [name, one sentence] }. A gate not listed here
 // shows a name made from its variable and the summary of its description.
 const GATE_NAMES = require('../config/gate-names.json');
@@ -154,19 +155,10 @@ function flipStatus(name, entry) {
   return { flippable: true, notFlippableReason: null };
 }
 
-function classifyGateReader(name, files, source) {
-  let strict = false;
-  let loose = false;
-  let defaultOn = false;
-  for (const file of files) {
-    const src = source(file);
-    if (src.includes(`process.env.${name} === 'true'`)) strict = true;
-    if (src.includes(`gateEnvValue('${name}')`)) loose = true;
-    if (src.includes(`process.env.${name} !== 'false'`) || src.includes(`process.env.${name} === 'false'`)) defaultOn = true;
-  }
-  if (strict && loose) return 'mixed';
-  if (loose) return 'loose';
-  if (defaultOn && !strict) return 'default_on';
+function kindOf(found) {
+  if (found.has('strict') && found.has('loose')) return 'mixed';
+  if (found.has('loose')) return 'loose';
+  if (found.has('default_on') && !found.has('strict')) return 'default_on';
   return 'strict';
 }
 
@@ -176,30 +168,59 @@ function classifyGateReader(name, files, source) {
 // uses gateEnvValue (1 / true / on, any case); 'mixed' = both; 'default_on' =
 // every reader compares to 'false' only (unset reads as on). Built once per
 // process from the source files; a file that cannot be read adds nothing.
-let readerKindCache = null;
-function readerKinds() {
-  if (readerKindCache) return readerKindCache;
-  const root = path.join(__dirname, '..', '..');
-  const sources = new Map();
-  const source = (file) => {
-    if (!sources.has(file)) {
-      try { sources.set(file, fs.readFileSync(path.join(root, file), 'utf8')); } catch { sources.set(file, ''); }
-    }
-    return sources.get(file);
-  };
-  const kinds = new Map();
+// Each file (30 MB in all) is read once, for all its gates together: searching
+// it again for every gate held the whole server for over a second.
+let readers = null;
+function gateReaders() {
+  if (readers) return readers;
+  readers = { found: new Map(), unread: new Map() };
   try {
-    for (const line of fs.readFileSync(GATE_INDEX, 'utf8').split('\n')) {
-      const m = line.match(/^- `(GATE_[A-Z0-9_]+)` — ((?:`[^`]+`(?:, )?)+)/);
-      if (!m) continue;
-      const files = [...m[2].matchAll(/`([^`]+)`/g)].map(([, file]) => file);
-      kinds.set(m[1], classifyGateReader(m[1], files, source));
+    const lines = fs.readFileSync(GATE_INDEX, 'utf8').matchAll(/^- `(GATE_[A-Z0-9_]+)` — ((?:`[^`\n]+`(?:, )?)+)/gm);
+    for (const [, name, files] of lines) {
+      readers.found.set(name, new Set());
+      for (const [, file] of files.matchAll(/`([^`]+)`/g)) {
+        readers.unread.set(file, (readers.unread.get(file) || new Set()).add(name));
+      }
     }
   } catch {
     // unreadable index → every gate falls back to the catalogue's reader
   }
-  readerKindCache = kinds;
-  return kinds;
+  return readers;
+}
+
+const GATE_READ = /process\.env\.(GATE_[A-Z0-9_]+) (?:(=== 'true')|[!=]== 'false')|gateEnvValue\('(GATE_[A-Z0-9_]+)'\)/g;
+function readGateFile(file, names) {
+  const { found, unread } = gateReaders();
+  unread.delete(file);
+  let src = '';
+  // The names looked for are plain ASCII, and latin1 skips the slow decoding.
+  try { src = fs.readFileSync(path.join(__dirname, '..', '..', file), 'latin1'); } catch { return; }
+  for (const [, compared, strict, loose] of src.matchAll(GATE_READ)) {
+    const name = compared || loose;
+    if (names.has(name)) found.get(name).add(loose ? 'loose' : strict ? 'strict' : 'default_on');
+  }
+}
+
+function readerKind(name) {
+  const { found, unread } = gateReaders();
+  for (const [file, names] of unread) readGateFile(file, names);
+  return found.has(name) ? kindOf(found.get(name)) : null;
+}
+
+// Await this before listGates(): it does the once-per-process reading above a few files at a time, so the first look
+// after a release does not hold up everyone else.
+async function prepareGateList() {
+  const steps = [() => featureGates.knownGateCatalog(), readGateIndex, gateReaders];
+  for (const step of steps) {
+    try { step(); } catch { /* listGates has its own fallback */ }
+    await yieldToLoop();
+  }
+  let done = 0;
+  for (const [file, names] of gateReaders().unread) {
+    readGateFile(file, names);
+    done += 1;
+    if (done % 10 === 0) await yieldToLoop();
+  }
 }
 
 // Mode values that do not turn the feature on: off words, the record-only and
@@ -218,7 +239,7 @@ function readsOnFor(name, entry) {
   if (featureGates.NON_TRUE_MODE_GATES?.[name]) {
     return raw !== undefined && featureGates.isValidGateEnvValue(name, raw) && !MODES_READ_AS_OFF.has(raw.toLowerCase());
   }
-  const kind = readerKinds().get(name) || entry?.reader || 'strict';
+  const kind = readerKind(name) || entry?.reader || 'strict';
   if (kind === 'default_on') return raw !== 'false';
   if (raw === undefined) return false;
   if (raw === 'true') return true;
@@ -311,6 +332,7 @@ function listGates() {
 
 module.exports = {
   listGates,
+  prepareGateList,
   gateSetting,
   flipStatus,
   coreGateRefusal,

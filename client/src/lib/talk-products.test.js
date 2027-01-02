@@ -128,3 +128,31 @@ describe('the mix on the sheet', () => {
     expect(kept('Sprayed Taurus.', { products: [taurus], rows })).toEqual(['t', 'c', 'g']);
   });
 });
+
+describe('Navigator in the mix, and a Taurus bottle named', () => {
+  const mix = [{ productId: 'n', name: 'Navigator SC' }, MIX[1], MIX[2]];
+  const catalog = [{ id: 'n', name: 'Navigator SC' }, { id: 't', name: 'Taurus SC' }, { id: 'gel', name: 'Advion Ant Bait Gel' }];
+  const opened = mix.map((row) => ({ ...row, active: true, fromMix: true }));
+  const read = (note, products, rows = opened) => withTalkRules({ products, unclear: [] }, { note, usualIds: new Set(['n', 'c', 's']), mix, rows, catalog });
+  const taurus = { productId: 't', heard: 'Taurus', amount: 2, unit: 'fl_oz' };
+  const onSheet = (out) => [...out.kept.map((row) => row.productId), ...out.products.map((p) => p.productId)];
+
+  test('"Used 2 ounces of Taurus" records Taurus alone, never Navigator beside it', () => {
+    expect(onSheet(read('Used 2 fluid ounces of Taurus outside.', [taurus]))).toEqual(['t']);
+  });
+  test('the usual with Taurus is the usual with Taurus in place of Navigator', () => {
+    expect(onSheet(read('Did the usual with 2 ounces of Taurus.', [taurus]))).toEqual(['c', 's', 't']);
+    expect(onSheet(read('Did the usual with 2 ounces of Taurus.', [taurus], [])).sort()).toEqual(['c', 's', 't']);
+  });
+  test('both named, both stay', () => {
+    expect(onSheet(read('Navigator in front, 2 ounces of Taurus in back.', [{ productId: 'n', amount: null }, taurus]))).toEqual(['n', 'n', 't']);
+  });
+  test('a Navigator amount set by hand is asked about, and one the technician picked stays', () => {
+    const own = read('Used 2 ounces of Taurus.', [taurus], [{ ...opened[0], amountPicked: true }]);
+    expect([own.dropped, own.unclear]).toEqual([[], [{ heard: 'Navigator SC', reason: 'negated_product' }]]);
+    expect(onSheet(read('Used 2 ounces of Taurus.', [taurus], [{ productId: 'n', name: 'Navigator SC', active: true, added: true }]))).toEqual(['n', 't']);
+  });
+  test('a gel leaves Navigator on', () => {
+    expect(read('Used gel.', [{ productId: 'gel' }]).dropped).toEqual([]);
+  });
+});

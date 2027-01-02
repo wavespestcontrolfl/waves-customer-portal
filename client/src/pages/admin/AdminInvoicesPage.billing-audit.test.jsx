@@ -310,7 +310,7 @@ describe("finding 6: receipt delivery is reported per channel", () => {
       ],
     });
     const dialog = await openReceiptDialog(invoice);
-    const note = dialog.getByRole("textbox", { name: "Note in the email (optional)" });
+    const note = dialog.getByRole("textbox", { name: "Note in the email" });
     expect(note).toBeEnabled();
     fireEvent.click(
       dialog.getByRole("button", { name: "Send receipt", exact: true }),

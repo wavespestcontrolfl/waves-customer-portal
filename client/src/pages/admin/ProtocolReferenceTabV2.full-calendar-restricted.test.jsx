@@ -42,9 +42,9 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 it("technician: the full calendar has no Mat$/Lab$ columns and the service-program card has no cost strip", async () => {
   viewerRole = "technician";
   render(<ProtocolReferenceTabV2 />);
-  await screen.findByText("Tier Legend");
+  await screen.findByText("Tier legend");
   fireEvent.click(screen.getByRole("button", { name: "View full calendar" }));
-  await screen.findByText("Primary Applications");
+  await screen.findByText("Primary applications");
   expect(screen.queryByText("Mat$")).not.toBeInTheDocument();
   expect(screen.queryByText("Lab$")).not.toBeInTheDocument();
   expect(screen.getByText("Tiers")).toBeInTheDocument();
@@ -58,7 +58,7 @@ it("technician: the full calendar has no Mat$/Lab$ columns and the service-progr
 it("the full calendar's button says whether the calendar is open", async () => {
   viewerRole = "admin";
   render(<ProtocolReferenceTabV2 />);
-  await screen.findByText("Tier Legend");
+  await screen.findByText("Tier legend");
   const show = screen.getByRole("button", { name: "View full calendar" });
   expect(show).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(show);
@@ -68,9 +68,9 @@ it("the full calendar's button says whether the calendar is open", async () => {
 it("control: an admin still sees the Mat$/Lab$ columns with their figures and the cost strip", async () => {
   viewerRole = "admin";
   render(<ProtocolReferenceTabV2 />);
-  await screen.findByText("Tier Legend");
+  await screen.findByText("Tier legend");
   fireEvent.click(screen.getByRole("button", { name: "View full calendar" }));
-  await screen.findByText("Primary Applications");
+  await screen.findByText("Primary applications");
   expect(screen.getByText("Mat$")).toBeInTheDocument();
   expect(screen.getByText("Lab$")).toBeInTheDocument();
   expect(screen.getByText("$14.17")).toBeInTheDocument();

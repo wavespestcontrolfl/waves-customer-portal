@@ -21,6 +21,11 @@ const mockStore = jest.fn();
 jest.mock('../services/messaging/send-customer-message', () => ({ ...jest.requireActual('../services/messaging/send-customer-message'), sendCustomerMessage: (input) => mockText(input) }));
 jest.mock('../services/email-template-library', () => ({ ...jest.requireActual('../services/email-template-library'), sendTemplate: (input) => mockEmail(input) }));
 jest.mock('../services/sendgrid-mail', () => ({ ...jest.requireActual('../services/sendgrid-mail'), isConfigured: () => true }));
+let mockAuditFails = false;
+jest.mock('../services/audit-log', () => {
+  const real = jest.requireActual('../services/audit-log');
+  return { ...real, recordAuditEvent: async (event) => { if (mockAuditFails) throw new Error('no audit'); return real.recordAuditEvent(event); } };
+});
 jest.mock('@aws-sdk/client-s3', () => ({ ...jest.requireActual('@aws-sdk/client-s3'), S3Client: jest.fn(() => ({ send: (...args) => mockStore(...args) })) }));
 jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn(async () => 'https://files.example.invalid/x') }));
 
@@ -1027,6 +1032,316 @@ postgres('the Invoices page of a technician who handles billing', () => {
       expect(staleStoredCopyReason(mockEmail.mock.calls.at(-1)[0].categories)).toMatch(/the plan, who owes it/);
     }
     expect(sent).toEqual([]);
+  });
+
+  const YEAR = { termStart: etDateString(), amount: 400, serviceType: 'Quarterly Pest Control', visitCount: 4, coverageCadence: 'quarterly' };
+  const PREPAYS = [['annual-prepay-invoice', {}], ['annual-prepay', { method: 'check', reference: '1042' }]];
+  const termsOf = (customerId) => db('annual_prepay_terms').where({ customer_id: customerId });
+  // A customer with one home and no bill yet.
+  const household = async (customer = {}) => {
+    const { id, customer_id: customerId } = await bill(me.id, {}, { address_line1: '1 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205', ...customer });
+    await db('invoices').where({ id }).del();
+    await db('customer_properties').insert({ customer_id: customerId, label: 'Main', is_primary: true, active: true, address_line1: '1 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' });
+    return customerId;
+  };
+
+  test('a visit that is free, or another year\'s, is not offered as the first of a new prepaid year', async () => {
+    const customerId = await household();
+    const [year] = await db('annual_prepay_terms').insert({ customer_id: customerId, plan_label: 'Synthetic', term_start: '2001-01-01', term_end: '2002-01-01', prepay_amount: 400, status: 'cancelled' }).returning('id');
+    const visits = [{}, { is_callback: true }, { annual_prepay_term_id: year.id }];
+    await db('scheduled_services').insert(visits.map((fields, i) => ({ customer_id: customerId, technician_id: me.id, scheduled_date: days(30 + i), service_type: 'Quarterly Pest Control', status: 'pending', is_callback: false, annual_prepay_term_id: null, ...fields })));
+    const { body } = await call('GET', `/customers/${customerId}`);
+    const later = body.upcomingScheduled.filter(({ scheduled_date: date }) => String(date).slice(0, 10) >= days(30));
+    expect(later.map((visit) => visit.prepay_skips)).toEqual([false, true, true]);
+    expect(later[2]).not.toHaveProperty('annual_prepay_term_id');
+  });
+
+  test('a prepaid year: billed without being sent, or recorded as cash or a check, and sent by their own send', async () => {
+    const billed = await household();
+    const made = await call('POST', `/customers/${billed}/annual-prepay-invoice`, { ...YEAR, planLabel: 'Mine', chargeInPerson: true, allowOverlap: true, acknowledgeNoticedAmount: true });
+    expect(made).toEqual({ status: 201, body: { success: true, invoice: { id: expect.any(String), invoice_number: expect.any(String), total: expect.anything() }, settledByDepositCredit: false, sendNext: true } });
+    const [term] = await termsOf(billed);
+    // Made for the year: voided, not undone.
+    expect((await call('GET', `/invoices/${made.body.invoice.id}?full=1`)).body.annual_prepay).toMatchObject({ removable: false });
+    expect(term).toMatchObject({ prepay_invoice_id: made.body.invoice.id, status: 'payment_pending', prepay_amount: '400.00', plan_label: 'Quarterly Pest Control Annual Prepay' });
+    expect([sent, (await row('invoices', made.body.invoice.id)).status]).toEqual([[], 'draft']);
+    expect((await call('POST', `/invoices/${made.body.invoice.id}/send`, { firstDelivery: true })).status).toBe(200);
+    expect(sent.length).toBeGreaterThan(0);
+
+    const paid = await household();
+    expect((await call('POST', `/customers/${paid}/annual-prepay`, { ...YEAR, method: 'zelle' })).status).toBe(409);
+    expect((await call('POST', `/customers/${paid}/annual-prepay`, YEAR)).status).toBe(409);
+    // No start: sent twice it would be next year's too. No whole cent: a year nobody can pay. Two plans: it could pay for either.
+    for (const [path, more] of PREPAYS) {
+      for (const [fields, why] of [[{ termStart: undefined }, /date the year starts/], [{ amount: 0.001 }, /Enter an amount/], [{ serviceType: undefined }, /Choose the service/], [{ serviceType: ' ' }, /Choose the service/]]) expect((await call('POST', `/customers/${paid}/${path}`, { ...YEAR, ...more, ...fields })).body.error).toMatch(why);
+    }
+    const plans = await db('scheduled_services').insert([1, 2].map(() => ({ customer_id: paid, technician_id: me.id, scheduled_date: days(30), service_type: 'Quarterly Pest Control', status: 'pending', is_recurring: true }))).returning('id');
+    for (const [path, more] of PREPAYS) expect((await call('POST', `/customers/${paid}/${path}`, { ...YEAR, ...more })).body.error).toMatch(/more than one Quarterly Pest Control plan/);
+    await db('scheduled_services').whereIn('id', plans.map(({ id }) => id)).del();
+    expect(await billsOf(paid)).toEqual([]);
+    expect(await call('POST', `/customers/${paid}/annual-prepay`, { ...YEAR, method: 'check', reference: '1042' })).toMatchObject({ status: 201, body: { success: true, sendNext: false } });
+    expect(await termsOf(paid)).toEqual([expect.objectContaining({ status: 'active' })]);
+    expect(await billsOf(paid)).toEqual([expect.objectContaining({ status: 'paid', payment_method: 'check', payment_reference: '1042' })]);
+    // The check waits for its bank deposit, and the payment names it. Cash does not.
+    const [check] = await db('check_deposits').where({ customer_id: paid });
+    expect(check).toMatchObject({ amount_cents: 40000, check_number: '1042', status: 'received', recorded_by_tech_id: me.id });
+    expect((await db('payments').where({ customer_id: paid }).first()).metadata).toMatchObject({ check_deposit_id: check.id });
+    await bells(3);
+    expect(await told(/billed a prepaid year of Quarterly Pest Control \(\$400\.00\)/)).toBe(true);
+    expect(await told(/recorded a prepaid year of Quarterly Pest Control \(\$400\.00\)/)).toBe(true);
+    // Saved, and the step after it failed: it is said to be saved, and the admins are told all the same.
+    const cash = await household();
+    mockAuditFails = true;
+    const failed = await call('POST', `/customers/${cash}/annual-prepay`, { ...YEAR, method: 'cash' });
+    mockAuditFails = false;
+    expect([failed, (await termsOf(cash)).length]).toEqual([{ status: 201, body: expect.objectContaining({ success: true, sendNext: false }) }, 1]);
+    expect(await db('check_deposits').where({ customer_id: cash })).toEqual([]);
+    expect((await bells(4)).filter((title) => /annual prepay/.test(title))).toHaveLength(3);
+    // Tax on top of the check they hold: billed, yes; recorded as paid, no.
+    const shop = await household({ property_type: 'commercial' });
+    expect((await call('POST', `/customers/${shop}/annual-prepay`, { ...YEAR, method: 'check' })).body.error).toMatch(/Sales tax is added/);
+    expect([(await billsOf(shop)).length, (await db('check_deposits').where({ customer_id: shop })).length]).toEqual([0, 0]);
+    // A history line that cannot be written takes nothing with it, and a year that did not stay is never said to be saved.
+    await db.raw('ALTER TABLE activity_log ADD CONSTRAINT synthetic_no_prepay CHECK (action NOT LIKE \'annual_prepay%\') NOT VALID');
+    try {
+      for (const [path, more] of PREPAYS) {
+        const quiet = await household();
+        expect((await call('POST', `/customers/${quiet}/${path}`, { ...YEAR, ...more })).status).toBe(201);
+        expect([(await billsOf(quiet)).length, (await termsOf(quiet)).length]).toEqual([1, 1]);
+      }
+    } finally { await db.raw('ALTER TABLE activity_log DROP CONSTRAINT synthetic_no_prepay'); }
+    const Renewals = require('../services/annual-prepay-renewals');
+    const createTerm = Renewals.createTermForAnnualPrepay;
+    const broken = jest.spyOn(Renewals, 'createTermForAnnualPrepay').mockImplementationOnce(async (fields) => {
+      const term = await createTerm(fields);
+      await fields.conn.raw('SELECT 1/0').catch(() => {});
+      return term;
+    });
+    const nobody = await household();
+    expect(await call('POST', `/customers/${nobody}/annual-prepay-invoice`, YEAR)).toEqual({ status: 500, body: { error: 'The prepaid year was not saved. Try again.' } });
+    expect(await billsOf(nobody)).toEqual([]);
+    broken.mockRestore();
+    // A second year over the same dates.
+    for (const [path, more] of PREPAYS) expect((await call('POST', `/customers/${paid}/${path}`, { ...YEAR, ...more, termStart: etDateString(), allowOverlap: true })).status).toBe(409);
+    expect(await termsOf(paid)).toHaveLength(1);
+  });
+
+  test('a bill of theirs becomes a prepaid year for its own total, and back', async () => {
+    const customerId = await household();
+    const mine = await db('invoices').insert({ customer_id: customerId, token: randomUUID().replace(/-/g, '').slice(0, 24), invoice_number: `TI-${randomUUID().slice(0, 8)}`, status: 'sent', sent_at: new Date(), subtotal: 400, total: 400, line_items: JSON.stringify([{ ...LINE, quantity: 1, unit_price: 400, amount: 400 }]) }).returning('*').then(([made]) => made);
+    await db('scheduled_services').where({ customer_id: customerId }).update({ is_recurring: true, recurring_pattern: 'quarterly' });
+    const mark = (body = {}, id = mine.id) => call('POST', `/invoices/${id}/annual-prepay`, { customerId, termStart: etDateString(), months: 12, prepayAmount: 400, coverageServiceType: 'Quarterly Pest Control', coverageVisitCount: 4, coverageCadence: 'quarterly', ...body });
+    const unmark = (id = mine.id, body = {}) => call('DELETE', `/invoices/${id}/annual-prepay`, { customerId, termStart: etDateString(), ...body });
+    const termId = async () => (await row('invoices', mine.id)).annual_prepay_term_id;
+    const Renewals = require('../services/annual-prepay-renewals');
+    const whileSaved = async (act) => {
+      const spy = jest.spyOn(Renewals, 'acquireTermiteGateAtEntry').mockImplementationOnce(async () => { await giveAway(mine); });
+      const answer = await act();
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+      await db('scheduled_services').where({ customer_id: customerId }).update({ technician_id: me.id });
+      return answer;
+    };
+    // The form opens with the service they really have.
+    expect((await call('GET', `/invoices/${mine.id}?full=1`)).body).toMatchObject({ annual_prepay: null, suggested_coverage: { serviceType: 'Quarterly Pest Control', cadence: 'quarterly' } });
+    for (const body of [{ customerId: randomUUID() }, { customerId: undefined }, { prepayAmount: 500 }, { prepayAmount: undefined }, { planLabel: 'Auto-generated from accepted estimate #x' }]) expect((await mark(body)).status).toBe(409);
+    // On a payment plan: a prepaid year gets no plan, so this one becomes no year.
+    const [plan] = await db('payment_plans').insert({ invoice_id: mine.id, customer_id: customerId, total_balance: 400, payment_amount: 200, payment_frequency: 'monthly', plan_start_date: days(0), next_payment_date: days(7), status: 'active' }).returning('id');
+    expect((await mark()).body.error).toMatch(/on a payment plan/);
+    await db('payment_plans').where({ id: plan.id }).del();
+    expect((await whileSaved(mark)).status).toBe(409);
+    // A year that names no service would skip the check against the years they have, and take one over.
+    for (const coverageServiceType of [undefined, '  ']) expect((await mark({ coverageServiceType, coverageVisitCount: undefined })).body.error).toMatch(/Choose the service/);
+    // Money already on the bill would start the year at once.
+    for (const fields of [{ status: 'paid', paid_at: new Date() }, { status: 'prepaid' }, { paid_at: new Date() }, { payment_recorded_at: new Date() }, { credit_applied: 100 }, { status: 'processing' }]) {
+      await db('invoices').where({ id: mine.id }).update(fields);
+      expect((await mark()).body.error).toMatch(/has a payment on it/);
+      await db('invoices').where({ id: mine.id }).update({ status: 'sent', paid_at: null, payment_recorded_at: null, credit_applied: 0 });
+    }
+    for (const status of ['paid', 'processing', 'disputed']) {
+      const [payment] = await db('payments').insert({ customer_id: customerId, amount: 400, status, payment_date: days(0), metadata: { invoice_id: mine.id } }).returning('id');
+      expect((await mark()).body.error).toMatch(/has a payment on it/);
+      await db('payments').where({ id: payment.id }).del();
+    }
+    // A card payment open, or a charge nobody knows the end of.
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: 'pi_synthetic' });
+    expect((await mark()).body.error).toMatch(/card payment open/);
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: null });
+    const charges = jest.spyOn(require('../services/stripe'), 'assertNoInvoiceChargeReconciliationPending').mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'STRIPE_AMBIGUOUS_OUTCOME' }));
+    expect((await mark()).body.error).toMatch(/card payment open/);
+    charges.mockRestore();
+    // Somebody else pays for the customer, though this bill's own visit is theirs to pay.
+    const [payer] = await db('payers').insert({ display_name: 'Synthetic Property Management' }).returning('id');
+    const [visit] = await db('scheduled_services').where({ customer_id: customerId }).select('id');
+    await db('customers').where({ id: customerId }).update({ payer_id: payer.id });
+    await db('scheduled_services').where({ id: visit.id }).update({ self_pay_override: true });
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: visit.id });
+    expect((await mark()).body.error).toMatch(/Someone else pays/);
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: null });
+    await db('scheduled_services').where({ id: visit.id }).update({ self_pay_override: false });
+    await db('customers').where({ id: customerId }).update({ payer_id: null });
+    // Nor for a visit still to come.
+    await db('scheduled_services').where({ id: visit.id }).update({ payer_id: payer.id });
+    expect((await mark()).body.error).toMatch(/Someone else pays/);
+    await db('scheduled_services').where({ id: visit.id }).update({ payer_id: null });
+    // A deposit already taken off the bill.
+    await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify([{ ...LINE, quantity: 1, unit_price: 500, amount: 500 }, { description: 'Deposit', quantity: 1, unit_price: -100, amount: -100, category: 'deposit_credit' }]) });
+    expect((await mark()).body.error).toMatch(/has a payment on it/);
+    await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify(mine.line_items) });
+    // A year that only the year itself ties to this bill.
+    const [loose] = await db('annual_prepay_terms').insert({ customer_id: customerId, prepay_invoice_id: mine.id, plan_label: 'Synthetic', term_start: '2001-01-01', term_end: '2002-01-01', prepay_amount: 400, status: 'payment_pending' }).returning('id');
+    expect((await mark()).body.error).toMatch(/already has a prepaid year/);
+    // A termite agreement waiting for the customer's signature is a year too.
+    const [agreement] = await db('estimates').insert({ customer_id: customerId, status: 'accepted', token: randomUUID(), annual_plan_activation_status: 'awaiting_signature' }).returning('id');
+    await db('annual_prepay_terms').where({ id: loose.id }).update({ prepay_invoice_id: null, status: 'cancelled' });
+    expect((await mark()).body.error).toMatch(/awaiting the customer's signature/);
+    await db('estimates').where({ id: agreement.id }).del();
+    const twins = await db('scheduled_services').insert([1, 2].map(() => ({ customer_id: customerId, technician_id: me.id, scheduled_date: days(30), service_type: 'Quarterly Pest Control', status: 'pending', is_recurring: true }))).returning('id');
+    expect((await mark()).body.error).toMatch(/more than one Quarterly Pest Control plan/);
+    await db('scheduled_services').whereIn('id', twins.map(({ id }) => id)).del();
+    // The bill of a finished visit of a year, before either side names the other.
+    const [ofYear] = await db('scheduled_services').where({ customer_id: customerId }).select('id');
+    await db('annual_prepay_terms').where({ id: loose.id }).update({ prepay_invoice_id: null });
+    await db('scheduled_services').where({ id: ofYear.id }).update({ annual_prepay_term_id: loose.id });
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: ofYear.id });
+    expect((await mark()).body.error).toMatch(/already has a prepaid year/);
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: null });
+    await db('scheduled_services').where({ id: ofYear.id }).update({ annual_prepay_term_id: null });
+    await db('annual_prepay_terms').where({ id: loose.id }).del();
+    // A plan no longer sold that they never had, and a station setup still to bill.
+    expect((await mark({ coverageServiceType: 'Lawn Care', planLabel: 'Lawn Care', coverageVisitCount: 4 })).body.error).toMatch(/retired for new sales/);
+    const setups = jest.spyOn(require('../services/secure-appointment-plans'), 'findDirectRodentSetupObligationForCoverage').mockResolvedValueOnce({ amount: 99, anchorId: null });
+    expect((await mark()).body.error).toMatch(/still owes the \$99\.00 bait station setup/);
+    setups.mockRestore();
+    // Another home that only a colleague's visit knows of.
+    const other = await person('technician');
+    const [away] = await db('scheduled_services').insert({ customer_id: customerId, technician_id: other.id, scheduled_date: etDateString(), service_type: 'Quarterly Pest Control', status: 'confirmed', service_address_line1: '9 Elsewhere Ave', service_address_city: 'Sarasota', service_address_state: 'FL', service_address_zip: '34236' }).returning('id');
+    expect((await mark()).body.error).toMatch(/more than one home/);
+    await db('scheduled_services').where({ id: away.id }).del();
+    // Monthly dues, or another plan, that the year would silence.
+    await db('customers').where({ id: customerId }).update({ billing_mode: 'monthly_membership', monthly_rate: 50, active: true });
+    expect((await mark()).body.error).toMatch(/monthly membership/);
+    await db('customers').where({ id: customerId }).update({ billing_mode: null, monthly_rate: null });
+    const [lawn] = await db('scheduled_services').insert({ customer_id: customerId, technician_id: me.id, scheduled_date: days(20), service_type: 'Lawn Care', status: 'pending', is_recurring: true }).returning('id');
+    expect((await mark()).body.error).toMatch(/another active recurring plan/);
+    await db('scheduled_services').where({ id: lawn.id }).del();
+    expect([await termId(), await termsOf(customerId)]).toEqual([null, []]);
+
+    expect(await mark({ monthlyRate: 1 })).toEqual({ status: 200, body: { ok: true } });
+    expect(await termsOf(customerId)).toEqual([expect.objectContaining({ prepay_amount: '400.00', monthly_rate: null, status: 'payment_pending' })]);
+    expect((await call('GET', `/invoices/${mine.id}?full=1`)).body.annual_prepay).toMatchObject({ coverageServiceType: 'Quarterly Pest Control', coverageVisitCount: 4, termStart: expect.stringMatching(new RegExp(`^${etDateString()}`)), removable: true });
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: 'pi_synthetic' });
+    expect((await call('GET', `/invoices/${mine.id}?full=1`)).body.annual_prepay).toMatchObject({ removable: false });
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: null });
+    expect((await mark()).body.error).toMatch(/already has a prepaid year/);
+
+    await giveAway(mine);
+    expect((await unmark()).status).toBe(404);
+    await db('scheduled_services').where({ customer_id: customerId }).update({ technician_id: me.id });
+    await db('customer_properties').insert({ customer_id: customerId, label: 'Other', is_primary: false, active: true, address_line1: '2 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' });
+    expect((await unmark()).body.error).toMatch(/more than one home/);
+    await db('customer_properties').where({ customer_id: customerId, label: 'Other' }).del();
+    // The customer's open card payment is left alone.
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: 'pi_synthetic' });
+    const retire = jest.spyOn(require('../services/invoice-manual-payment'), 'retireOpenPaymentIntentBeforeSettlement');
+    expect((await unmark()).body.error).toMatch(/card payment open/);
+    expect(retire).not.toHaveBeenCalled();
+    retire.mockRestore();
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: null });
+    expect((await whileSaved(unmark)).status).toBe(409);
+    // Not the year, or the customer, the box showed.
+    for (const body of [{ customerId: randomUUID() }, { customerId: undefined }, { termStart: days(1) }, { termStart: undefined }]) expect((await unmark(mine.id, body)).body.error).toMatch(/prepaid year changed/);
+    // A yearly plan's own bill, and one the office put on a payment plan.
+    for (const field of [{ annual_plan_version: 1 }, { renewed_from_term_id: (await termsOf(customerId))[0].id }]) {
+      await db('annual_prepay_terms').where({ customer_id: customerId }).update(field);
+      expect((await unmark()).body.error).toMatch(/yearly plan/);
+      await db('annual_prepay_terms').where({ customer_id: customerId }).update({ annual_plan_version: null, renewed_from_term_id: null });
+    }
+    const [later] = await db('payment_plans').insert({ invoice_id: mine.id, customer_id: customerId, total_balance: 400, payment_amount: 200, payment_frequency: 'monthly', plan_start_date: days(0), next_payment_date: days(7), status: 'active' }).returning('id');
+    expect((await unmark()).body.error).toMatch(/on a payment plan/);
+    await db('payment_plans').where({ id: later.id }).del();
+    // Billed as a year, or with a deposit on it: undoing would leave a bill for nothing, or money with no year.
+    for (const [line, why] of [[{ category: 'Annual prepay' }, /Void it instead/], [{ category: 'deposit_credit', amount: -1 }, /deposit on it/]]) {
+      await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify([{ ...LINE, ...line }]) });
+      expect((await unmark()).body.error).toMatch(why);
+    }
+    await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify(mine.line_items) });
+    expect(await termId()).not.toBeNull();
+    // Undone, and the bill cannot be read back after: still undone.
+    const readBack = jest.spyOn(require('../services/invoice'), 'getById').mockRejectedValue(new Error('unreadable'));
+    expect(await unmark()).toEqual({ status: 200, body: { ok: true } });
+    expect(readBack).toHaveBeenCalledTimes(1);
+    readBack.mockRestore();
+    expect(await termId()).toBeNull();
+    expect((await unmark()).body.error).toMatch(/not a prepaid year any more/);
+    // One undone is made again by the office.
+    expect((await mark()).body.error).toMatch(/already has a prepaid year/);
+    await db('annual_prepay_terms').where({ customer_id: customerId }).del();
+    expect(await bells(2)).toHaveLength(2);
+    expect(await told(/marked a prepaid year \(\$400\.00\)/)).toBe(true);
+    expect(await told(/removed the prepaid year \(\$400\.00\)/)).toBe(true);
+
+    // A home they do not visit, a third party's bill, and a colleague's.
+    await db('customer_properties').insert({ customer_id: customerId, label: 'Other', is_primary: false, active: true, address_line1: '2 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' });
+    expect((await mark()).body.error).toMatch(/more than one home/);
+    const theirs = await bill((await person('technician')).id);
+    expect([(await mark({}, theirs.id)).status, (await unmark(theirs.id)).status]).toEqual([404, 404]);
+    expect(sent).toEqual([]);
+  });
+
+  test('a renewal starts from the price before tax, without the one-time setup, and only for who handles billing', async () => {
+    const customerId = await household();
+    const [inv] = await db('invoices').insert({ customer_id: customerId, token: randomUUID().replace(/-/g, '').slice(0, 24), invoice_number: `TI-${randomUUID().slice(0, 8)}`, status: 'paid', paid_at: new Date(), subtotal: 499, tax_rate: 0.07, tax_amount: 34.93, total: 533.93, line_items: JSON.stringify([{ description: 'Annual prepay', quantity: 1, unit_price: 400, amount: 400 }, { description: 'Bait station setup fee', quantity: 1, unit_price: 99, amount: 99 }]) }).returning('id');
+    await db('annual_prepay_terms').insert({ customer_id: customerId, prepay_invoice_id: inv.id, plan_label: 'Synthetic', term_start: etDateString(), term_end: '2099-01-01', prepay_amount: 533.93, next_term_prepay_amount: 550, coverage_service_type: 'Quarterly Pest Control', coverage_visit_count: 4, coverage_cadence: 'quarterly', status: 'active' });
+    const renewal = { coverageCadence: 'quarterly', prepayInvoiceSubtotal: 499, prepaySetupFeeAmount: 99, nextTermPrepayAmount: 550 };
+    const [term] = (await call('GET', `/customers/${customerId}`)).body.annualPrepayTerms;
+    expect(term).toMatchObject({ prepayAmount: 533.93, ...renewal });
+    for (const key of ['renewalNotes', 'monthlyRate', 'prepayInvoiceId']) expect(term).not.toHaveProperty(key);
+    mockStaff = { ...me, can_manage_billing: false };
+    try {
+      const [plain] = (await call('GET', `/customers/${customerId}`)).body.annualPrepayTerms;
+      expect(plain).toMatchObject({ prepayAmount: 533.93 });
+      for (const key of Object.keys(renewal)) expect(plain).not.toHaveProperty(key);
+    } finally { mockStaff = me; }
+  });
+
+  test('a prepaid year that is refused leaves nothing behind', async () => {
+    const [payer] = await db('payers').insert({ display_name: 'Synthetic Property Management' }).returning('id');
+    const plans = require('../services/secure-appointment-plans');
+    const owes = plans.findDirectRodentSetupObligationForCoverage;
+    try {
+      const customerId = await household();
+      const nothing = async () => { expect([await billsOf(customerId), await termsOf(customerId)]).toEqual([[], []]); };
+      for (const [path, more] of PREPAYS) {
+        const post = (fields) => call('POST', `/customers/${customerId}/${path}`, { ...YEAR, ...more, ...fields });
+        for (const field of ['note', 'serviceType']) expect((await post({ [field]: 'x Auto-generated from accepted estimate #x' })).status).toBe(409);
+        // Given away, or a payer named, after the route let it in and just before it is saved.
+        for (const [change, undo, status] of [
+          [() => giveAway({ customer_id: customerId }), () => db('scheduled_services').where({ customer_id: customerId }).update({ technician_id: me.id }), 409],
+          [() => db('customers').where({ id: customerId }).update({ payer_id: payer.id }), () => db('customers').where({ id: customerId }).update({ payer_id: null }), 409],
+        ]) {
+          const spy = jest.spyOn(plans, 'findDirectRodentSetupObligationForCoverage').mockImplementationOnce(async (...args) => { await change(); return owes(...args); });
+          expect((await post({})).status).toBe(status);
+          spy.mockRestore();
+          await undo();
+        }
+        await nothing();
+      }
+      // A home they do not visit.
+      await db('customer_properties').insert({ customer_id: customerId, label: 'Other', is_primary: false, active: true, address_line1: '2 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' });
+      for (const [path, more] of PREPAYS) expect((await call('POST', `/customers/${customerId}/${path}`, { ...YEAR, ...more })).body.error).toMatch(/more than one home/);
+      await nothing();
+      expect(sent).toEqual([]);
+      expect(await bells(1)).toEqual([]);
+      // A colleague's customer.
+      const theirs = await bill((await person('technician')).id);
+      for (const [path, more] of PREPAYS) expect((await call('POST', `/customers/${theirs.customer_id}/${path}`, { ...YEAR, ...more })).status).toBe(404);
+      expect((await call('GET', `/customers/${theirs.customer_id}/deposit-credit`)).status).toBe(404);
+      expect(await call('GET', `/customers/${customerId}/deposit-credit`)).toEqual({ status: 200, body: { credit: null } });
+    } finally {
+      await db('customers').where({ payer_id: payer.id }).update({ payer_id: null });
+      await db('payers').where({ id: payer.id }).del();
+    }
   });
 
   test('the pause Auto Pay put on can be cleared, and one the office set cannot', async () => {

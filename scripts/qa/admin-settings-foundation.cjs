@@ -289,10 +289,10 @@ async function main() {
     await scenario('mobile deep link keeps full settings state without horizontal overflow', async () => {
       await mobile.goto(`${server.baseUrl}/admin/settings?tab=usage`);
       await mobile.getByText('Portal usage', { exact: true }).waitFor();
-      await mobile.getByRole('button', { name: '7 days' }).click();
+      await mobile.getByLabel('Time', { exact: true }).selectOption('7');
       await Promise.all([
         mobile.waitForResponse((response) => response.url().includes('/api/admin/usage/summary?days=7&scope=all')),
-        mobile.getByRole('button', { name: 'Everyone' }).click(),
+        mobile.getByLabel('People', { exact: true }).selectOption('all'),
       ]);
       // Portal Usage is companion-owned; this scenario asserts the deep link,
       // the retained state, and the overflow guard, not the shared foundation.

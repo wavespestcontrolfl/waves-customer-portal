@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -118,7 +118,7 @@ it("offers Retry when suppressions fail to load, with no Refresh button", async 
   }));
   render(<EmailTemplatesPanelV2 />);
   fireEvent.click(await screen.findByRole("button", { name: "Suppressions" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Suppressions load failed: List offline");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Suppressions could not load. List offline.");
   expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
   fail = false;
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -236,8 +236,8 @@ it("clears previous template settings and disables writes while switching templa
   expect(screen.getByRole("button", { name: "New draft" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Send test" })).toBeDisabled();
 
-  await act(async () => rejectB(new Error("Detail load failed")));
-  expect(await screen.findByText(/Template load failed: Detail load failed/)).toBeInTheDocument();
+  await act(async () => rejectB(new Error("Detail offline")));
+  expect(await screen.findByText("The template could not load. Detail offline.")).toBeInTheDocument();
   openTab("Settings");
   expect(screen.queryByRole("button", { name: "Save settings" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "New draft" })).toBeDisabled();
@@ -260,4 +260,37 @@ it("deletes only the named email template after explicit confirmation", async ()
   fireEvent.click(remove);
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Delete template" })); });
   expect(deleted).toEqual([expect.stringMatching(/\/admin\/email-templates\/welcome$/)]);
+});
+
+it("offers Retry on a template that failed to load, and reads it again", async () => {
+  const template = { id: "sample", template_key: "welcome", name: "Welcome", mode: "service", status: "draft", draft_count: 1 };
+  const version = { id: "v1", version_number: 1, status: "draft", subject: "Hello", blocks: [{ type: "cta", label: "Open", url_variable: "" }] };
+  let fail = true;
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    if (!String(url).endsWith("/welcome")) return { ok: true, json: async () => ({ templates: [template], groups: [] }) };
+    if (fail) return { ok: false, status: 404, json: async () => ({ error: "template not found" }) };
+    return { ok: true, json: async () => ({ template, versions: [version], fixtures: [] }) };
+  }));
+  render(<EmailTemplatesPanelV2 />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("The template could not load. Template not found.");
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByDisplayValue("Hello")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  // A draft says so once on its row, and the version beside its title is only a number.
+  expect(screen.queryByText("Draft waiting")).not.toBeInTheDocument();
+  expect(screen.getByText("v1")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add button" })).toBeInTheDocument();
+});
+
+it("shows suppressions in plain words, each value labelled for a phone", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url) => ({ ok: true, json: async () => (String(url).includes("/suppressions?")
+    ? { suppressions: [{ id: "one", email: "one@example.invalid", suppression_type: "spam_complaint", status: "active", source: "admin_manual" }], stats: [{ group_key: "service_operational", suppression_type: "bounce", count: 3 }] }
+    : { templates: [], groups: [{ key: "service_operational", name: "Service notices" }] }) })));
+  render(<EmailTemplatesPanelV2 />);
+  fireEvent.click(await screen.findByRole("button", { name: "Suppressions" }));
+  const row = (await screen.findByText("one@example.invalid")).closest("tr");
+  expect(within(row).getByText("Spam complaint")).toHaveAttribute("data-label", "Type");
+  expect(within(row).getByText("Admin manual")).toHaveAttribute("data-label", "Source");
+  expect(screen.getByText("Service notices, bounce: 3")).toBeInTheDocument();
 });

@@ -1267,6 +1267,11 @@ const OPEN_DAY_WINDOWS = CUSTOMER_HOUR_GRID;
 // office-point lookup covers the whole service area without leaking
 // per-customer coordinates into a weather API call chain.
 const RAIN_OFFICE_POINT = { lat: 27.4217, lng: -82.4065 };
+// A page that must wait on another outside answer before its list (the county check) calls this first: the list then
+// joins the same forecast read instead of starting it after that wait.
+const readRainOutlook = () => require('../services/weather-forecast')
+  .getDailyRainOutlookBounded(RAIN_OFFICE_POINT.lat, RAIN_OFFICE_POINT.lng)
+  .catch(() => null);
 
 function inTimeOfDay(startTimeHHMM, timeOfDay) {
   if (!timeOfDay || timeOfDay === 'any') return true;
@@ -2522,9 +2527,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // caller) reads no forecast at all: the service's backup is the paid
   // Open-Meteo key.
   const rainOutlookPromise = paidLookups !== false
-    ? require('../services/weather-forecast')
-      .getDailyRainOutlookBounded(RAIN_OFFICE_POINT.lat, RAIN_OFFICE_POINT.lng)
-      .catch(() => null)
+    ? readRainOutlook()
     : null;
 
   // Rain ranking: a tier per candidate just before the sort (including online
@@ -8595,6 +8598,7 @@ router.get('/status/:code', bookingStatusLimiter, async (req, res, next) => {
 module.exports = router;
 module.exports.preferredTimePreParserGuard = preferredTimePreParserGuard;
 module.exports._internals = {
+  readRainOutlook,
   bookingPlacementSource,
   assertContactLinkedHandoffProvisional,
   suppressRecoveryIntents,
@@ -8651,6 +8655,7 @@ module.exports._internals = {
   resolveBookingDuration,
   resolveCallbackDuration,
   normalizeBookingServiceKey,
+  slotBlockedByServicePolicy,
   bookingOfferLocationKey,
   idleMinutesAgainst,
   BOOKING_FUNNEL_SERVICE_DURATIONS,

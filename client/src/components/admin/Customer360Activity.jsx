@@ -66,15 +66,14 @@ export default function Customer360Activity({ technician, timeline, filter, onFi
               <span className="c360-activity-copy"><strong>{item.title}</strong>{item.description && <span>{item.description}</span>}</span>
               <span className="c360-activity-date">{item.date ? formatDate(item.date, { month: "short", day: "numeric", year: "numeric" }).replace(thisYear, "") : "No date"}</span>
             </summary>
-            <div className="c360-activity-description">{item.description || "No additional details."}{href && <p className="mt-1"><a href={href} className="u-focus-ring inline-flex min-h-11 items-center underline">{meta.callId ? "Open call, transcript & outcome" : "Open record"}</a></p>}</div>
+            <div className="c360-activity-description">{item.description || "No details"}{href && <p className="mt-1"><a href={href} className="u-focus-ring inline-flex min-h-11 items-center underline">{meta.callId ? "Open call, transcript & outcome" : "Open record"}</a></p>}</div>
           </details>;
         })}
-        {!error && !loading && entries.length === 0 && <p className="p-4 text-14 text-ink-secondary">{terms.length ? "No matching activity." : "No activity in this category."}</p>}
+        {!error && !loading && entries.length === 0 && <p className="p-4 text-14 text-ink-secondary">{terms.length ? "No matching activity." : "No activity"}</p>}
       </div>
-      <div className="c360-activity-footer flex flex-wrap items-center justify-between gap-3">
-        {!error && <span>{entries.length} {entries.length === 1 ? "event" : "events"} loaded</span>}
-        {hasMore && !error && <Button variant="primary" className="w-full sm:w-auto" onClick={onLoadOlder} disabled={loading}>Load older activity</Button>}
-      </div>
+      {hasMore && !error && <div className="c360-activity-footer">
+        <Button variant="primary" className="w-full sm:w-auto" onClick={onLoadOlder} disabled={loading}>Load older activity</Button>
+      </div>}
     </Card>
   </section>;
 }

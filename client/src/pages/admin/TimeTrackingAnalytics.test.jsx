@@ -78,7 +78,7 @@ describe('Staff Analytics tab', () => {
     const overtime = within(card('Weekly overtime'));
     expect(overtime.getAllByRole('row')).toHaveLength(2);
     expect(overtime.getByText('7.0')).toHaveClass('text-alert-fg');
-    expect(overtime.getByText('High OT')).toBeInTheDocument();
+    expect(overtime.getByText('High overtime')).toBeInTheDocument();
   });
 
   it('shows the latest week above the chart, and a tapped week in its place', async () => {

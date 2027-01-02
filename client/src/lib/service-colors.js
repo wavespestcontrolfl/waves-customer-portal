@@ -24,7 +24,7 @@ export function detectServiceCategory(serviceType) {
   // Fertilization") are still tree & shrub — lawn wins only on an actual
   // lawn-surface token. Without this guard the /fertil|weed/ line below
   // classified those visits as lawn, diverging from the server.
-  const treeToken = /tree|shrub|ornamental|palm|arborjet/.test(s);
+  const treeToken = /tree|shrub|ornamental|palm|arborjet|bed weed/.test(s);
   const lawnSurfaceToken = /lawn|turf|sod|dethatch|top\s*dress|aerat/.test(s);
   if (treeToken && !lawnSurfaceToken && !/mosquito|termite|wdo/.test(s)) return 'tree';
   if (/lawn|turf|fertil|weed|dethatch|aerat|sod|top\s*dress/.test(s)) return 'lawn';
