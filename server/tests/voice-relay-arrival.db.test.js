@@ -81,10 +81,12 @@ maybeDescribe('the phone agent says when we will be there (live Postgres)', () =
     expect(guess).not.toMatch(/ARRIVAL:|minutes/);
   });
 
-  it('says what it said before with the switch off', async () => {
-    delete process.env.GATE_VOICE_ARRIVAL_TIME;
+  it.each(GATES.filter((key) => key.startsWith('GATE_')))('says what it said before with %s off, and asks Google nothing', async (key) => {
+    delete process.env[key];
     expect(await ask(await callerWith({}))).toMatch(/Give the window only/);
+    bouncie.calculateETAFromCoords.mockClear();
     expect(await ask(await callerWith(DRIVING))).toMatch(/EN ROUTE right now/);
+    expect(bouncie.calculateETAFromCoords).not.toHaveBeenCalled();
   });
 
   it('tells a caller from another number nothing about today', async () => {

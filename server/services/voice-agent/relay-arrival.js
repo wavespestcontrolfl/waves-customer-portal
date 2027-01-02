@@ -23,11 +23,15 @@ async function arrivalTime(db, row) {
   return status?.arrival?.sentence || null;
 }
 
+// Its own switch and the three it needs: any one off gives no sentence, before the drive or on it.
+const arrivalLive = () => gateEnvValue('GATE_VOICE_ARRIVAL_TIME') && gateEnvValue('GATE_SMS_ARRIVAL_TIME')
+  && gateEnvValue('GATE_SMS_REAL_ANSWERS') && gateEnvValue('GATE_STOPS_AWAY');
+
 // The one sentence the caller may hear, or null.
 async function arrivalSentenceFor(db, customerId, row, { enRoute, dayOnly }) {
   // On the day itself every customer may hear an hour; `dayOnly` is then a read that failed, which gives none (day-only-ai-context.js).
   // The minutes of the drive are no hour.
-  if (!gateEnvValue('GATE_VOICE_ARRIVAL_TIME') || (dayOnly && !enRoute)) return null;
+  if (!arrivalLive() || (dayOnly && !enRoute)) return null;
   try {
     return await (enRoute ? minutesAway(db, customerId, row) : arrivalTime(db, row));
   } catch (err) {
