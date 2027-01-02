@@ -429,7 +429,10 @@ const heldByEarlier = (rows) => rows.some((row) => row.person_check === 'yes' ||
 
 // "Thanks" needs no reply. "Yes" does when it answers something we asked. The daily limit is for real questions, so a closer never
 // reaches the paid draft (owner 2027-01-01). What counts as one is the office's own rule, sms-closed-thread.js.
-const readsAsCloser = (body) => require('./sms-closed-thread').closesThread(body, { awaitingAnswer: false }) || require('./sms-intent').isQuietSmsReaction(body);
+const readsAsCloser = (body) => {
+  const { closesThread, isSelfDone } = require('./sms-closed-thread');
+  return closesThread(body, { awaitingAnswer: false }) || isSelfDone(body) || require('./sms-intent').isQuietSmsReaction(body);
+};
 function noReplyNeeded(decision, recentSmsThread = [], body = '') {
   // a bare TEXT or CALL answers our own lead text, and lead-call-text-followup.js replies to it; "TEXT 请改到周五" and "Call?" say more
   if (/^[a-z\s'".,!]*$/i.test(body) && require('./sms-service-intent').parseCallTextReply(body)) return true;

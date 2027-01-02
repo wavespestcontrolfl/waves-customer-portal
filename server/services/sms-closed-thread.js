@@ -40,10 +40,14 @@ const APOLOGY_RE = /\b(?:sorry|apolog(?:y|ies|i[sz]e))\b/i;
 const HOW_CAN_I_HELP_RE = /\b(?:please\s+)?let (?:us|me) know how (?:i|we) can (?:help|accommodate|make (?:it|this) right)(?: you)?(?: in the future| next time| going forward)?(?=\s*(?:[.!\n]|$))/gi;
 const NO_HARM_RE = /^(?:no|nah|oh no)?[,.!\s]*(?:it'?s|that'?s|we'?re|i'?m)?\s*(?:all\s+good|no\s+(?:problem|worries))[.!\s]*$/i;
 
+// "Interesting, ok thanks!", "Thank you! Happy Sunday": a pleasantry beside the thanks (owner 2027-01-02).
+const INTERESTING_RE = /^(?:very\s+)?interesting[,.!\s]+(?=(?:ok(?:ay)?[,.!\s]+)?(?:thanks|thank\s+you)\b)/i;
+const HAPPY_DAY_RE = /\bhappy\s+(?:mon|tues|wednes|thurs|fri|satur|sun)day\b(?=\s*(?:[,.!]|$))/gi;
+
 const straight = (body) => String(body ?? '').replace(/[\u2018\u2019]/g, "'").trim();
 
 // The same words as the courtesy grammar knows them; anything else in the text still has to pass it.
-const plainer = (body) => straight(body).replace(/[\u2600\u{1F31E}\u{1F388}]\ufe0f?/gu, ' ').replace(GREETED_THANKS_RE, '').replace(/\s+and\s+(?=(?:a\s+)?(?:happy|merry)\b)/gi, ', ')
+const plainer = (body) => straight(body).replace(/[\u2600\u{1F31E}\u{1F388}]\ufe0f?/gu, ' ').replace(GREETED_THANKS_RE, '').replace(INTERESTING_RE, '').replace(HAPPY_DAY_RE, 'thanks').replace(/\s+and\s+(?=(?:a\s+)?(?:happy|merry)\b)/gi, ', ')
   .replace(THANKED_BY_NAME_RE, (all, thanks, name) => (KNOWN_ADDRESSEES.has(name.toLowerCase()) ? thanks : all))
   
   .replace(THANKS_FOR_COMING_RE, 'thanks').replace(WILL_WRITE_RE, 'thanks')
