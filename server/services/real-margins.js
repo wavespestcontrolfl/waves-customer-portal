@@ -41,7 +41,7 @@ const { MAX_GPS_MINUTES } = require('./visit-time-on-site');
 const { feesByVisit } = require('./visit-fees');
 const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
 const jobCosting = require('./job-costing');
-const { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, pricedLawnProgram, productsBesidePlan } = require('./planned-costs');
+const { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, pricedLawnProgram, productsBesidePlan, readCatalog } = require('./planned-costs');
 const { readUsageRows } = require('./tech-scorecard-siteone-use');
 const featureGates = require('../config/feature-gates');
 
@@ -378,10 +378,9 @@ async function catalogOf(db, visits, now) {
 }
 
 /** The newest closed month with stored financials: its booked office bills, without one a visit already carries, and what its visits kept. */
-async function officeLine(db, visits, from, buyerRate) {
-  const stored = await db('monthly_financial_snapshots').where('month', '>=', from).orderBy('month', 'desc').first('month');
-  if (!stored) return null;
-  const month = dateOnlyString(stored.month).slice(0, 7);
+async function officeLine(db, visits, closedMonth, buyerRate) {
+  if (!closedMonth) return null;
+  const month = dateOnlyString(closedMonth).slice(0, 7);
   const own = visits.filter((visit) => visit.month === month);
   const { startDate, endDate } = monthWindow(month);
   const booked = await officeLedgerCost(db, startDate, endDate);
@@ -414,15 +413,21 @@ async function causeVisits(db, visits) {
   const named = new Set(visits.filter(({ key }) => !FREE.includes(key)).map(({ serviceType }) => serviceType));
   const ids = visits.filter(({ key, visitId }) => key === 'returns' && visitId).map(({ visitId }) => visitId);
   const causes = await causesOf(db, ids, (service) => !FREE.includes(serviceKeyOf({ service_type: service, revenue: 0 })));
-  const booked = await db('scheduled_services').whereIn('id', [...causes.values()].map(({ id }) => id).filter(Boolean)).select('id', 'service_type', 'recurring_pattern');
+  const causeIds = [...causes.values()].map(({ id }) => id).filter(Boolean);
+  const booked = causeIds.length ? await db('scheduled_services').whereIn('id', causeIds).select('id', 'service_type', 'recurring_pattern') : [];
   const byId = new Map(booked.map((row) => [row.id, row]));
   return new Map([...causes].map(([visitId, { id, service }]) => [visitId, { id, name: serviceToday(byId.get(id) || { service_type: service }) }]).filter(([, { name }]) => named.has(name)));
 }
 
-/** Whether the rows shown, and the returns inside them, add up to what PostgreSQL sums from the ledger, part by part, and to the whole on both bases. */
-async function addsUp(db, { from, to, total, shown, returned }) {
-  const booked = await ledger(db, from, to).first(db.raw(`COUNT(*) AS visits, SUM(jc.revenue) AS billed, SUM(jc.products_cost) AS products,
-    SUM(jc.total_cost - jc.labor_cost - jc.drive_cost - jc.products_cost) AS other`));
+/** What PostgreSQL itself says of the days: the sums of the ledger, the finished visits left out of it up to yesterday (today's costs can
+ * still come), and the newest closed month with stored financials. */
+const closingFigures = (db, from, to, now) => ledger(db, from, to).first(db.raw(`COUNT(*) AS visits, SUM(jc.revenue) AS billed, SUM(jc.products_cost) AS products,
+    SUM(jc.total_cost - jc.labor_cost - jc.drive_cost - jc.products_cost) AS other`),
+visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('*').as('left_out'),
+db('monthly_financial_snapshots').where('month', '>=', from).max('month').as('closed_month'));
+
+/** Whether the rows shown, and the returns inside them, add up to the ledger's own sums, part by part, and to the whole on both bases. */
+function addsUp(booked, { total, shown, returned }) {
   const parts = ['visits', 'billed', 'products', 'other'];
   const all = [...shown, returned];
   return parts.every((part) => sum(all, (row) => toCents(row[part])) === toCents(booked[part]))
@@ -430,8 +435,13 @@ async function addsUp(db, { from, to, total, shown, returned }) {
     && ['yours', 'buyer'].every((basis) => !total[basis] || sum(shown, (row) => toCents(row[basis]?.cost)) === toCents(total[basis].cost));
 }
 
-/** What the plan of any visit is read from, and the goals too (planned-margins.js): the lawn program and every list of amounts. */
-const readPrograms = async (db) => ({ lawnProgram: await pricedLawnProgram(db), usage: await readUsageRows(db) });
+/** What the plan of any visit is read from, and the goals too (planned-margins.js): the product catalog, the lawn program and every list of amounts. */
+async function readPrograms(db) {
+  const catalog = await readCatalog(db);
+  return { catalog, lawnProgram: await pricedLawnProgram(db, catalog), usage: await readUsageRows(db) };
+}
+
+const suppliesIn = (catalog) => new Set(catalog.filter(({ category }) => /^\s*supplies\s*$/i.test(category)).map(({ id }) => id));
 
 /** What each visit should have used. A listed service always uses something, so a visit with nothing logged is left out, not read as a saving. */
 async function plansOf(db, rows, { lawnProgram, usage }) {
@@ -459,7 +469,7 @@ async function pricedVisits(db, from, to, { buyerOnly = false, supplies = !buyer
     fees: await feesByVisit(db, rows),
     cards: buyerOnly ? new Map() : await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to, crew),
     plans: buyerOnly ? new Map() : await plansOf(db, rows, programs),
-    supplies: new Set(!supplies ? [] : await db('products_catalog').whereRaw("LOWER(TRIM(category)) = 'supplies'").pluck('id')),
+    supplies: suppliesIn(programs ? programs.catalog : supplies ? await readCatalog(db) : []),
   };
   return { buyerRate, programs, visits: rows.map((row) => priceVisit(row, context)) };
 }
@@ -471,6 +481,7 @@ async function readMargins(db, months, now) {
   const { buyerRate, programs, visits } = await pricedVisits(db, from, to, { crew });
   const catalog = await catalogOf(db, visits, now);
   const causes = await causeVisits(db, visits);
+  const booked = await closingFigures(db, from, to, now);
   const [placed, rest] = [true, false].map((known) => visits.filter((visit) => causes.has(visit.visitId) === known));
   const named = Map.groupBy(rest.filter(({ key }) => !FREE.includes(key)), (visit) => visit.serviceType);
   const causedBy = Map.groupBy(placed, (visit) => causes.get(visit.visitId).name);
@@ -498,11 +509,11 @@ async function readMargins(db, months, now) {
     madeOver: (ids) => entryOf(rest.filter((visit) => ids.has(visit.visitId)), placed.filter((visit) => ids.has(causes.get(visit.visitId).id))),
     programs,
     total,
-    office: await officeLine(db, visits, from, buyerRate),
+    office: await officeLine(db, visits, booked.closed_month, buyerRate),
     ads: await adLines(db, from, to),
     ...(featureGates.marginGoalsLive() && { emptyTime: await emptyPaidTime(db, { from, now, crew }), van: await vanCosts({ from, to }, await crew.book(), db) }),
-    leftOut: Number((await visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('* as n').first()).n), // today's costs can still come
-    reconciled: await addsUp(db, { from, to, total, shown: [...services, ...free], returned: figures(placed, buyerRate) }),
+    leftOut: Number(booked.left_out),
+    reconciled: addsUp(booked, { total, shown: [...services, ...free], returned: figures(placed, buyerRate) }),
   };
 }
 

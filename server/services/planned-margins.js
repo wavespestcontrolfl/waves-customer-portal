@@ -25,7 +25,7 @@ const logger = require('./logger');
 const { LAWN_ROUNDS_9, ROUNDS_PER_YEAR, roundStart } = require('./lawn-rounds');
 const { lineOf, madeOf, marginLines } = require('./margin-rows');
 const { ROLES } = require('./one-time-lawn-products');
-const { PLANNED_DRIVE_MINUTES, lawnSteps, pricedLawnProgram, quotedProducts } = require('./planned-costs');
+const { PLANNED_DRIVE_MINUTES, lawnSteps, pricedLawnProgram, quotedProducts, readCatalog } = require('./planned-costs');
 const { costLineWithBlockWeight, usageOncePerPackage } = require('./product-costing');
 const { detectServiceLine } = require('./service-report/service-line-configs');
 const { rodentBaitMinutes, sizedServiceMinutes } = require('./scheduling/service-time-standards');
@@ -322,10 +322,9 @@ async function plannedService(service, context) {
 }
 
 /** The products the program names itself, by name, and the short name staff gave any product, by id. */
-async function namedCatalog(db) {
+function namedCatalog(rows) {
   const products = [SIGN, CARTRIDGE, FOAM, BORA_CARE, TERMITE_STATION, RODENT_STATION, ADJOURN, TEKKO, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY, ...BED_WEED_YEAR, ...STICKER, ...Object.values(WHOLE_LAWN).flat()].map(([name]) => name),
     ...Object.values(SPECIALTY.trenching.products).map(({ catalogProductName }) => catalogProductName)];
-  const rows = await db('products_catalog').where((q) => q.where({ active: true }).whereIn('name', products)).orWhereNotNull('display_name').select('active', 'display_name', 'id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
   return {
     catalog: new Map(rows.filter(({ active, name }) => active && products.includes(name)).map((row) => [row.name, row])),
     shortNames: new Map(rows.filter((row) => row.display_name != null).map((row) => [row.id, row.display_name])),
@@ -333,13 +332,14 @@ async function namedCatalog(db) {
 }
 
 async function readPlanned(db, now, { buyerRate, programs } = {}) {
-  const { catalog, shortNames } = await namedCatalog(db);
+  const products = programs ? programs.catalog : await readCatalog(db);
+  const { catalog, shortNames } = namedCatalog(products);
   const context = {
     db,
     year: Number(etDateString(now).slice(0, 4)),
     rate: buyerRate ?? await marginHour(db),
     usage: programs ? programs.usage : await readUsageRows(db),
-    lawnProgram: programs ? programs.lawnProgram : await pricedLawnProgram(db),
+    lawnProgram: programs ? programs.lawnProgram : await pricedLawnProgram(db, products),
     catalog,
   };
   const planned = [];
@@ -354,11 +354,11 @@ function useDisplayNames(planned, names) {
   for (const item of items) item.name = names.get(item.id) || item.name;
 }
 
-/** The goal of every service that has one. It never reads a visit. `known`: an answer of getRealMargins, whose rate, lawn program and lists of amounts it then uses. */
+/** The goal of every service that has one. It never reads a visit. `known`: an answer of getRealMargins, whose rate, catalog, lawn program and lists of amounts it then uses, so nothing is read. */
 async function plannedServices(db, { now = new Date(), known } = {}) {
   // A goal at yesterday's price is no goal: without the live prices the screen says that it did not load.
   if (pricingEngine.needsSync() && !(await pricingEngine.syncConstantsFromDB(db))) throw new Error('The live prices could not be read');
-  if (known) return readPlanned(db, now, known); // one read is left
+  if (known) return readPlanned(db, now, known);
   return db.transaction((trx) => readPlanned(trx, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 
