@@ -57,8 +57,9 @@ describeDb('facts saved on a stored lookup', () => {
       enriched: { propertyType: 'Single Family', yearBuilt: 2005, estimatedTurfSf: 7000, turfSource: 'vision' }, meta: { timestamp: savedAt.toISOString() },
     }, crypto.randomUUID());
     delete process.env.GATE_LAWN_HEIGHT_RECORD;
-    await new Promise((resolve) => { setTimeout(resolve, 300); });
     const stored = { ...reading, todaySf: 7000, todaySource: 'vision' };
+    // The size is put on the saved lookup in the background.
+    for (let i = 0; i < 400 && !(await row()).property_record._lawnHeight?.todaySource; i += 1) await new Promise((resolve) => { setTimeout(resolve, 25); });
     expect((await row()).property_record._lawnHeight).toEqual(stored);
     expect(await cache.getStoredLawnHeight(parcel, 'test-1')).toEqual(stored);
     expect(await cache.getStoredLawnHeight(parcel, 'test-2')).toBeUndefined();

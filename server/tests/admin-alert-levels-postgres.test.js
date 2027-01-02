@@ -12,6 +12,7 @@ const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const NotificationService = require('../services/notification-service');
 const { alertLevel } = require('../services/admin-alert-levels');
+const { bannersEnded } = require('./helpers/finish-background-work');
 
 describeDb('quiet and off admin alerts', () => {
   const ids = [];
@@ -56,6 +57,8 @@ describeDb('quiet and off admin alerts', () => {
     const { triggerNotification } = require('../services/notification-triggers');
     const { sendToAdminUsers } = require('../services/push-notifications');
     const applicationId = randomUUID();
+    await bannersEnded(); // the accepted estimate above rings by day, and its banner must not be counted here
+    sendToAdminUsers.mockClear();
     await db('technicians').insert({ id: admin, name: 'QA Admin', role: 'admin', active: true });
     const result = await triggerNotification('new_job_application', { applicationId, name: 'QA' });
     const [row] = await db('notifications').where({ link: `/admin/recruiting?application=${applicationId}` });

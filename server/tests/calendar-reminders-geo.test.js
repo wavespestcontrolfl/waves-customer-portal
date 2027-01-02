@@ -248,7 +248,7 @@ describe('calendar-reminders-geo ($0 free pin resolution + CAS guard)', () => {
       resolver,
       retryDelaysMs: [10],
     });
-    await new Promise((r) => setTimeout(r, 80));
+    for (let i = 0; i < 400 && !(updates.length); i += 1) await new Promise((r) => { setTimeout(r, 25); });
     expect(attempts).toBe(2);
     expect(updates).toHaveLength(1);
     expect(updates[0].cond).toEqual({
