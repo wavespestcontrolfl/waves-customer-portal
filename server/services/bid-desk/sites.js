@@ -31,14 +31,18 @@ const QUIET_MS = 90 * 24 * 60 * 60 * 1000;
 
 const wordsOf = ({ from, office }) => ({ sender: `[@.]${from}>{0,1}\\s*$`, about: office ? PURCHASING : '' });
 
-/** One read of the mailbox: { key: when that site last wrote }. */
+/**
+ * One read of the mailbox: { key: when that site last wrote }. The patterns are tried once on each sender, not on each
+ * email, and only the matching senders' mail is opened.
+ */
 async function lastMail() {
   const mailed = SITES.filter((site) => site.from);
   const columns = mailed.map((site) => {
     const { sender, about } = wordsOf(site);
     return db.raw("MAX(received_at) FILTER (WHERE from_address ~* ? AND CONCAT(subject, ' ', from_address) ~* ?) AS ??", [sender, about, site.key]);
   });
-  return db('emails').whereRaw('from_address ~* ?', [`[@.](${mailed.map((site) => site.from).join('|')})>{0,1}\\s*$`])
+  return db('emails').withMaterialized('senders', db('emails').distinct('from_address'))
+    .whereIn('from_address', db('senders').select('from_address').whereRaw('from_address ~* ?', [`[@.](${mailed.map((site) => site.from).join('|')})>{0,1}\\s*$`]))
     .whereRaw(NOT_SPAM_SQL).select(columns).first();
 }
 

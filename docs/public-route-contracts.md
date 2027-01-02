@@ -6480,7 +6480,10 @@ available yet (NOAA posts it about an hour after ET midnight), and never past th
 (the rain signal is yesterday's measured total). Both HTTP lifetimes are
 the seconds left until that instant, measured when the response is sent,
 so a result computed before ET midnight and sent after it carries
-`max-age=0, s-maxage=0`. An answer never waits more than 2.5 seconds on
+`max-age=0, s-maxage=0`. Past that instant today's own forecast (the last
+one read, or after a release the one saved in the daily history) is shown at
+once with zero lifetimes while the next is read, never one from another day.
+With none saved, an answer never waits more than 2.5 seconds on
 the weather services: it then shows today's latest reading of each
 part of the weather (the seasonal baseline when none), with the
 same zero lifetimes, and the next ask gets the full one. `/locations` stays `public, max-age=86400`.
@@ -6546,8 +6549,8 @@ posts for the marketing /social page — Instagram + Facebook Graph API,
 Google Business Profile localPosts, YouTube channel RSS; no tokens, no
 PII, returns only public post metadata
 (caption/thumbnail/permalink/timestamp), 60 req/min rate limit, 15-min
-in-memory cache (a copy up to 1 hour past that is shown while the next is
-read; an older one after 2.5 seconds) + 5-min public Cache-Control, per-source graceful failure,
+in-memory cache, first filled when the server starts (a copy up to 24 hours
+past that is shown while the next is read; an older one after 2.5 seconds) + 5-min public Cache-Control, per-source graceful failure,
 never 500s — returns an empty payload on total upstream failure).
 `/api/public/estimator/property-lookup` (write; unauthenticated lead-capture +
 parcel lookup for the estimator — no auth, no token, 5 req/hour rate limit.

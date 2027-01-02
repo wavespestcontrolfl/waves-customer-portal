@@ -39,7 +39,10 @@ function compareForecasts(current, previous) {
   };
 }
 
-async function readPreviousForecast(forecast, knex = require('../../models/db')) {
+const readPreviousForecast = (forecast, knex) => readSnapshot(forecast, weekBefore(forecast.as_of_date), knex);
+
+/** The forecast saved for this one's city and model on `day`, or null. Gives up after 750 ms. */
+async function readSnapshot(forecast, day, knex = require('../../models/db')) {
   const deadline = Date.now() + 750;
   const expired = () => new Error('History read timed out');
   // Tarn exposes cancellation of a queued acquisition; Knex's wrapper does not.
@@ -54,7 +57,7 @@ async function readPreviousForecast(forecast, knex = require('../../models/db'))
         if (timedOut || remaining <= 0) throw expired();
         return await knex(TABLE).connection(connection).where({
           location_slug: forecast.location.slug,
-          forecast_date: weekBefore(forecast.as_of_date),
+          forecast_date: day,
           model_version: forecast.model_version,
         }).first('forecast').timeout(remaining, { cancel: true });
       } finally {
@@ -121,4 +124,4 @@ async function collectDailyForecasts({ now = new Date(), knex } = {}) {
   return result;
 }
 
-module.exports = { TABLE, historyEnabled, weekBefore, compareForecasts, readPreviousForecast, saveSnapshot, collectDailyForecasts };
+module.exports = { TABLE, historyEnabled, weekBefore, compareForecasts, readPreviousForecast, readSnapshot, saveSnapshot, collectDailyForecasts };
