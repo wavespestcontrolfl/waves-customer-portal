@@ -17,6 +17,14 @@ export function whyConfirm({ status, markedWrongAt, markedWrongBy, conflict, sta
   return null;
 }
 
+/** When a code last opened the gate, as staff said there (Worked), or null. An old code whose "Last confirmed" says that day says it once. */
+export function workedOn({ lastWorkedAt, stale, lastConfirmedAt }) {
+  if (!lastWorkedAt) return null;
+  const day = dayOf(lastWorkedAt);
+  if (stale && day === dayOf(lastConfirmedAt)) return null;
+  return `Worked ${day.replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase())}`;
+}
+
 // Where the gate stands, as the office typed it.
 const pointText = (point) => (point ? `${point.lat}, ${point.lng}` : '');
 export const mapHref = (point) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${point.lat},${point.lng}`)}`;

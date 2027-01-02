@@ -20,6 +20,7 @@ import { adminFetch } from '../../utils/admin-fetch';
 import { withPassLinks } from '../../pages/tech/passLinks';
 import { ACCESS_KIND_LABELS, acceptedRowsFor, accessLinesOf } from '../../lib/schedule-access';
 import { ReportGateSheet, ResidentGateButton } from '../tech/GateNavigationPanel';
+import { workedOn } from '../../pages/admin/gates/gateWords';
 import { Button, Input, cn } from '../ui';
 
 export function lineTag(line) {
@@ -169,6 +170,7 @@ function SheetLine({ line, actions, canSayWorked, confirming, onConfirming }) {
         <div className="min-w-0">
           <div className={cn('text-14', line.unconfirmed ? 'text-warn-fg' : 'text-ink-secondary')}>{label}</div>
           <div className={valueClass(line.codeLike)} style={{ fontSize: line.codeLike ? 18 : 15, overflowWrap: 'anywhere' }}>{line.value}</div>
+          {line.lastWorkedAt && <div className="text-14 text-ink-secondary">{workedOn(line)}</div>}
         </div>
         {actions && line.entryId && (
           <div className="flex items-center gap-2" style={{ flexShrink: 0 }}>
