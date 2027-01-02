@@ -189,17 +189,16 @@ async function documentIsSettled(page) {
 // two looks in a row find it settled with no request still open.
 async function openSettledDocument(page, url) {
   const deadline = Date.now() + DOCUMENT_READY_TIMEOUT_MS;
-  const open = new Set();
-  page.on('request', (request) => open.add(request));
-  page.on('requestfinished', (request) => open.delete(request));
-  page.on('requestfailed', (request) => open.delete(request));
+  const ended = new Set();
+  page.on('requestfinished', (request) => ended.add(request));
+  page.on('requestfailed', (request) => ended.add(request));
   await page.goto(url, { waitUntil: 'load', timeout: DOCUMENT_READY_TIMEOUT_MS });
   await page.waitForSelector('.estimate-document-v1', { timeout: 10000 });
   let calmLooks = 0;
   while (calmLooks < 2) {
     if (Date.now() > deadline) throw new Error('estimate document did not finish loading');
-    const settled = await documentIsSettled(page);
-    calmLooks = settled && open.size === 0 ? calmLooks + 1 : 0;
+    const settled = await documentIsSettled(page) && (await page.requests()).every((request) => ended.has(request));
+    calmLooks = settled ? calmLooks + 1 : 0;
   }
 }
 

@@ -12,6 +12,7 @@ const ESTIMATE = { token: 'a'.repeat(64) };
 function browserWithFailures(failures) {
   const page = {
     on: jest.fn(),
+    requests: jest.fn().mockResolvedValue([]),
     goto: jest.fn().mockResolvedValue(),
     waitForSelector: jest.fn().mockResolvedValue(),
     emulateMedia: jest.fn().mockResolvedValue(),
