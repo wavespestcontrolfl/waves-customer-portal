@@ -1423,4 +1423,11 @@ describe('a spray adjuvant is labeled for what it does to the spray', () => {
   it('the perimeter insecticide keeps its residual perimeter details', () => {
     expect(applicationTechnicalExplanation(perimeterInsecticide, 'pest')[0]).toMatch(/residual exterior perimeter application/);
   });
+
+  it('the Demand CS sentence prints for Demand CS, never on another lambda-cyhalothrin spray', () => {
+    const said = (name) => applicationTechnicalExplanation({ method: 'perimeter_spray', product: { name, category: 'insecticide', active_ingredient: 'Lambda-cyhalothrin 9.7%' } }, 'pest').join(' ');
+    expect(said('Demand CS')).toContain('Demand CS is a capsule-suspension formulation');
+    expect(said('Cyzmic CS')).toContain('Cyzmic CS was used as a residual exterior perimeter application');
+    expect(said('Cyzmic CS')).not.toContain('Demand');
+  });
 });

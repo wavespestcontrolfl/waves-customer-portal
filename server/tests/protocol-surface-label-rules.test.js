@@ -16,7 +16,8 @@ test('roach jobs limit Gentrol by its label and do not ban carpet for every prod
 
 test('spider, termite and bed bug jobs carry their own label limit', () => {
   const spiders = protocols.pest.visits.find((visit) => /spiders/.test(visit.visit_type));
-  expect(spiders.safety.join('\n')).toMatch(/Demand inside:.*carpet/);
+  expect(spiders.safety.join('\n')).toMatch(/Cyzmic inside:.*carpet/);
+  expect(spiders.safety.join('\n')).toMatch(/Cyzmic outside:.*1 inch.*2 ft.*2 sq ft/);
   expect(rules(protocols.pest)).toMatch(/driveways, sidewalks and patios, spot or crack-and-crevice/);
   expect(rules(protocols.termite)).toMatch(/Termidor SC.*garage door/);
   expect(rules(protocols.bed_bug)).toMatch(/Crossfire: test a hidden spot/);
