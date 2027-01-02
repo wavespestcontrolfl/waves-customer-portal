@@ -257,6 +257,35 @@ async function executeAdminFetch(path, { redirectOn401 = true, ...options } = {}
   }
 }
 
+// Writes that carry photos as base64 text. Packed with gzip the same bytes arrive, about a
+// quarter smaller on the way, and the server's JSON parser unpacks them. Add a path only when
+// every 400 on it comes before any work is done: a refused packed body is sent once more, plain.
+const GZIP_WRITES = new Set(['/admin/lawn-assessment/assess']);
+
+// Null when this browser cannot pack it.
+async function gzippedOptions(options) {
+  if (typeof options.body !== 'string' || typeof CompressionStream === 'undefined') return null;
+  try {
+    const packed = new Response(options.body).body.pipeThrough(new CompressionStream('gzip'));
+    const body = await new Response(packed).arrayBuffer();
+    return { ...options, body, headers: { ...options.headers, 'Content-Encoding': 'gzip' } };
+  } catch {
+    return null;
+  }
+}
+
+async function sendWrite(path, options) {
+  const packed = GZIP_WRITES.has(path) ? await gzippedOptions(options) : null;
+  if (!packed) return executeAdminFetch(path, options);
+  try {
+    return await executeAdminFetch(path, packed);
+  } catch (err) {
+    // Something on the way could not read the packed body: send it plain, once.
+    if (err?.status === 400 || err?.status === 415) return executeAdminFetch(path, options);
+    throw err;
+  }
+}
+
 // redirectOn401: false hands a 401 back to the caller without navigating
 // (a caller that must first check the answer still belongs to the stored
 // token, e.g. the field workspace's staff check).
@@ -265,7 +294,7 @@ export async function adminFetch(path, { redirectOn401 = true, dedup = false, ..
     activeMutations += 1;
     inFlightGets.clear();
     try {
-      return await executeAdminFetch(path, { redirectOn401, ...options });
+      return await sendWrite(path, { redirectOn401, ...options });
     } finally {
       activeMutations = Math.max(0, activeMutations - 1);
       inFlightGets.clear();
