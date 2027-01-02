@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Tells a chat once, when a turn ends, that it is about 70% full and should move its work to one fresh chat (docs/chats-move-in-time.md).
+ * Tells a chat once, when a turn ends, that it is about 80% full and should move its work to one fresh chat (docs/chats-move-in-time.md).
  * `.claude/settings.json` runs it. Chats are condensed near 92%, and a good handover has to be written before that.
  *
  * How full: the last answer's tokens in the transcript, against the size at which this chat is condensed. The hook's own
@@ -12,7 +12,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const MOVE_AT = 70;
+const MOVE_AT = 80;
 const USUAL_ROOM = 400000;
 const LARGEST_ROOM = 1000000;
 const HELPER = /agent|workflow|teammate/i;
@@ -45,7 +45,7 @@ function percentFull(input) {
 
 const moveText = (percent) => [
   `This chat is about ${percent}% full. Read docs/chats-move-in-time.md now, then decide:`,
-  '- First check the size: `get_session` with no id shows `context_usage.max_tokens`. If it is over 400,000 and the chat is under 70% of that, go on as before.',
+  `- First check the size: \`get_session\` with no id shows \`autocompact_state.threshold\`, where the chat is condensed. Only if that is over 400,000 and the chat is under ${MOVE_AT}% of \`context_usage.max_tokens\`, go on as before.`,
   '- Only tests, a review or a release left to wait for: stay, and finish here.',
   '- In the middle of a fix, or helper agents are running: finish that step first, start nothing new, then move.',
   '- Otherwise move now: push, save the note, open ONE fresh chat, and stop when it confirms.',
