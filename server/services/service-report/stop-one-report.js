@@ -17,6 +17,7 @@
 const logger = require('../logger');
 const { visitWasPerformed } = require('../visit-outcomes');
 const { oneReportPerStopLive } = require('../../config/feature-gates');
+const { sameStopPayload } = require('../stop-reports');
 
 const LEAD_SENTENCES = 2;
 const DASHBOARDS = ['pestReportV2', 'mosquitoReportV2', 'termiteReportV2', 'cockroachReportV2'];
@@ -149,4 +150,18 @@ async function asStopReport(data, { load, build, held, seen, track }) {
   };
 }
 
-module.exports = { asStopReport, sentencesOf, takeLead };
+/** The printed (PDF) payload with its text as one paragraph, without titles. Unchanged when the gate is off. */
+function plainReport(data) {
+  return oneReportPerStopLive() ? withText(data, printedText(data), printedText(data)) : data;
+}
+
+/** The stop's reports a question is asked about: [{ name, service, data }], the opened one first. */
+async function reportsToAsk(service, data, { load, build, held, conn }) {
+  const own = { name: data.serviceDisplayName || service.service_type, service, data };
+  if (!oneReportPerStopLive() || data.commercialPartner || !visitWasPerformed(data.visitOutcome)) return [own];
+  const { sameStopServices = [] } = await sameStopPayload(service, data, conn);
+  const others = await otherReports(sameStopServices, { load, build, held });
+  return [own, ...others.map(({ name, record, data: other }) => ({ name, service: record, data: other }))];
+}
+
+module.exports = { asStopReport, plainReport, reportsToAsk, sentencesOf, takeLead };

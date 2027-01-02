@@ -53,6 +53,8 @@ jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(asyn
 
 const knex = require('knex');
 const { testPhone } = require('./helpers/test-phone');
+const { PDFDocument } = require('pdf-lib');
+const { wholeStopPdf } = require('../services/service-report/stop-pdf');
 const { etDateString } = require('../utils/datetime-et');
 const { randomUUID } = require('crypto');
 
@@ -178,6 +180,7 @@ postgres('two or more services finished at one stop', () => {
     let server;
     beforeAll(() => {
       const app = require('express')();
+      app.use(require('express').json());
       app.use('/api/reports', require('../routes/reports-public'));
       server = app.listen(0);
     });
@@ -208,7 +211,41 @@ postgres('two or more services finished at one stop', () => {
       expect((await open(f, 'lawn')).stopReport.parts.map(({ name }) => name)).toEqual([KINDS.pest[1]]);
       await new Promise((resolve) => { setTimeout(resolve, 200); });
       expect(await mockPg('service_records').where({ customer_id: f.customerId }).whereNull('report_viewed_at')).toHaveLength(0);
-      expect((await open(f, 'pest', 'pdf')).stopReport).toBeUndefined();
+      // The PDF keeps one file per service, each without titles; only the download is joined.
+      const pdf = await open(f, 'pest', 'pdf');
+      expect(pdf.stopReport).toBeUndefined();
+      expect(pdf.writerRules).toMatch(/-plain$/);
+      expect((pdf.reportSections || []).every(({ title }) => title === null)).toBe(true);
+    }));
+
+    test('the download has every finished service, and a held one is never in it', () => withStop(['pest', 'lawn', 'mosquito'], {}, async (f) => {
+      for (const kind of ['pest', 'lawn', 'mosquito']) await finish(f, kind, { technicianNotes: note(kind) });
+      const held = await recordOf(f.ids.mosquito);
+      const pagesOf = async (count) => { const doc = await PDFDocument.create(); for (let i = 0; i < count; i += 1) doc.addPage(); return Buffer.from(await doc.save()); };
+      const render = jest.fn(async () => ({ pdf: await pagesOf(2) }));
+      const own = await pagesOf(1);
+      const deps = { conn: mockPg, render, load: (where) => mockPg('service_records').where(where).first(), held: async ({ id }) => id === held.id };
+      const record = await recordOf(f.ids.pest);
+      expect(await wholeStopPdf(own, record, deps)).toBe(own);
+      process.env.GATE_ONE_REPORT_PER_STOP = 'true';
+      expect((await PDFDocument.load(await wholeStopPdf(own, record, deps))).getPageCount()).toBe(3);
+      expect(render.mock.calls.map(([id]) => id)).toEqual([(await recordOf(f.ids.lawn)).id]);
+      render.mockRejectedValue(new Error('fixture'));
+      expect(await wholeStopPdf(own, record, deps)).toBe(own);
+    }));
+
+    test('Ask Waves answers re-entry for every service of the stop, and for one with the switch off', () => withStop(['pest', 'lawn'], {}, async (f) => {
+      await finish(f, 'pest', { technicianNotes: note('pest') });
+      await finish(f, 'lawn', { technicianNotes: note('lawn') });
+      const { report_view_token: token } = await recordOf(f.ids.pest);
+      const ask = async () => (await (await fetch(`http://127.0.0.1:${server.address().port}/api/reports/${token}/ask`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: 'What did you apply today?' }),
+      })).json()).answer;
+      const alone = await ask();
+      expect(alone).not.toContain(KINDS.lawn[1]);
+      process.env.GATE_ONE_REPORT_PER_STOP = 'true';
+      const both = await ask();
+      expect(both).toBe(alone); // No product was recorded, so both services say the same: it is said once.
     }));
 
     test('a report held from the customer never joins', () => withStop(['pest', 'lawn'], {}, async (f) => {

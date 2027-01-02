@@ -11,6 +11,9 @@ This replaces two things on the live page: the four titles of [the written repor
 - A visit the customer declined, or an inspection only, keeps its own page: the shared greeting says the services are complete.
 - A report kept from the customer never joins. Any doubt leaves a service as a link.
 
+- The PDF has no titles either. The download and the stop's email carry one PDF for the whole stop, and the email has one link. Each service keeps its own re-entry and pet instructions in the email.
+- Ask Waves answers a safety, watering or product question for every service of the stop. An answer that is the same for all is given once.
+
 **Look:** no new parts.
 
 **Undo:** `GATE_ONE_REPORT_PER_STOP` off.
