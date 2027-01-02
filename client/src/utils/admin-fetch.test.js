@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { randomBytes } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { _resetRefreshSessionState } from "../lib/adminAuth";
 import { _clearInFlightAdminGets, adminFetch } from "./admin-fetch";
@@ -25,6 +27,56 @@ describe("admin session return target", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ status: 401 })));
     await expect(adminFetch("/admin/auth/me")).rejects.toMatchObject({ status: 401 });
     expect(location.href).toBe("/admin/login?next=%2Fadmin%2Fagents");
+  });
+});
+
+describe("gzip request bodies", () => {
+  const okResponse = { status: 200, ok: true, json: async () => ({ ok: true }) };
+  const refused = (status) => ({ status, ok: false, headers: new Headers(), clone: () => ({ json: async () => ({ error: "refused" }) }) });
+  const photos = JSON.stringify({ photos: [{ data: randomBytes(300000).toString("base64") }] });
+  const send = () => adminFetch("/admin/lawn-assessment/assess", { method: "POST", body: photos });
+  const stubFetch = (...responses) => {
+    const fetchMock = vi.fn();
+    responses.forEach((response) => fetchMock.mockResolvedValueOnce(response));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+
+  it("sends the same JSON about a quarter smaller, still signed in", async () => {
+    localStorage.setItem("waves_admin_token", "token-1");
+    const fetchMock = stubFetch(okResponse);
+    await send();
+    const { headers, body } = fetchMock.mock.calls[0][1];
+    expect(headers).toMatchObject({ "Content-Encoding": "gzip", "Content-Type": "application/json", Authorization: "Bearer token-1" });
+    expect(body.byteLength).toBeLessThan(photos.length * 0.8);
+    expect(gunzipSync(new Uint8Array(body)).toString()).toBe(photos);
+  });
+
+  it.each([400, 415])("sends it plain once when the packed body is refused (%i)", async (status) => {
+    const fetchMock = stubFetch(refused(status), okResponse);
+    await expect(send()).resolves.toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][1].body).toBe(photos);
+    expect(fetchMock.mock.calls[1][1].headers).not.toHaveProperty("Content-Encoding");
+  });
+
+  it.each([404, 500, 524])("never sends twice on any other failure (%i), so the photos are read once", async (status) => {
+    const fetchMock = stubFetch(refused(status), okResponse);
+    await expect(send()).rejects.toMatchObject({ status });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves every other write plain", async () => {
+    const fetchMock = stubFetch(okResponse);
+    await adminFetch("/admin/other", { method: "POST", body: photos });
+    expect(fetchMock.mock.calls[0][1].body).toBe(photos);
+  });
+
+  it("sends it plain when the browser cannot pack it", async () => {
+    vi.stubGlobal("CompressionStream", undefined);
+    const fetchMock = stubFetch(okResponse);
+    await send();
+    expect(fetchMock.mock.calls[0][1].body).toBe(photos);
   });
 });
 
