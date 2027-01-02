@@ -223,6 +223,56 @@ function isInsertTarget(stored, changes, date, techId, forceInsert) {
     || Boolean(changes.window_start && String(changes.window_start).slice(0, 5) !== String(stored.window_start).slice(0, 5));
 }
 
+// The day's stops the route drives, with the columns it reads. `dates`: several days in one read (route-days.js), where
+// `live_hold` marks the rows a read without `includeClaimedReservations` keeps.
+const LIVE_HOLD_SQL = '(scheduled_services.reservation_expires_at IS NULL OR scheduled_services.reservation_expires_at > NOW())';
+function routeStopsQuery(conn, { date, dates, includeClaimedReservations = false, markLapsedReservations = false, markLiveHolds = false }) {
+  return dayStopsQuery(conn, {
+    dateStr: date,
+    dates,
+    excludeStatuses: NOT_A_ROUTE_STOP_STATUSES,
+    select: [...COLUMNS.map(c => `scheduled_services.${c}`), ...guardedCoordSelects(conn),
+      // An unstamped row inherits the customer's premise, and the co-visit
+      // merge compares EFFECTIVE addresses (codex #4435 r3 P1).
+      ...CUSTOMER_PREMISE_ALIASES,
+      ...(markLapsedReservations ? [conn.raw('scheduled_services.reservation_expires_at <= NOW() AS reservation_lapsed')] : []),
+      ...(markLiveHolds ? [conn.raw(`${LIVE_HOLD_SQL} AS live_hold`)] : [])],
+  }).where(includeClaimedReservations ? bookedVisitOrLiveHold : q => q.whereNull('scheduled_services.reservation_expires_at')
+      .orWhereRaw('scheduled_services.reservation_expires_at > NOW()'));
+}
+
+// The visit being moved, as it is stored.
+function readStoredVisit(conn, serviceId, routeDays) {
+  const read = () => conn('scheduled_services')
+    .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
+    .where('scheduled_services.id', serviceId)
+    .first(...COLUMNS.map(c => `scheduled_services.${c}`), ...serviceLocationSelects(conn),
+      // The co-visit merge resolves an UNSTAMPED row's premise from the
+      // customer's primary address, and serviceLocationSelects exposes it as
+      // `address_line1`, not the customer_address_* keys effectivePremise
+      // reads — so an unstamped target never merged with its sibling and the
+      // staff path kept charging the phantom duration (codex #4435 r4 P1).
+      ...CUSTOMER_PREMISE_ALIASES);
+  return routeDays ? routeDays.visit(serviceId, read) : read();
+}
+// The home sizes of the visit and the day's stops. The shared read sized its own stops.
+function sizeRoute(conn, target, rows, routeDays) {
+  return routeDays ? routeDays.sizeTarget(target) : require('../property-sizing-sync').attachPropertySizing(conn, [target, ...rows]);
+}
+
+// One day's stops and blocks: from the list's shared read (route-days.js), or read now.
+function readRouteStops(conn, { routeDays, date, includeClaimedReservations, markLapsedReservations }) {
+  return routeDays ? routeDays.stops(date, { includeClaimedReservations })
+    : routeStopsQuery(conn, { date, includeClaimedReservations, markLapsedReservations });
+}
+function readRouteBlocks(conn, { routeDays, date, technicianId, includeScheduleBlocks }) {
+  return routeDays ? routeDays.blocks(date, { technicianId, includeScheduleBlocks })
+    : loadDayBlocks(conn, { date, technicianId, includeScheduleBlocks, includeReminders: Boolean(technicianId), keepInvalid: true });
+}
+function readRouteRamp(conn, { routeDays, technicianId, rampExtraMinutes }) {
+  return routeDays && rampExtraMinutes === undefined ? routeDays.ramp(technicianId) : resolveTechRampMinutes(conn, technicianId, rampExtraMinutes);
+}
+
 async function loadArrivalRouteContext({
   conn = db, serviceId, prospective, date, technicianId, excludeServiceIds = [], excludeEstimateId,
   includeClaimedReservations = false, markLapsedReservations = false,
@@ -253,18 +303,11 @@ async function loadArrivalRouteContext({
   // True when re-inserting a visit returning from hold onto its own prior slot:
   // evaluate every route insertion position rather than its stale route_order.
   forceInsert,
+  // An offer list's shared day reads (route-days.js). Never set by a hold, a save or a proof.
+  routeDays = null,
 }) {
   const stored = prospective ? { id: '__candidate__', route_order: null, created_at: now.toISOString(), ...prospective }
-    : await conn('scheduled_services')
-    .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
-    .where('scheduled_services.id', serviceId)
-    .first(...COLUMNS.map(c => `scheduled_services.${c}`), ...serviceLocationSelects(conn),
-      // The co-visit merge resolves an UNSTAMPED row's premise from the
-      // customer's primary address, and serviceLocationSelects exposes it as
-      // `address_line1`, not the customer_address_* keys effectivePremise
-      // reads — so an unstamped target never merged with its sibling and the
-      // staff path kept charging the phantom duration (codex #4435 r4 P1).
-      ...CUSTOMER_PREMISE_ALIASES);
+    : await readStoredVisit(conn, serviceId, routeDays);
   if (!stored) return null;
   const techId = technicianId === undefined
     ? (Object.prototype.hasOwnProperty.call(changes, 'technician_id') ? changes.technician_id : stored.technician_id)
@@ -293,18 +336,9 @@ async function loadArrivalRouteContext({
   // the place the save keeps, so the staff insertion rule checks that place.
   const routeOrderPinned = target.route_order != null && changes.route_order != null
     && Number(changes.route_order) !== Number(stored.route_order);
-  const rows = await dayStopsQuery(conn, {
-    dateStr: date,
-    excludeStatuses: NOT_A_ROUTE_STOP_STATUSES,
-    select: [...COLUMNS.map(c => `scheduled_services.${c}`), ...guardedCoordSelects(conn),
-      // An unstamped row inherits the customer's premise, and the co-visit
-      // merge compares EFFECTIVE addresses (codex #4435 r3 P1).
-      ...CUSTOMER_PREMISE_ALIASES,
-      ...(markLapsedReservations ? [conn.raw('scheduled_services.reservation_expires_at <= NOW() AS reservation_lapsed')] : [])],
-  }).where(includeClaimedReservations ? bookedVisitOrLiveHold : q => q.whereNull('scheduled_services.reservation_expires_at')
-      .orWhereRaw('scheduled_services.reservation_expires_at > NOW()'));
+  const rows = await readRouteStops(conn, { routeDays, date, includeClaimedReservations, markLapsedReservations });
   const capacity = capacityEnabled() || preserveCapacity;
-  const blocks = await loadDayBlocks(conn, { date, technicianId: techId, includeScheduleBlocks: capacity, includeReminders: Boolean(techId), keepInvalid: true });
+  const blocks = await readRouteBlocks(conn, { routeDays, date, technicianId: techId, includeScheduleBlocks: capacity });
   // A series mover's exclusion list names planned source rows, including
   // siblings it may already have placed on this destination. Count them in
   // live capacity. Prospective replacement callers still exclude their source.
@@ -322,8 +356,7 @@ async function loadArrivalRouteContext({
   // `alone`: the caller is about to split this service off its visit and
   // move only it ("Separate" in Edit appointment), so it is an ordinary
   // single visit for this check. Same gate; off, a grouped row is unverified.
-  const { attachPropertySizing } = require('../property-sizing-sync');
-  await attachPropertySizing(conn, [target, ...rows]);
+  await sizeRoute(conn, target, rows, routeDays);
   const movedTarget = hasLiveSibling && !prospective
     ? await resolveMovedVisitTarget(conn, { target, stored, serviceId, unit, alone }) : null;
   const grouped = hasLiveSibling && !movedTarget;
@@ -333,9 +366,9 @@ async function loadArrivalRouteContext({
     && (row.window_start || row.time_window || ['completed', 'en_route', 'on_site'].includes(row.status))
     && !(excludeEstimateId && row.source_estimate_id === excludeEstimateId && row.reservation_expires_at
       && (!includeClaimedReservations || row.customer_id == null))), planningMinutes);
-  const resolvedRamp = await resolveTechRampMinutes(conn, techId, rampExtraMinutes);
+  const resolvedRamp = await readRouteRamp(conn, { routeDays, technicianId: techId, rampExtraMinutes });
   const activeStop = fromActiveStop && date === etDateString(now) ? await loadActiveStop(conn, dayRows, techId) : null;
-  return { target: movedTarget || target, rows: await require('./told-window').withToldRanges(conn, dayRows, now),
+  return { target: movedTarget || target, rows: await require('./told-window').withToldRanges(conn, dayRows, now, { routeDays, date }),
   date, now, grouped, activeTarget, activeStop, prospective: !!prospective,
   insertTarget: isInsertTarget(stored, changes, date, techId, forceInsert),
   // Where the visit is saved now (staffPlacement).
@@ -1934,7 +1967,7 @@ async function checkArrivalPlacement({
 
 
 module.exports = {
-  arrivalWindowRoutingEnabled, pickerRoadCheckLive, saveRoadBuyLive, buySaveRoads, loadArrivalRouteContext, loadSavedRouteContext, evaluateArrivalPlacement, checkArrivalPlacement,
+  arrivalWindowRoutingEnabled, pickerRoadCheckLive, saveRoadBuyLive, buySaveRoads, loadArrivalRouteContext, routeStopsQuery, loadSavedRouteContext, evaluateArrivalPlacement, checkArrivalPlacement,
   enumerateArrivalPlacements,
   groupRouteStops, workDuration,
   prepareArrivalCapacity, verifyArrivalCapacity, persistArrivalOrder, writeRouteOrder, persistCapacityAllocation, capacityError,
