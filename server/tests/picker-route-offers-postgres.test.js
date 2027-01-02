@@ -58,6 +58,7 @@ const OFF = ['GATE_MULTI_TECH_CONFIRM', 'GATE_TECH_START_POINTS', 'GATE_TECH_SHI
 
 maybeDescribe('the route test on the reschedule and re-service pages, on real PostgreSQL', () => {
   let database; let server; let base; let techId; let customerId; let pestId; let ids; let customers;
+  const officeBells = [];
   const saved = {};
 
   beforeAll(async () => {
@@ -74,6 +75,12 @@ maybeDescribe('the route test on the reschedule and re-service pages, on real Po
     app.use(express.json());
     app.use('/reschedule', require('../routes/reschedule-public'));
     app.use('/reservice', require('../routes/reservice-public'));
+    // /reservice answers first and rings the office after, which writes rows on the customer. Each test waits for its bell.
+    const pages = require('../routes/reservice-public')._internals;
+    for (const name of ['ringReserviceBooked', 'ringReserviceVisit']) {
+      const ring = pages[name];
+      jest.spyOn(pages, name).mockImplementation((...args) => { const bell = ring(...args); officeBells.push(bell); return bell; });
+    }
     app.use((err, _req, res, _next) => res.status(err.statusCode || 500).json({ error: err.message, code: err.code }));
     await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
     base = `http://127.0.0.1:${server.address().port}`;
@@ -126,7 +133,9 @@ maybeDescribe('the route test on the reschedule and re-service pages, on real Po
     customerId = await customer(9, PIN);
   });
   afterEach(async () => {
+    await Promise.allSettled(officeBells.splice(0));
     const visits = () => database('scheduled_services').whereIn('customer_id', customers);
+    await database('activity_log').whereIn('customer_id', customers).del();
     for (const table of ['reschedule_log', 'series_moves']) await database(table).whereIn('customer_id', customers).del();
     await database('messaging_audit_log').whereIn('customer_id', customers).del();
     await database('self_booked_appointments').whereIn('customer_id', customers).del();

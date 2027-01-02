@@ -4362,11 +4362,15 @@ postgres('visit summary recipient recovery', () => {
     const lockTaken = new Promise((resolve) => { lockHeld = resolve; });
     // Hold the packet row so the handoff's FOR SHARE blocks exactly where a
     // slow lock wait would, and take the ask over while it waits.
+    let holder;
     const blocker = mockPg.transaction(async (trx) => {
+      ({ rows: [{ pid: holder }] } = await trx.raw('select pg_backend_pid() as pid'));
       await trx('visit_completion_packets').where({ id: fixture.packetId }).forUpdate().first('id');
       lockHeld();
       await lockReleased;
     });
+    const packetRowIsWaitedFor = async () => (await mockPg.raw(
+      'select exists (select 1 from pg_stat_activity where ? = any(pg_blocking_pids(pid))) as waiting', [holder])).rows[0].waiting;
     try {
       await lockTaken;
       let dispatched = false;
@@ -4377,8 +4381,10 @@ postgres('visit summary recipient recovery', () => {
         { requestId: askId },
       );
       // The pre-provider mark runs before the transaction, so it has landed
-      // by the time the handoff is blocked on the packet row.
-      await new Promise((resolve) => { setTimeout(resolve, 150); });
+      // once the handoff is blocked on the packet row. Wait for the block
+      // itself: on a busy machine a fixed wait read the ask before its mark.
+      for (let i = 0; i < 400 && !(await packetRowIsWaitedFor()); i += 1) await new Promise((resolve) => { setTimeout(resolve, 25); });
+      expect(await packetRowIsWaitedFor()).toBe(true);
       expect(await mockPg('review_requests').where({ id: askId }).first('status')).toMatchObject({ status: 'sending' });
       await mockPg('review_requests').where({ id: askId }).update({ status: 'sending', claimed_at: reclaimedAt });
       releaseLock();

@@ -357,7 +357,7 @@ describe('POST /interview/:token/book', () => {
       body: JSON.stringify({ mode: 'phone', start: OFFERED.start }),
     });
     expect(res.status).toBe(200);
-    await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; i < 400 && !(mockSendStageComms.mock.calls.length); i += 1) await new Promise((r) => { setTimeout(r, 25); });
     expect(mockSendStageComms).toHaveBeenCalledTimes(1);
     const opts = mockSendStageComms.mock.calls[0][2];
     expect(typeof opts.stillEligible).toBe('function');
