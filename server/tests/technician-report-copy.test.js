@@ -227,6 +227,10 @@ describe('summaryCopySignature — PDF cache-key component', () => {
     try {
       process.env.GATE_REPORT_WRITER_RULES = 'true';
       expect(summaryCopySignature(record({ bodyFormat: 'four_section' }))).toBe(`${keyed}-fson`);
+      // One report per stop prints the same text without titles: a cached PDF with titles never stands in for it.
+      process.env.GATE_ONE_REPORT_PER_STOP = 'true';
+      expect(summaryCopySignature(record({ bodyFormat: 'four_section' }))).toBe(`${keyed}-fson-plain`);
+      delete process.env.GATE_ONE_REPORT_PER_STOP;
       process.env.GATE_REPORT_WRITER_RULES = 'false';
       // The summary drops with the card's body; the card suffix marks the switch.
       expect(summaryCopySignature(record({ bodyFormat: 'four_section' }))).toBe('-fsoff');

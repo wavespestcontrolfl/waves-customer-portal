@@ -22,6 +22,7 @@ jest.mock('../services/service-report/dynamic-context', () => ({
 
 const knex = require('knex');
 const { testPhone } = require('./helpers/test-phone');
+const { PDFDocument } = require('pdf-lib');
 const { randomUUID } = require('crypto');
 const { etDateString } = require('../utils/datetime-et');
 const sendgrid = require('../services/sendgrid-mail');
@@ -110,6 +111,7 @@ postgres('the report emails of one stop', () => {
       serviceDisplayName: service.service_type, technicianName: 'Fixture Technician', cityState: 'Fixture City, FL', visitOutcome: 'completed', findings: [], applications: [{}, {}], advisory: {}, metrics: [] }));
     buildServiceReportDynamicContext.mockReset().mockImplementation(async ({ recordId }) => ({ reentry: { customerSummary: KINDS[kindOf.get(recordId)][3] } }));
   });
+  afterEach(() => { delete process.env.GATE_ONE_REPORT_PER_STOP; });
   afterAll(async () => { delete process.env[GATE]; if (mockPg) await mockPg.destroy(); });
 
   const withStop = async (kinds, fn) => {
@@ -300,6 +302,27 @@ postgres('the report emails of one stop', () => {
     await finish(f, 'mosquito', 1);
     await run();
     expect(sent().map(kindsIn).sort()).toEqual([['mosquito'], ['pest']]);
+  }));
+
+  test('one report per stop: one link and one PDF, and every service keeps its own instructions', () => withStop(['pest', 'mosquito'], async (f) => {
+    process.env.GATE_ONE_REPORT_PER_STOP = 'true';
+    const pages = { pest: 1, mosquito: 2 };
+    getOrRenderServiceReportPdf.mockImplementation(async (id) => {
+      const doc = await PDFDocument.create();
+      for (let i = 0; i < pages[kindOf.get(id)]; i += 1) doc.addPage();
+      return { pdf: Buffer.from(await doc.save()) };
+    });
+    await finish(f, 'pest', 2);
+    await finish(f, 'mosquito', 1);
+    await run();
+    expect(sent()).toHaveLength(1);
+    const [email] = sent();
+    expect(kindsIn(email)).toEqual(['pest', 'mosquito']);
+    const { report_view_token: token } = await mockPg('service_records').where({ id: f.records.pest }).first();
+    expect(new Set(email.text.match(/\/report\/[0-9a-f]{32}/g))).toEqual(new Set([`/report/${token}`]));
+    expect(email.subject).toBe('Your service report: what we did and what we found');
+    expect(email.attachments.map(({ filename }) => filename)).toEqual([`waves-service-report-${today}.pdf`]);
+    expect((await PDFDocument.load(Buffer.from(email.attachments[0].content, 'base64'))).getPageCount()).toBe(3);
   }));
 
   test('a missing PDF still sends the one email, and it says so', () => withStop(['pest', 'mosquito'], async (f) => {
