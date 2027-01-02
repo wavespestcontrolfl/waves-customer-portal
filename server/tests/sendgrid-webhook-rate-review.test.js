@@ -175,12 +175,13 @@ describe('SendGrid event webhook → rate review letter reconciliation', () => {
     const attempt = jest.spyOn(recovery, 'attemptRecovery').mockResolvedValue({ resent: false });
     try {
       expect((await post([event()])).status).toBe(200);
+      for (let i = 0; i < 400 && !(mockHandle.mock.calls.length); i += 1) await new Promise((r) => { setTimeout(r, 25); });
       await new Promise((r) => setTimeout(r, 20));
       expect(mockHandle).toHaveBeenCalledTimes(1);
       expect(attempt).not.toHaveBeenCalled();
       mockState.message = { ...MESSAGE, template_key: 'invoice.sent' };
       expect((await post([event()])).status).toBe(200);
-      await new Promise((r) => setTimeout(r, 20));
+      for (let i = 0; i < 400 && !(attempt.mock.calls.length); i += 1) await new Promise((r) => { setTimeout(r, 25); });
       expect(attempt).toHaveBeenCalledTimes(1);
     } finally { attempt.mockRestore(); }
   });
