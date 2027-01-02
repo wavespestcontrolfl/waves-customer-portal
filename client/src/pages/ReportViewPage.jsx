@@ -4758,8 +4758,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
   );
   const reportTools = <ReportTools data={data} mode={mode} token={token} pdfUrl={pdfUrl} onShare={share} />;
   const report = (
-    <>
-        <StopServiceTitle data={data} name={serviceDisplayName(data)} />
+    <><StopServiceTitle data={data} name={serviceDisplayName(data)} />
         {/* GATE_LAWN_REPORT_LAYOUT: LawnLayoutBody prints phone-order sections on live lawn reports; otherwise children render unchanged. */}
         <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<ReserviceLeadReport data={data} mode={mode} token={token} tools={reportTools}><PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} /></ReserviceLeadReport>}>
         <LawnLayoutSwitch
@@ -5034,7 +5033,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             complete." dedup stub (owner 2026-08-30) — any real inner content
             (V2 dashboard, legacy assessment, mowing block) keeps it. */}
         {!data.pestReportV2 && !data.mosquitoReportV2 && !termiteV2Primary && !cockroachV2Primary && !typedNarrativeOwnsSummary
-          && !((inStopReport(data) ? !data.summary && !data.rodentReportRefresh : data.isCallback && data.reserviceGateOn && todaysResultCarriesSummary && data.serviceLine === 'lawn')
+          && !((inStopReport(data) ? ![data.summary, data.rodentReportRefresh].some(Boolean) : data.isCallback && data.reserviceGateOn && todaysResultCarriesSummary && data.serviceLine === 'lawn')
             && !data.reportV2 && !data.lawnAssessment && !data.mowingHeight && !routineFindings.length) && (
           <section data-glass="card" className="sr-section visit-summary-section" id="visit-summary">
             <h2 hidden={inStopReport(data)}>Visit Summary</h2>
@@ -5303,8 +5302,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {!reviewAskOnTop && <ReviewRequestCard data={data} token={token} mode={mode} placement="bottom" />}
         </LawnLayoutSwitch>
         </PestLeadSwitch>
-    </>
-  );
+    </>);
   if (data.stopPart) return report;
   return (
     <div className={`service-report-v1${sharedTemplate ? ' customer-report-template' : ''}`} style={SERVICE_REPORT_V1_CSS_VARS}>
@@ -5315,15 +5313,11 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {/* RULE (owner 2026-07-30): the report tools (Download PDF / Share / Print / Portal Login) render at the TOP of
             EVERY service report. Exception: a re-service lead report prints them at the end (owner 2026-12-24). */}
         {!reserviceLeadActive(data, mode, lawnLayoutOn) && reportTools}
-
         <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
         <PendingAgreementBanner data={data} token={token} mode={mode} />
         <SameStopCard data={data} mode={mode} />
-        <StopReportLead
-          data={data} firstName={greetingFirstName(data)} serviceName={serviceDisplayName(data)} date={formatDate(data.serviceDate)} cleanText={cleanVisitSummary} bondLines={termiteBondLines}
-        />
-        {report}
-        {stopParts(data).map((part) => <ServiceReportV1 key={part.token} data={withoutRepeatedAppliedCard(part.data)} token={part.token} mode={mode} />)}
+        <StopReportLead data={data} firstName={greetingFirstName(data)} serviceName={serviceDisplayName(data)} date={formatDate(data.serviceDate)} cleanText={cleanVisitSummary} bondLines={termiteBondLines} />
+        {report}{stopParts(data).map((part) => <ServiceReportV1 key={part.token} data={withoutRepeatedAppliedCard(part.data)} token={part.token} mode={mode} />)}
         {/* Questions come last on every report (owner 2026-12-26). */}
         <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />
         <ServiceReportFooter live={mode === 'live'}>
