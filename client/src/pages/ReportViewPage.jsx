@@ -4542,9 +4542,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
   const pdfUrl = data.pdfUrl ? `${API_BASE}${data.pdfUrl.replace(/^\/api/, '')}` : null;
   const reportUrl = typeof window !== 'undefined' ? `${window.location.origin}/report/${token}` : `/report/${token}`;
   const serviceCoverage = normalizeServiceCoverage(data);
-  const hasApplications = (data.applications || []).length > 0;
   const dynamicContext = data.dynamicContext || {};
-  const premium = dynamicContext.premiumExperience || {};
   const isLawnReport = data.serviceLine === 'lawn' && data.lawnAssessment?.scores;
   // A live lawn report the lawn layout orders takes the story order (lawnStory.css).
   const lawnLayoutOn = lawnLayoutActive(data, mode);
@@ -4633,7 +4631,6 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
   const termiteReconciledTimeline = termiteV2Primary && Array.isArray(data.typedVisitTimeline?.visits)
     ? reconcileTermiteTimeline(data.typedVisitTimeline)
     : null;
-  const hasReentry = Boolean(dynamicContext.reentry);
   // Bed bug: the typed narrative owns the report's ONE summary surface even
   // without a Pest/Mosquito V2 hero (owner 2026-07-31) — Today's Result
   // carries the narrative body and the legacy Visit Summary card is
@@ -5040,7 +5037,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
           && !((inStopReport(data) ? !data.summary && !data.rodentReportRefresh : data.isCallback && data.reserviceGateOn && todaysResultCarriesSummary && data.serviceLine === 'lawn')
             && !data.reportV2 && !data.lawnAssessment && !data.mowingHeight && !routineFindings.length) && (
           <section data-glass="card" className="sr-section visit-summary-section" id="visit-summary">
-            {!inStopReport(data) && <h2>Visit Summary</h2>}
+            <h2 hidden={inStopReport(data)}>Visit Summary</h2>
             <ReportText
               text={visitSummaryCopy(data, { skipPromotedBody: todaysResultCarriesSummary })}
               sections={reportSections}
@@ -5328,9 +5325,8 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         <PendingAgreementBanner data={data} token={token} mode={mode} />
         <SameStopCard data={data} mode={mode} />
         <StopReportLead
-          data={data} firstName={greetingFirstName(data)} serviceName={serviceDisplayName(data)} cleanText={cleanVisitSummary}
-          meta={[formatDate(data.serviceDate), data.technician?.name || data.technicianName].filter(Boolean).join(' · ')}
-          lines={[data, ...stopParts(data).map((part) => part.data)].flatMap(termiteBondLines).map(({ label }) => label)}
+          data={data} firstName={greetingFirstName(data)} serviceName={serviceDisplayName(data)}
+          date={formatDate(data.serviceDate)} cleanText={cleanVisitSummary} bondLines={termiteBondLines}
         />
         {report}
         {stopParts(data).map((part) => <ServiceReportV1 key={part.token} data={withoutRepeatedAppliedCard(part.data)} token={part.token} mode={mode} />)}
@@ -5558,10 +5554,8 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
         // Error sentinels (404/410) never carry the flag, so they decide
         // nothing either way.
         if (d && !d.error) {
-          for (const shown of [token, ...stopParts(d).map((part) => part.token)]) {
-            if (d.staffViewer || isPreview) staffViewTokens.add(shown);
-            else staffViewTokens.delete(shown);
-          }
+          const mark = d.staffViewer || isPreview ? 'add' : 'delete';
+          [token, ...stopParts(d).map((part) => part.token)].forEach((shown) => staffViewTokens[mark](shown));
         }
         if (d?.error === 'preview_refused') setPreviewRefusal(d.message);
         mapsLoadedAt.current = Date.now();
@@ -5606,8 +5600,7 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
           treatmentMap: prev.treatmentMap
             ? { ...prev.treatmentMap, satellite: fresh.treatmentMap?.satellite ?? prev.treatmentMap.satellite }
             : prev.treatmentMap,
-          stationMap: fresh.stationMap ?? prev.stationMap, extraStationMaps: fresh.extraStationMaps ?? prev.extraStationMaps,
-          stopReport: fresh.stopReport ?? prev.stopReport,
+          stationMap: fresh.stationMap ?? prev.stationMap, extraStationMaps: fresh.extraStationMaps ?? prev.extraStationMaps, stopReport: fresh.stopReport ?? prev.stopReport,
         } : prev));
       })
       .catch(() => {})

@@ -96,7 +96,7 @@ async function otherReports(services, { load, build, held }) {
   const reports = await Promise.all(services.filter(({ reportPath }) => reportPath).map(async ({ name, reportPath }) => {
     const token = reportPath.split('/').pop();
     try {
-      const record = await load(token);
+      const record = await load({ report_view_token: token });
       if (!record || await held(record)) return null;
       const data = await build(record, token, PART_OPTIONS);
       return data.internalOnly || data.commercialPartner ? null : { token, name, data, record };
@@ -109,8 +109,8 @@ async function otherReports(services, { load, build, held }) {
 }
 
 /**
- * The live payload of a report as the whole stop's. `load(token)`, `build(record, token, options)`, `held(record)` are
- * the report route's own. `seen(record)` is told of each other report shown. Unchanged when the gate is off.
+ * The live payload of a report as the whole stop's. `load(where)`, `build(record, token, options)`, `held(record)` are
+ * the report route's own. `seen(record)` marks each other report shown as viewed; false for a staff view. Unchanged when the gate is off.
  */
 async function asStopReport(data, { load, build, held, seen }) {
   if (!oneReportPerStopLive() || data.internalOnly || data.commercialPartner) return data;
@@ -121,7 +121,7 @@ async function asStopReport(data, { load, build, held, seen }) {
   const companions = performed ? (data.companionReports || []).filter(({ internalOnly }) => !internalOnly) : [];
   // One service: its own text as one paragraph, where it always was.
   if (!others.length && !companions.length) return withText(data, printedText(data), printedText(data));
-  others.forEach(({ record }) => seen(record));
+  if (seen) others.forEach(({ record }) => seen(record).catch(() => {}));
   const own = takeLead(data);
   const parts = others.map(({ token, name, data: other }) => {
     const { lead, report } = takeLead(other);

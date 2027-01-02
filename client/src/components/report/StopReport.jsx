@@ -12,8 +12,10 @@ function listed(names) {
   return names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
-export function StopReportLead({ data, firstName, serviceName, meta, lines = [], cleanText }) {
+export function StopReportLead({ data, firstName, serviceName, date, cleanText, bondLines }) {
   if (!data.stopReport) return null;
+  const meta = [date, data.technician?.name || data.technicianName].filter(Boolean).join(' · ');
+  const lines = [data, ...stopParts(data).map((part) => part.data)].flatMap(bondLines).map(({ label }) => label);
   const names = [serviceName, ...stopParts(data).map(({ name }) => name)].map(shortName).filter(Boolean);
   return (
     <section className="service-report-hero" id="service-status">

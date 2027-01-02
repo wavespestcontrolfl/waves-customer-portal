@@ -15,8 +15,8 @@ const listed = (...tokens) => tokens.map((token) => ({ name: `${token} service`,
 
 const reports = { lawn, pest };
 const route = (over = {}) => ({
-  load: jest.fn(async (token) => ({ id: token })), build: jest.fn(async (record) => reports[record.id]()),
-  held: jest.fn(async () => false), seen: jest.fn(), ...over,
+  load: jest.fn(async ({ report_view_token: id }) => ({ id })), build: jest.fn(async (record) => reports[record.id]()),
+  held: jest.fn(async () => false), seen: jest.fn(async () => {}), ...over,
 });
 
 describe('one report per stop', () => {
