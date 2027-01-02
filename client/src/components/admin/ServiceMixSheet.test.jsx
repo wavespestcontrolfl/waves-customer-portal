@@ -80,7 +80,7 @@ describe("a pest re-service where the customer mentioned spiders", () => {
   const amounts = (name) => section(name).getAllByText(/^Add /).map((one) => one.textContent);
   const slideTo = (name, at) => fireEvent.change(section(name).getByRole("slider"), { target: { value: String(at) } });
   const tank = (name, size) => fireEvent.click(section(name).getByRole("button", { name: `${size} gal` }));
-  const NAMES = ["Onslaught FastCap", "Demand CS", /Crosscheck/i];
+  const NAMES = ["Onslaught FastCap", "Cyzmic CS", /Crosscheck/i];
   beforeEach(() => localStorage.clear());
 
   it("each product is its own section, and only Crosscheck brings the surfactant", () => {
@@ -108,13 +108,13 @@ describe("a pest re-service where the customer mentioned spiders", () => {
   it("changing the tank keeps that tank's strength for the finish, leaves the others alone, and opens there again", () => {
     show("pest", 7, "visit-1");
     const kept = (product) => visitGallonRate("visit-1", idOf(product))?.amount;
-    expect(kept("Demand CS")).toBe(0.4);
-    tank("Demand CS", 4);
-    expect(kept("Demand CS")).toBe(0.2675);
+    expect(kept("Cyzmic CS")).toBe(0.4);
+    tank("Cyzmic CS", 4);
+    expect(kept("Cyzmic CS")).toBe(0.2675);
     expect(kept("LESCO Crosscheck Plus")).toBe(0.5);
     cleanup();
     show("pest", 7, "visit-1");
-    expect(amounts("Demand CS")).toEqual(["Add 1.07 fl oz"]);
+    expect(amounts("Cyzmic CS")).toEqual(["Add 1.07 fl oz"]);
   });
 
   it("the product details, the Ask context and the protocol table give the tank's own amounts too", () => {
