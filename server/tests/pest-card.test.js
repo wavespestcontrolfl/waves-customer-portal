@@ -52,7 +52,7 @@ test('every find carries the rates, steps and safety of our own protocols, and e
   expect(insideTank.map(({ name, value }) => [name, value])).toEqual([['Atticus Antapex WSG', '10 g'], ['Gentrol IGR', '1 fl oz'], ['Water', '1 gal']]);
   expect(insideTank[1].note).toContain('Do not keep the mix overnight');
   expect(rows(roaches, 'German roaches').slice(0, 2)).toEqual([['Atticus Antapex WSG', '10 to 30 g'], ['Gentrol IGR', '1 fl oz']]);
-  expect(rows(spiders, 'Spiders')[1]).toEqual(['Demand CS', '0.2 to 0.8 fl oz']);
+  expect(rows(spiders, 'Spiders')[1]).toEqual(['Cyzmic CS', '0.2 to 0.8 fl oz']);
   const linesIn = (find) => find.parts.flatMap(({ lines = [] }) => lines);
   expect(linesIn(roaches)).toEqual(expect.arrayContaining(protocols.cockroach.safety_rules));
   expect(linesIn(spiders)).toEqual(expect.arrayContaining(protocols.pest.visits.find(({ visit }) => visit === 7).safety));
