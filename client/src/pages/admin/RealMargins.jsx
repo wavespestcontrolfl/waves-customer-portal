@@ -175,6 +175,27 @@ function EmptyTime({ time: { reason, paidHours, emptyHours, cost } }) {
   );
 }
 
+/** What the vans used beside the target on their cost cards. For information: the hour of every visit already carries it. */
+function Van({ van: { since, miles, gas, upkeep, target }, buyerRate }) {
+  const [open, setOpen] = useState(false);
+  if (!miles && !gas && !upkeep) return null;
+  const centsAMile = (dollars) => `${(dollars * 100).toFixed(1)}¢`;
+  const line = (name, goal, spent) => <div key={name} className={cn(COLUMNS, "py-1 text-14 text-ink-primary")}><span>{name}</span><span className="u-nums text-right">{target ? centsAMile(goal) : "–"}</span><span className="u-nums text-right">{miles ? centsAMile(spent / miles) : "–"}</span></div>;
+  const facts = `${since ? `Since ${day(since)}. ` : ""}Already in the $${buyerRate} hour`;
+  return (
+    <Card role="group" aria-label="Gas and van upkeep" className="max-w-[720px] overflow-hidden">
+      <PricingRow name="Gas and van upkeep" facts={facts} open={open} onToggle={() => setOpen(!open)} figure={<span className="u-nums shrink-0 text-16 font-semibold text-ink-primary">{money(gas + upkeep)}</span>}>
+        <div className="pb-4">
+          <Heads columns={["Target", "Actual"]}>{miles ? `A mile, over ${plural(miles, "mile")}${since ? ` since ${day(since)}` : ""}` : "No miles logged"}</Heads>
+          {line("Gas", target?.gas, gas)}
+          {line("Upkeep", target?.upkeep, upkeep)}
+          {line("Total", target?.gas + target?.upkeep, gas + upkeep)}
+        </div>
+      </PricingRow>
+    </Card>
+  );
+}
+
 function FreeVisits({ rows: all, driveMinutes }) {
   const rows = all.filter(({ visits }) => visits > 0);
   if (!rows.length) return null;
@@ -198,6 +219,7 @@ function Margins({ value, months, old }) {
       </ChartSlides>
       <PlannedMargins services={value.planned} target={value.targetPct} />
       {value.emptyTime && <EmptyTime time={value.emptyTime} />}
+      {value.van && <Van van={value.van} buyerRate={value.buyerRate} />}
       <Ads ads={value.ads} billed={value.total.billed} />
       <FreeVisits rows={value.free} driveMinutes={value.plannedDriveMinutes} />
     </div>
