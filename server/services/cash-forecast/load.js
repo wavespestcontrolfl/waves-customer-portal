@@ -9,14 +9,15 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const plaidSync = require('../plaid-sync');
 const StripeBanking = require('../stripe-banking');
-const { resolveBillingLane, predictCompletionBilling, monthlyDuesCollected } = require('../billing-lane');
+const { resolveBillingLane, predictCompletionBilling, loadBatchMonthlyDuesEvidence } = require('../billing-lane');
 const AnnualPrepay = require('../annual-prepay-renewals');
 const { applyOpenSelfPayPredicates, rowIsSelfPayDue } = require('../open-balance');
 const { autopayActivePredicate } = require('../autopay-eligibility');
-const { DUES_COHORT_COLUMNS, applyDuesCohort, autopayGuard, laneGuard, monthlyDuesVerdict } = require('../monthly-dues-eligibility');
+const { DUES_COHORT_COLUMNS, applyDuesCohort, autopayGuard, laneGuard, prepayIdsOn, monthlyDuesVerdict } = require('../monthly-dues-eligibility');
 const InvoiceService = require('../invoice');
 const { invoiceAmountDue } = require('../invoice-helpers');
 const { etDateString } = require('../../utils/datetime-et');
+const { runBoundedPool, effectivePoolConcurrency } = require('../../utils/bounded-pool');
 const inputs = require('./inputs');
 const { _private: engine } = require('./engine');
 
@@ -100,14 +101,22 @@ async function annualVerdicts(database, rows) {
 
 // Is a member's month of dues already paid for: a payment for the month, or a live dues invoice a visit's
 // completion minted? (billing-lane monthlyDuesCollected: completion's own check, and the dues run's
-// already-charged check.) `day` is any day of the month. A failed read counts the month as paid, so the
-// forecast never counts money it cannot place.
-async function duesMonthPaid(database, customerId, day, opts = {}) {
-  try {
-    return await monthlyDuesCollected(database, customerId, new Date(`${day}T12:00:00Z`), opts);
-  } catch (err) {
-    logger.warn(`[cash-forecast] dues read failed for customer ${customerId}: ${err.message}`);
+// already-charged check, read here for every asked customer and month at once.) `asked`: [{ customerId, day }],
+// `day` any day of the month. A failed read counts the month as paid, so the forecast never counts money it
+// cannot place.
+async function readDuesPaid(database, asked) {
+  const orPaid = (err) => {
+    logger.warn(`[cash-forecast] dues read failed: ${err.message}`);
     return true;
+  };
+  try {
+    const evidence = await loadBatchMonthlyDuesEvidence(database, asked.map((a) => a.customerId), asked.map((a) => a.day.slice(0, 7)));
+    return (customerId, day, opts) => {
+      try { return evidence.resolve(customerId, new Date(`${day}T12:00:00Z`), opts); } catch (err) { return orPaid(err); }
+    };
+  } catch (err) {
+    orPaid(err);
+    return () => true;
   }
 }
 
@@ -119,15 +128,18 @@ async function valueVisits(database, rows, { duesMonths = new Set() } = {}) {
   const annual = await annualVerdicts(database, rows);
   const values = new Map();
   const billedMonths = new Set();
-  const byDay = [...rows].sort((a, b) => a.scheduled_day.localeCompare(b.scheduled_day));
-  for (const row of byDay) {
+  const byDay = [...rows].sort((a, b) => a.scheduled_day.localeCompare(b.scheduled_day)).map((row) => {
     const annualCoverage = annual.has(String(row.id)) ? annual.get(String(row.id)) : null;
     const billed = predictedCash(row, { annualCoverage });
-    const duesDecide = billed > 0 && predictedCash(row, { annualCoverage, duesCollected: true }) !== billed;
+    return { row, billed, duesDecide: billed > 0 && predictedCash(row, { annualCoverage, duesCollected: true }) !== billed };
+  });
+  const duesPaid = await readDuesPaid(database, byDay.filter((v) => v.duesDecide)
+    .map(({ row }) => ({ customerId: row.customer_id, day: row.scheduled_day })));
+  for (const { row, billed, duesDecide } of byDay) {
     const month = `${row.customer_id}|${row.scheduled_day.slice(0, 7)}`;
     // leaving out the visit's own invoice
     const paid = duesDecide && (billedMonths.has(month) || duesMonths.has(month)
-      || await duesMonthPaid(database, row.customer_id, row.scheduled_day, { excludeScheduledServiceId: row.id }));
+      || duesPaid(row.customer_id, row.scheduled_day, { excludeScheduledServiceId: row.id }));
     if (duesDecide && !paid) billedMonths.add(month);
     values.set(String(row.id), paid ? 0 : billed);
   }
@@ -284,19 +296,25 @@ function duesBillingDays(customer, { today, to }) {
 // The 8 AM dues run's own cohort and verdict (monthly-dues-eligibility.js), judged as of each billing
 // day (a pause that ends, a card that expires, a prepay year that starts or ends), so the forecast counts
 // the dues that run would charge on that day. Like the run, a month already paid for is skipped. The
-// cheap guard first; the reads only for the rest.
+// cheap guard first; the reads only for the rest, a few members at a time. The members due on one day share
+// that day's prepay reads.
+const DUES_CHECKS_AT_ONCE = 4;
 async function readDues(database, { today, to }) {
   const rows = await applyDuesCohort(database('customers')).select(DUES_COHORT_COLUMNS);
-  const out = [];
-  for (const c of rows.filter((r) => !laneGuard(r))) {
-    for (const due of duesBillingDays(c, { today, to })) {
-      const runDay = new Date(`${due}T12:00:00Z`); // the run's morning, Eastern time
-      if (autopayGuard(c, runDay) || await duesMonthPaid(database, c.id, due)) continue;
-      const verdict = await monthlyDuesVerdict(database, c.id, { now: runDay });
-      if (verdict.eligible) out.push({ day: due, amountUsd: usd(c.monthly_rate), customerId: c.id });
-    }
-  }
-  return out;
+  const asked = rows.filter((c) => !laneGuard(c))
+    .flatMap((c) => duesBillingDays(c, { today, to }).map((day) => ({ customer: c, customerId: c.id, day, runDay: new Date(`${day}T12:00:00Z`) }))) // the run's morning, Eastern time
+    .filter((d) => !autopayGuard(d.customer, d.runDay));
+  const duesPaid = await readDuesPaid(database, asked);
+  const prepayIds = new Map();
+  const readPrepayIds = (day, dbh) => {
+    if (!prepayIds.has(day)) prepayIds.set(day, prepayIdsOn(day, dbh));
+    return prepayIds.get(day);
+  };
+  const due = asked.filter((d) => !duesPaid(d.customerId, d.day));
+  const verdicts = await runBoundedPool(effectivePoolConcurrency(database, DUES_CHECKS_AT_ONCE),
+    due.map((d) => () => monthlyDuesVerdict(database, d.customerId, { now: d.runDay, readPrepayIds })));
+  return due.filter((_, n) => verdicts[n].eligible)
+    .map((d) => ({ day: d.day, amountUsd: usd(d.customer.monthly_rate), customerId: d.customerId }));
 }
 
 async function readPrepaySales(database, { from, to }) {
