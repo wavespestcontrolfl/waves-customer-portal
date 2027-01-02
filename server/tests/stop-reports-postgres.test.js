@@ -174,6 +174,55 @@ postgres('two or more services finished at one stop', () => {
     expect(await sameStopPayload(record, {}, mockPg)).toEqual({});
   }));
 
+  describe('one report for the stop (GATE_ONE_REPORT_PER_STOP), through the real report route', () => {
+    let server;
+    beforeAll(() => {
+      const app = require('express')();
+      app.use('/api/reports', require('../routes/reports-public'));
+      server = app.listen(0);
+    });
+    afterEach(() => { delete process.env.GATE_ONE_REPORT_PER_STOP; });
+    afterAll(() => new Promise((resolve) => { server.close(resolve); }));
+    const open = async (f, kind, mode = 'live') => {
+      const { report_view_token: token } = await recordOf(f.ids[kind]);
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/reports/${token}/data?mode=${mode}`);
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    const note = (kind) => `WHAT WE DID\n\nWe finished the ${kind} work.\n\nWHAT WE FOUND\n\nThe ${kind} area looked good.`;
+    const said = (kind) => `We finished the ${kind} work. The ${kind} area looked good.`;
+
+    test('either link opens the whole stop, the open job stays listed, and both reports count as seen', () => withStop(['pest', 'lawn', 'mosquito'], {}, async (f) => {
+      await finish(f, 'pest', { technicianNotes: note('pest') });
+      await finish(f, 'lawn', { technicianNotes: note('lawn') });
+      const before = await open(f, 'pest');
+      expect(before.stopReport).toBeUndefined();
+      await mockPg('service_records').where({ customer_id: f.customerId }).update({ report_viewed_at: null });
+      process.env.GATE_ONE_REPORT_PER_STOP = 'true';
+      const fromPest = await open(f, 'pest');
+      expect(fromPest.stopReport.paragraph.map(({ text }) => text).join(' ')).toBe(`${said('pest')} ${said('lawn')}`);
+      expect(fromPest.stopReport.parts.map(({ name, data }) => [name, data.serviceLine, data.stopPart])).toEqual([[KINDS.lawn[1], 'lawn', true]]);
+      expect(fromPest.sameStopServices).toEqual([{ name: KINDS.mosquito[1], reportPath: null }]);
+      // Nothing a part carries says its words a second time.
+      expect(JSON.stringify(fromPest.stopReport.parts)).not.toContain('We finished the lawn work');
+      expect((await open(f, 'lawn')).stopReport.parts.map(({ name }) => name)).toEqual([KINDS.pest[1]]);
+      await new Promise((resolve) => { setTimeout(resolve, 200); });
+      expect(await mockPg('service_records').where({ customer_id: f.customerId }).whereNull('report_viewed_at')).toHaveLength(0);
+      expect((await open(f, 'pest', 'pdf')).stopReport).toBeUndefined();
+    }));
+
+    test('a report held from the customer never joins', () => withStop(['pest', 'lawn'], {}, async (f) => {
+      await finish(f, 'pest', { technicianNotes: note('pest') });
+      await finish(f, 'lawn', { technicianNotes: note('lawn') });
+      await mockPg('service_records').where({ scheduled_service_id: f.ids.lawn })
+        .update({ structured_notes: mockPg.raw("structured_notes::jsonb || '{\"typedReportDelivery\":\"internal_only\"}'::jsonb") });
+      process.env.GATE_ONE_REPORT_PER_STOP = 'true';
+      const page = await open(f, 'pest');
+      expect(page.stopReport).toBeUndefined();
+      expect(JSON.stringify(page)).not.toContain('lawn work');
+    }));
+  });
+
   test('any service can be the first', () => withStop(['pest', 'lawn'], {}, async (f) => {
     await finish(f, 'lawn');
     await finish(f, 'pest');
