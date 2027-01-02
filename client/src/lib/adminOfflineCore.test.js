@@ -107,6 +107,7 @@ describe('adminOfflineCore schedule cache, quote notes, hard blocks, and logout 
               text: 'Gate: #1234 (neighborhood)',
               neighborhoodEntryId: 'ng-1',
               neighborhoodEntryCode: '#1234',
+              neighborhoodLastWorkedAt: '2026-12-31T15:00:00.000Z',
               reportedWrong: false,
             },
           ],
@@ -165,7 +166,7 @@ describe('adminOfflineCore schedule cache, quote notes, hard blocks, and logout 
     expect(loaded.data.services).toHaveLength(1);
     const accessLines = accessLinesOf(loaded.data.services[0]);
     expect(accessLines).toHaveLength(1);
-    expect(accessLines[0]).toMatchObject({ label: 'Gate', value: '#1234', neighborhood: true, entryId: 'ng-1' });
+    expect(accessLines[0]).toMatchObject({ label: 'Gate', value: '#1234', neighborhood: true, entryId: 'ng-1', lastWorkedAt: '2026-12-31T15:00:00.000Z' });
 
     // Another staff user cannot read tech-1's cache.
     expect(loadOfflineScheduleSnapshot({ staffId: 'tech-2', role: 'technician', date: today, now })).toBeNull();

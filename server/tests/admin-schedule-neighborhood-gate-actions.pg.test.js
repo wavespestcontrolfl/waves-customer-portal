@@ -89,6 +89,16 @@ describeOrSkip('neighborhood gate actions on GET /api/admin/schedule', () => {
     expect(row).not.toHaveProperty('gateWaypoint');
   });
 
+  test('a code that worked at this stop carries when', async () => {
+    const tried_at = '2026-12-12T15:00:00.000Z';
+    await db('gate_code_results').insert({ neighborhood_access_id: entryId, scheduled_service_id: visitId, technician_id: admin.id, code: '4242', worked: true, tried_at, stop: visitId });
+    try {
+      expect(gateAlerts(await feedRow())).toEqual([expect.objectContaining({ neighborhoodEntryId: entryId, neighborhoodLastWorkedAt: tried_at })]);
+    } finally {
+      await db('gate_code_results').where({ neighborhood_access_id: entryId }).del();
+    }
+  });
+
   test("the neighborhood's pinned gate reaches the row as gateWaypoint, numbers only", async () => {
     await db('neighborhood_access').where({ id: entryId }).update({ gate_lat: 27.4321, gate_lng: -82.4567 });
     try {

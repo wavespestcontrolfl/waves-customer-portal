@@ -15,7 +15,7 @@ const PROFILE_KIND = { Yard: 'property_gate', Garage: 'garage', Lockbox: 'lockbo
 const CODE_LIKE = /^[#*]?[A-Za-z0-9](?:[A-Za-z0-9 -]{0,12}[A-Za-z0-9])?[#*]?$/;
 
 // One line per gate alert: { key, label, value, codeLike, kind, neighborhood,
-// unconfirmed, entryId, entryCode, reportedWrong (from any stop), failedHere
+// unconfirmed, entryId, entryCode, lastWorkedAt, reportedWrong (from any stop), failedHere
 // (from this one) }. `kind` is the access-code
 // kind the line stands for (for the dedupe against accepted codes).
 export function accessLinesOf(service) {
@@ -43,6 +43,7 @@ export function accessLinesOf(service) {
       unconfirmed: !!tag && tag[1] !== 'neighborhood',
       entryId: alert.neighborhoodEntryId || null,
       entryCode: alert.neighborhoodEntryCode || null,
+      lastWorkedAt: alert.neighborhoodLastWorkedAt,
       reportedWrong: alert.reportedWrong === true,
       failedHere: alert.failedHere === true,
     });
