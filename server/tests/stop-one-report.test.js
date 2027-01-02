@@ -16,7 +16,7 @@ const listed = (...tokens) => tokens.map((token) => ({ name: `${token} service`,
 const reports = { lawn, pest };
 const route = (over = {}) => ({
   load: jest.fn(async ({ report_view_token: id }) => ({ id })), build: jest.fn(async (record) => reports[record.id]()),
-  held: jest.fn(async () => false), seen: jest.fn(async () => {}), ...over,
+  held: jest.fn(async () => false), seen: jest.fn(async () => {}), track: true, ...over,
 });
 
 describe('one report per stop', () => {
@@ -44,6 +44,12 @@ describe('one report per stop', () => {
     const out = await asStopReport({ ...withCards(), sameStopServices: listed('other') }, route({ build: async () => withCards() }));
     expect(out.pestReportV2).toMatchObject(cards);
     expect(out.stopReport.parts[0].data.pestReportV2).toMatchObject({ techCareCard: null, protectionStreak: null });
+  });
+
+  test('a staff view marks nothing as viewed', async () => {
+    const deps = route({ track: false });
+    expect((await asStopReport({ ...pest(), sameStopServices: listed('lawn') }, deps)).stopReport.parts).toHaveLength(1);
+    expect(deps.seen).not.toHaveBeenCalled();
   });
 
   test('one service: its whole text as one paragraph, no titles, no stop header', async () => {

@@ -28,7 +28,7 @@ const PART_OPTIONS = {
 
 // Cards about the home, the season or the technician, not about this service: the opened report prints them for the whole stop.
 const printedOnce = (report) => ({
-  ...report, reviewRequestEligible: false, reportRelevance: null, lawnProgramOverview: null, stopPart: true,
+  ...report, reviewRequestEligible: false, reportRelevance: null, lawnProgramOverview: null, visitTimeline: { enabled: false }, stopPart: true,
   ...Object.fromEntries(DASHBOARDS.filter((key) => report[key]).map((key) => [key, { ...report[key], techCareCard: null, protectionStreak: null }])),
 });
 
@@ -110,9 +110,9 @@ async function otherReports(services, { load, build, held }) {
 
 /**
  * The live payload of a report as the whole stop's. `load(where)`, `build(record, token, options)`, `held(record)` are
- * the report route's own. `seen(record)` marks each other report shown as viewed; false for a staff view. Unchanged when the gate is off.
+ * the report route's own. `seen(record)` marks each other report shown as viewed, unless `track` is false (a staff view). Unchanged when the gate is off.
  */
-async function asStopReport(data, { load, build, held, seen }) {
+async function asStopReport(data, { load, build, held, seen, track }) {
   if (!oneReportPerStopLive() || data.internalOnly || data.commercialPartner) return data;
   const listed = data.sameStopServices || [];
   // A visit the customer declined never leads a page that says the services are complete: it keeps its own.
@@ -121,7 +121,7 @@ async function asStopReport(data, { load, build, held, seen }) {
   const companions = performed ? (data.companionReports || []).filter(({ internalOnly }) => !internalOnly) : [];
   // One service: its own text as one paragraph, where it always was.
   if (!others.length && !companions.length) return withText(data, printedText(data), printedText(data));
-  if (seen) others.forEach(({ record }) => seen(record).catch(() => {}));
+  if (track) others.forEach(({ record }) => seen(record).catch(() => {}));
   const own = takeLead(data);
   const parts = others.map(({ token, name, data: other }) => {
     const { lead, report } = takeLead(other);

@@ -4591,7 +4591,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
   }, [data.lawnProgramOverview?.estimateId, data.lawnProgramOverview?.packetId, mode, token]);
 
   const visitTimelineServiceType = data.coverageServiceType || data.serviceLine || data.serviceType;
-  const normalizedVisitTimeline = data.stopPart ? { enabled: false } : normalizeVisitTimeline({
+  const normalizedVisitTimeline = normalizeVisitTimeline({
     visitTimeline: data.visitTimeline,
     workflowEvents: data.workflowEvents,
     customerInteraction: data.customerInteraction,
@@ -5308,25 +5308,19 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
   if (data.stopPart) return report;
   return (
     <div className={`service-report-v1${sharedTemplate ? ' customer-report-template' : ''}`} style={SERVICE_REPORT_V1_CSS_VARS}>
-      {/* Page-local .sr-top bar removed — the WavesShell top bar (App.jsx
-          route wrap, owner 2026-07-06) provides the standard chrome. */}
-      {/* div, not <main> — WavesShell supplies the main landmark. */}
+      {/* WavesShell (App.jsx route wrap, owner 2026-07-06) supplies the top bar and the main landmark, so a div. */}
       <CustomerColumn className="sr-shell">
         {/* Staff-only shadow reports keep the internal notice on top. */}
         {mode === 'live' && data.internalOnly && <InternalReviewBar />}
-        {/* RULE (owner 2026-07-30, supersedes the 07-28 audit placement):
-            the report tools — Download PDF / Share / Print / Portal Login —
-            render at the TOP of EVERY service report, above the Waves AI
-            bar. Exception: a re-service lead report puts the answer first
-            and prints both at the end (owner 2026-12-24). */}
+        {/* RULE (owner 2026-07-30): the report tools (Download PDF / Share / Print / Portal Login) render at the TOP of
+            EVERY service report. Exception: a re-service lead report prints them at the end (owner 2026-12-24). */}
         {!reserviceLeadActive(data, mode, lawnLayoutOn) && reportTools}
 
         <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
         <PendingAgreementBanner data={data} token={token} mode={mode} />
         <SameStopCard data={data} mode={mode} />
         <StopReportLead
-          data={data} firstName={greetingFirstName(data)} serviceName={serviceDisplayName(data)}
-          date={formatDate(data.serviceDate)} cleanText={cleanVisitSummary} bondLines={termiteBondLines}
+          data={data} firstName={greetingFirstName(data)} serviceName={serviceDisplayName(data)} date={formatDate(data.serviceDate)} cleanText={cleanVisitSummary} bondLines={termiteBondLines}
         />
         {report}
         {stopParts(data).map((part) => <ServiceReportV1 key={part.token} data={withoutRepeatedAppliedCard(part.data)} token={part.token} mode={mode} />)}
