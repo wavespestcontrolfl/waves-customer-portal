@@ -1266,6 +1266,8 @@ alert says (a store, pack label, price, note, warning, or a smaller need) rewrit
 nothing left to buy and no warning closes (`closeAdminAlertKeys`). A person's Done stays done until the list grows.
 Read-only preview: `node server/scripts/weekly-buy-list.js [--json] [--date YYYY-MM-DD]`.
 
+Retired 2027-01-01 (#12576): Taurus SC in the weekly buy list. Navigator SC takes its place in the visit mix, the yearly-limit check and the spare container.
+
 **Automatic restock request open over 7 days** (owner 2026-11-27, "build fixes"; `server/services/procurement/stale-request-alert.js`, run by the
 server's daily `runVendorOrderDispatch` reconcile step, no gate: it writes admin notifications only). One standing bell per request from the
 auto-reorder sweep (`source` `auto_reorder`, any status but received or cancelled) older than 7 days. Category `system` with `bell: true`, area
