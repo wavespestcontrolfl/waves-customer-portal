@@ -5,12 +5,10 @@ Read this whole page before you plan, build, review or ask Adam anything. It lis
 **How to use it**
 
 - Something retired here is not a bug, not a gap and not a question for Adam. Code kept for old records is meant to stay.
-- **Gates:** the repo shows what a gate does, never whether it is on. Look in Settings > Features, or say "check production". Do not guess.
-- Not listed does not mean live. Search `docs/design/decisions/` (newest first), then the top comment of the file you are about to change.
-- `docs/archive/` holds old audits and finished plans. They say what was true then: never plan, build or report from them.
-- **Keep it true:** a PR that retires, replaces or brings something back changes its line here. A line needs a source and a date. Take a line out when nothing in the code or docs can mislead anyone about it any more. Keep the page under 12 KB.
-
-Every line was checked against `main` on 2026-12-28.
+- **Gates:** the repo shows what a gate does, never whether it is on. Look in Settings > Features, or say "check production".
+- Not listed does not mean live. Search `docs/design/decisions/` (newest first), then the top comment of the file you change.
+- `docs/archive/` holds old audits and finished plans. Never plan, build or report from them.
+- **Keep it true:** a PR that retires, replaces or brings something back changes its line here. A line needs a source and a date. Take a line out when nothing can mislead anyone about it. Keep the page under 12 KB.
 
 ## Money
 
@@ -35,6 +33,7 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | Quotes show every visit count, with or without pest: lawn 9, 12; shrubs 4, 6; pest 4, 6, 12; mosquito 9, 12. The portal offers both shrub plans; the phone agent gives no price. Shrub 9, 12 and Light: retired. Bed weeds are sold apart. | 2026-12-30 | `docs/design/decisions/2026-12-30-a-quote-shows-every-visit-count.md` |
 | A home buys one Cockroach Treatment for any roach. German Roach Cleanout is not sold to homes. | 2026-12-27 | `docs/design/decisions/2026-12-27-one-cockroach-treatment.md` |
 | Termite Trenching is sold. It came off the list and went back on the same day. Termite Liquid Treatment stays off. | 2026-12-28 | `docs/design/decisions/2026-12-28-termite-trenching-back-on-sale.md` |
+| The foundation spray is Navigator SC, 0.06%, twice a year. Taurus SC stays for carpenter bees and jobs that name it. | 2027-01-01 | PR #12576 |
 | Termite stations are Trelona. HexPro is not a backup, whatever a 2026-12-28 page says. A quote that says Advance still gets Advance. | 2026-12-29 | `docs/design/decisions/2026-12-29-hexpro-is-not-a-backup.md` |
 | Rodent jobs are single services put together on one estimate, never packages. | 2026-12-28 | `docs/design/decisions/2026-12-28-each-rodent-job-is-one-service.md` |
 | Waves does no lawn top dressing and no dethatching. | 2026-12-26 | PR #11393 |
