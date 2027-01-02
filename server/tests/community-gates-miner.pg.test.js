@@ -216,7 +216,7 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
     { lat: 27.446, lon: -82.400, speed: 0, t: 60 }, { lat: 27.446, lon: -82.400, speed: 0, t: 80 },
     { lat: 27.445, lon: -82.400, speed: 10, t: 100 },
   ];
-  const seedHome = async (name) => {
+  const seedHome = async (name, { gated = true } = {}) => {
     const [tech] = await trx('technicians').insert({ name: 'Sample Scan Tech', role: 'technician', employment_status: 'active', auth_token_version: 1 }).returning('id');
     const [nb] = await trx('neighborhoods').insert({
       name, county: 'Manatee', match_key: `manatee|${name.toLowerCase()} ${randomUUID()}`, source: 'office', active: true, subdivision_names: JSON.stringify([]),
@@ -231,6 +231,7 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
       address_line1: '310 Synthetic Way', city: 'Bradenton', zip: '34211', active: true, address_key: randomUUID(),
       latitude: HOME.lat, longitude: HOME.lng, neighborhood_id: nb.id, neighborhood_source: 'office',
     });
+    if (gated) await trx('neighborhood_access').insert({ neighborhood_id: nb.id, access_type: 'keypad', code: '0000', source: 'office' });
     return { nb: nb.id, techId: tech.id, customerId, propertyId };
   };
   const seedTrip = async (home, hoursAgo, points) => {
@@ -283,7 +284,7 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
     });
 
     test('a short stop where nothing says the neighborhood is gated stays a suggestion until a code is on file', async () => {
-      const home = await seedHome('Synthetic Open Meadows');
+      const home = await seedHome('Synthetic Open Meadows', { gated: false });
       await seedTrip(home, 3, drive(12));
       expect(await scan(home.nb)).toMatchObject({ gatesInserted: 1, gatesVerified: 0 });
       expect((await gatesOf(home.nb))[0]).toMatchObject({ status: 'observed', access_kind: 'unknown' });
@@ -292,6 +293,20 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
       expect(await scan(home.nb)).toMatchObject({ gatesVerified: 0 });
       await trx('neighborhood_access').insert({ neighborhood_id: home.nb, access_type: 'keypad', code: '0000', source: 'office' });
       expect(await scan(home.nb)).toMatchObject({ gatesInserted: 0, gatesVerified: 1 });
+      expect((await gatesOf(home.nb))[0].status).toBe('verified');
+    });
+
+    test('a long stop is no proof of a gate: entrances wait until a person confirms one, then the rest go live', async () => {
+      const home = await seedHome('Synthetic Traffic Light', { gated: false });
+      await seedTrip(home, 30, drive(35, TURN_BACK));
+      expect(await scan(home.nb)).toMatchObject({ gatesInserted: 1, gatesVerified: 0, gatesBlocked: 0 });
+      const [stop] = await gatesOf(home.nb);
+      expect(stop).toMatchObject({ status: 'observed', access_kind: 'guardhouse' });
+      // The saved stop is still no proof the next night.
+      expect(await scan(home.nb)).toMatchObject({ gatesVerified: 0, gatesBlocked: 0 });
+      await trx('community_gates').where({ id: stop.id }).update({ status: 'verified', verified_at: trx.fn.now(), verified_by: randomUUID() });
+      await seedTrip(home, 3, TURNED_BACK_THEN_NORTH);
+      expect(await scan(home.nb)).toMatchObject({ gatesInserted: 1, gatesVerified: 1 });
       expect((await gatesOf(home.nb))[0].status).toBe('verified');
     });
 
@@ -344,8 +359,8 @@ postgres('mineCommunityGates real Postgres safety and non-overwrite invariants',
       await seedTrip(home, 3, drive(35, TURN_BACK));
       const said = [];
       const out = await runNightlyGateScan(trx, { info: (line) => said.push(line), error: (line) => said.push(line) });
-      expect(out.would).toEqual(expect.arrayContaining([{ name: 'Synthetic Dry Run', live: 1, resident: 1, paused: 0 }]));
-      expect(said[0]).toMatch(/dry run, nothing saved: .*Synthetic Dry Run 1 live 1 resident 0 paused/);
+      expect(out.would).toEqual(expect.arrayContaining([{ name: 'Synthetic Dry Run', live: 1, resident: 1, paused: 0, proof: 'code or entry on file' }]));
+      expect(said[0]).toMatch(/dry run, nothing saved: .*Synthetic Dry Run 1 live 1 resident 0 paused \(code or entry on file\)/);
       expect(await gatesOf(home.nb)).toHaveLength(0);
       expect(await trx('gate_observations').where({ neighborhood_id: home.nb })).toHaveLength(0);
     } finally { delete process.env.GATE_ENTRANCE_AUTO_SCAN; }
