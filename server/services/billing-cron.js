@@ -616,6 +616,7 @@ const BillingCron = {
       await AnnualPrepayRenewals.getPaymentPendingCustomerIds();
 
     const todayDay = billingDay || etParts(now).day;
+    const duesDay = await DuesEligibility.readDuesDays(db, now);
     let charged = 0; let processing = 0; let skipped = 0; let failed = 0;
     // Customers this run could not charge AND left no recovery path for: the failure came
     // before any charge attempt was recorded (a read or lock error, an unpersisted deferral),
@@ -641,7 +642,7 @@ const BillingCron = {
         const catchUpMonth = pendingHoldDeferrals.get(String(customer.id));
         const holdCatchUp = catchUpMonth === `${year}-${String(month).padStart(2, '0')}`;
         if (catchUpMonth && !holdCatchUp) pendingHoldDeferrals.delete(String(customer.id));
-        if (!holdCatchUp && !isBillingDayMatch(customer.billing_day, todayDay, lastDay)) {
+        if (!holdCatchUp && !isBillingDayMatch(duesDay(customer), todayDay, lastDay)) {
           continue;
         }
 
@@ -988,8 +989,7 @@ const BillingCron = {
         // No failed row to arm: nothing will retry this customer this month.
         if (!failedPayment) unresolvedCustomerIds.push(customer.id);
 
-        const defaultRetryAt = new Date();
-        defaultRetryAt.setDate(defaultRetryAt.getDate() + RETRY_DELAYS_DAYS[0]);
+        const defaultRetryAt = addETDays(new Date(), RETRY_DELAYS_DAYS[0]);
 
         const emailChoice = failedPayment ? await paymentIssueEmailChoice(customer.id) : false;
         const { retryAt, emailDescriptor, parkedNoRetry, attemptPaymentId, metadataUpdate, logExtra } = await planRetrySchedule({
@@ -1852,9 +1852,10 @@ const BillingCron = {
           logger.warn(`[billing-cron] ESCALATED: customer id=${customer.id} — ladder ended (retries=${finalRetryCount}), pause outcome: ${pauseOutcome}`);
         } else {
           // Schedule next retry — or park until Day-6 grace expiry on hard card decline
-          const defaultNextRetry = new Date();
+          // addETDays lands in the early morning, before the 10:07 AM sweep, so the retry runs on
+          // the date the customer is emailed. A plain "now + 2 days" fell seconds after that sweep.
           const delayIndex = Math.min(newRetryCount, RETRY_DELAYS_DAYS.length - 1);
-          defaultNextRetry.setDate(defaultNextRetry.getDate() + RETRY_DELAYS_DAYS[delayIndex]);
+          const defaultNextRetry = addETDays(new Date(), RETRY_DELAYS_DAYS[delayIndex]);
 
           const emailChoice = await paymentIssueEmailChoice(customer.id);
           const { retryAt: nextRetry, emailDescriptor, parkedNoRetry, attemptPaymentId, metadataUpdate, logExtra } = await planRetrySchedule({
