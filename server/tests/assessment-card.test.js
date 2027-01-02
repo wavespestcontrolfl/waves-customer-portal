@@ -21,6 +21,6 @@ test('an inspection has no assessment card', async () => {
 test('the SOP of an assessment shows the card, and any other SOP stays as it is', async () => {
   const sop = { available: true, service: { programKey: 'assessment', visitNumber: 1 } };
   expect((await withStepCard(sop, null)).assessment.parts).toHaveLength(5);
-  const other = { ...sop, service: { programKey: 'termite', visitNumber: 6 } };
+  const other = { ...sop, service: { programKey: 'rodent', visitNumber: 8 } };
   expect(await withStepCard(other, null)).toBe(other);
 });

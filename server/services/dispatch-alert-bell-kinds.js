@@ -20,7 +20,7 @@ const DONE = 'It was checked, or fixed';
 const possessive = (who) => `${who}${/s$/i.test(who) ? "'" : "'s"}`;
 const money = (value) => `$${Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-// These ring already (no-show-tracking-rules.js, stale-visit-sweep.js, followup-due-alerts.js, attention-bell-checks.js),
+// These ring already (no-show-tracking-rules.js, followup-due-alerts.js, attention-bell-checks.js),
 // or only measure.
 const RUNG_ELSEWHERE = [
   'tech_late', 'unassigned_overdue', 'visit_not_closed_out', 'follow_up_needed', 'visit_incomplete', 'schedule_route_quality',

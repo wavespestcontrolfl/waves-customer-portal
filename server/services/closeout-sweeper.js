@@ -26,7 +26,6 @@ const { isMembershipTier, membershipDuesCoverVisit, monthlyDuesCollected } = req
 
 const CLOSEOUT_DEDUPE_PREFIX = 'closeout-sweeper';
 const ARRIVAL_WINDOW_MINUTES = 120;
-const STUCK_LOOKBACK_DAYS = 7;
 const STUCK_STATUSES = Object.freeze(['on_site', 'confirmed']);
 
 // Mirrors Billing Recovery's invoice-or-packet predicate (aliases: `sr`, `ss`)
@@ -116,14 +115,11 @@ function buildCloseoutWhy(stuckCount, unbilledCount, unbilledDollars) {
   return cutAtWord(sentence, MAX_WHY_CHARS);
 }
 
+// Today's stops only: an open stop from an earlier day has its own overdue-visit alert (attention-bell-kinds.js).
 async function loadStuckVisits(conn, today, now) {
-  const lookbackStart = etDateString(addETDays(new Date(`${today}T12:00:00Z`), -STUCK_LOOKBACK_DAYS));
   const rows = await conn('scheduled_services as ss')
     .leftJoin('customers as c', 'c.id', 'ss.customer_id')
-    .whereRaw(
-      "(ss.scheduled_date::text = ? OR (ss.status = 'on_site' AND ss.scheduled_date::text >= ? AND ss.scheduled_date::text <= ?))",
-      [today, lookbackStart, today],
-    )
+    .whereRaw('ss.scheduled_date::text = ?', [today])
     .whereIn('ss.status', STUCK_STATUSES)
     .whereNull('c.deleted_at')
     .where((q) => q.whereNull('ss.held_at').orWhereNotNull('ss.hold_released_at'))
@@ -313,7 +309,7 @@ async function runCloseoutSweep({ now = new Date(), conn = db } = {}) {
     bell: true,
     refreshOnDedupe: true,
     ringOnRefresh: false,
-    detail: `Open stops (today + 7d on-site): ${stuckVisits.length} stop(s). Unbilled completed (7d): ${unbilledVisits.length} stop(s) totaling $${unbilledDollars.toFixed(2)}.`,
+    detail: `Open stops today: ${stuckVisits.length} stop(s). Unbilled completed (7d): ${unbilledVisits.length} stop(s) totaling $${unbilledDollars.toFixed(2)}.`,
     metadata: {
       stuck_visit_ids: stuckVisits.map((v) => String(v.id)),
       unbilled_visit_ids: unbilledVisits.map((v) => String(v.id)),

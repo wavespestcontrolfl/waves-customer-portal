@@ -344,7 +344,7 @@ describe('codex r1 — required emissions keep ringing', () => {
       'alert', 'system', 'service', 'lead', 'estimate', 'agents', 'schedule',
       'schedule_conflict', 'payout', 'token_alert', 'tax', 'review',
       'credential', 'customer', 'call_pipeline_drift',
-      'social_compliance_rejected', 'content', 'stale_visit_sweep',
+      'social_compliance_rejected', 'content',
       'wdo_report_attention', 'email_digest', 'eval_regression',
       'service-prefs', 'email_alert', 'email_rescue', 'email_rescue_review', 'payroll',
     ];

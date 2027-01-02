@@ -77,6 +77,19 @@ const LEFT_OUT = Object.freeze({
   export_payouts: 'makes a file',
 });
 
+// The key each of these stands on, where the 7 AM check watches that key (token-health.js). While it reads the key as
+// refused, the owner's alert already names it, so the look-up gets no second alert (owner 2027-01-01).
+const KEY_OF = Object.freeze({
+  get_mercury_account: 'mercury', get_railway_status: 'railway', get_railway_deployments: 'railway', get_railway_logs: 'railway',
+  get_railway_variable_names: 'railway', get_sentry_top_issues: 'sentry', get_sentry_new_issues: 'sentry',
+  get_growthbook_experiments: 'growthbook', get_growthbook_features: 'growthbook', get_dataforseo_balance: 'dataforseo',
+  get_apify_status: 'apify', get_sticker_mule_orders: 'sticker_mule', get_ga4_snapshot: 'google_analytics', get_gmail_reputation: 'google_postmaster',
+});
+async function refusedKeys() {
+  const rows = await db('token_credentials').where({ status: 'expired' }).select('platform');
+  return new Set(rows.map((row) => row.platform));
+}
+
 const PROBES = Object.freeze([...RINGS, ...PORTAL, ...OUTSIDE]);
 
 function withTimeout(promise) {
@@ -151,12 +164,14 @@ async function runBrokenLookupsCheck({ ask = answers, wait = (ms) => new Promise
     names = await broken(names, ask);
   }
   await saveState({ checkedAt: now().toISOString(), broken: names });
-  if (!names.length) {
+  const refused = names.some((name) => KEY_OF[name]) ? await refusedKeys() : new Set();
+  const unsaid = names.filter((name) => !refused.has(KEY_OF[name]));
+  if (!unsaid.length) {
     await retireIfClean(OPS_KEY);
-    return { broken: [] };
+    return { broken: names };
   }
   logger.warn(`[broken-lookups-check] ${names.length} broken: ${names.join(', ')}`);
-  return { broken: names, delivery: await postDigest({ key: OPS_KEY, composed: composeDigest(names), itemKeys: names }, mailer) };
+  return { broken: names, delivery: await postDigest({ key: OPS_KEY, composed: composeDigest(unsaid), itemKeys: unsaid }, mailer) };
 }
 
 /** The nightly tick, after the failing-jobs check. A finding nobody was told of reads as a failed run. Never throws. */
