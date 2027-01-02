@@ -2559,8 +2559,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   // (route-days.js), and for a page that asks for driven hours the reads start now, beside the search.
   const routeDays = createRouteDays({ conn: db, dateFrom: rangeFrom, dateTo: rangeTo, start: listsDrivenHours(routeOffers) });
   const result = await findAvailableSlots({
-    lat,
-    lng,
+    lat, lng,
     zoneSlug,
     durationMinutes: duration,
     serviceTypes: serviceLabels,

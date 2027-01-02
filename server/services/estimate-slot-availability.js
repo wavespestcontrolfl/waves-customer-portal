@@ -3098,8 +3098,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   const routeDays = require('./scheduling/route-days').createRouteDays({ conn: db, start: routeOfferDimensions(userOpts).length > 0, dateFrom, dateTo });
   const [rawLists, asapLists, stopDates] = await Promise.all([
     Promise.all(slotSegments.map(([segFrom, segTo]) => findAvailableSlots({
-      lat: coords.lat,
-      lng: coords.lng,
+      lat: coords.lat, lng: coords.lng,
       zoneSlug: routeDaySlug,
       durationMinutes: serviceProfile.durationMinutes,
       serviceType: serviceProfile.services.map(service => service.label || service.service).join(' '),
