@@ -115,20 +115,22 @@ postgres('planned costs (live Postgres)', () => {
     expect(free).toEqual(['Jul']); // the scout visit
   });
 
-  it('reads the lawn program once for all its months, and each month as a month on its own reads it', async () => {
+  it('reads the whole lawn program in one look-up, and each month as a month on its own reads it, but for the yearly caps', async () => {
     const engine = require('../services/waveguard-plan-engine');
     const { LAWN_V13_ANY_GRASS_TRACK } = require('../services/lawn-program');
-    const reads = new Map();
+    const uncapped = (rows) => new Map([...rows].map(([id, { gates: { annualMaxApps: _max, ...gates }, annualCounter: _counter, ...row }]) => [id, { ...row, gates }]));
+    const months = await engine.loadV13Program(trx, LAWN_V13_ANY_GRASS_TRACK);
     for (const { month } of (await pricedLawnProgram(trx)).visits) {
       const alone = await engine.loadV13RowsForMonth(trx, LAWN_V13_ANY_GRASS_TRACK, month);
       expect(alone.size).toBeGreaterThan(0);
-      expect(await engine.loadV13RowsForMonth(trx, LAWN_V13_ANY_GRASS_TRACK, month, { reads })).toEqual(alone); // maps: rows that share a sort number come in any order
+      expect(uncapped(months.get(month))).toEqual(uncapped(alone)); // maps: rows that share a sort number come in any order
     }
     const asked = [];
     trx.on('query', ({ sql }) => asked.push(sql));
     await pricedLawnProgram(trx);
-    expect(asked.filter((sql) => /from "lawn_protocol_products" as "lpp"/.test(sql))).toHaveLength(1);
-    expect(asked.filter((sql) => /from "lawn_protocols"/.test(sql))).toHaveLength(1);
+    expect(asked).toHaveLength(2); // the catalog and the program
+    await trx('lawn_protocols').where({ status: 'staged' }).update({ status: 'archived' });
+    await expect(pricedLawnProgram(trx)).rejects.toMatchObject({ code: 'lawn_v13_protocol_missing' });
   });
 
   it('names a planned product with no price, or a price its rate cannot be turned into', async () => {
@@ -177,7 +179,7 @@ postgres('planned costs (live Postgres)', () => {
     expect((await ahead()).size).toBe(0);
   });
 
-  it.each(['monthly', 'quarterly'])('asks how often a %s lawn plan comes once for all its visits, known or not', async (recurring_pattern) => {
+  it.each(['monthly', 'quarterly'])('knows how often a %s lawn plan comes without asking for each visit, known or not', async (recurring_pattern) => {
     const engine = require('../services/waveguard-plan-engine');
     const [service] = await trx('services').insert({ service_key: `sample_${randomUUID()}`, name: 'Lawn Care', category: 'lawn_care' }).returning('id');
     const months = (await pricedLawnProgram(trx)).visits.map((step, i) => [step, i + 1]).filter(([step]) => step.cadenceVariants).slice(0, 3);
@@ -196,7 +198,7 @@ postgres('planned costs (live Postgres)', () => {
     const asked = [];
     trx.on('query', ({ sql }) => asked.push(sql));
     expect(await productsAhead(trx, { lawn: rows.map(({ id }) => id), listed: [] })).toEqual(expected);
-    expect(asked.filter((sql) => /from "services" where "id"/.test(sql))).toHaveLength(1);
+    expect(asked.filter((sql) => /^select .* from "services" where "id"/.test(sql))).toEqual([]);
   });
 
   it('keeps the step a visit was assigned when it moved to another month', async () => {

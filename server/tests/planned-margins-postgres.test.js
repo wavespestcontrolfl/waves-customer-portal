@@ -131,7 +131,8 @@ postgres('planned margins (live Postgres)', () => {
     const screen = await besideMade(trx, await plannedServices(trx, { now: NOW, known: margins }), margins, await offeredServices(trx));
     trx.removeListener('query', note);
     const times = (pattern) => asked.filter((sql) => pattern.test(sql)).length;
-    expect([/from "company_financials"/, /from "pricing_config" where "config_key" = \$1 limit/, /from "product_aliases" where "product_id" in/, /FROM service_product_usage spu/, /from "scheduled_services" as "ps"/].map(times)).toEqual([1, 1, 1, 1, 1]);
+    expect([/from "company_financials"/, /from "pricing_config" where "config_key" = \$1 limit/, /from "products_catalog"$/, /FROM service_product_usage spu/, /from "scheduled_services" as "ps"/].map(times)).toEqual([1, 1, 1, 1, 1]);
+    expect(asked.length).toBeLessThanOrEqual(32); // the whole screen
     expect(screen).toEqual(await lines());
   });
 

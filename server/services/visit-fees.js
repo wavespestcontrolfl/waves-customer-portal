@@ -132,20 +132,19 @@ async function feesByVisit(db, rows) {
   const customerIds = [...new Set(rows.map((row) => row.customer_id).filter(Boolean))];
   if (!customerIds.length) return new Map();
   // Their bills, dead ones too: one can still say which first bill covers a visit. And every other bill on a statement one of theirs is on.
-  const loaded = await db('invoices').whereIn('customer_id', customerIds).orWhereIn('payer_statement_id', db('invoices').whereIn('customer_id', customerIds).whereNotNull('payer_statement_id').select('payer_statement_id')).orderBy('id')
-    .select(...FIRST_APPLICATION_READS.invoice, 'invoice_number', 'payment_method', 'service_record_id', 'annual_prepay_term_id', 'stripe_payment_intent_id', 'payer_statement_id', 'total');
+  const loaded = await db('invoices').leftJoin('payer_statements as st', 'st.id', 'invoices.payer_statement_id').whereIn('invoices.customer_id', customerIds).orWhereIn('invoices.payer_statement_id', db('invoices').whereIn('customer_id', customerIds).whereNotNull('payer_statement_id').select('payer_statement_id')).orderBy('invoices.id')
+    .select(...[...FIRST_APPLICATION_READS.invoice, 'invoice_number', 'payment_method', 'service_record_id', 'annual_prepay_term_id', 'stripe_payment_intent_id', 'payer_statement_id', 'total'].map((column) => `invoices.${column}`), 'st.payment_method as statement_method');
   const customers = new Set(customerIds);
   // A bill on a statement waits as a draft, and is one again once the statement's payment is refunded or disputed: what Stripe kept of it stays a cost.
   const invoices = loaded.filter(({ customer_id: customerId, status, payer_statement_id: onOne }) => customers.has(customerId) && (!DEAD_BILL.includes(status) || (status === 'draft' && onOne)));
-  const statementIds = [...new Set(invoices.map((invoice) => invoice.payer_statement_id).filter(Boolean))];
-  const methods = new Map((await db('payer_statements').whereIn('id', statementIds).select('id', 'payment_method')).map((row) => [row.id, row.payment_method]));
-  for (const invoice of invoices) invoice.statement_method = methods.get(invoice.payer_statement_id);
-  const onStatement = Map.groupBy(loaded.filter((invoice) => methods.has(invoice.payer_statement_id) && invoice.status !== 'void'), (row) => row.payer_statement_id);
+  const statementIds = new Set(invoices.map((invoice) => invoice.payer_statement_id).filter(Boolean));
+  const onStatement = Map.groupBy(loaded.filter((invoice) => statementIds.has(invoice.payer_statement_id) && invoice.status !== 'void'), (row) => row.payer_statement_id);
   const terms = await db('annual_prepay_terms').whereIn('customer_id', customerIds).select('id', 'prepay_invoice_id', 'coverage_visit_count');
   // A visit that is not costed yet takes its share of a bill by its price.
   const visits = await db('scheduled_services as ss').leftJoin('job_costs as jc', 'jc.scheduled_service_id', 'ss.id').whereIn('ss.customer_id', customerIds).groupBy('ss.id').orderBy(['ss.scheduled_date', 'ss.id'])
-    .select(...FIRST_APPLICATION_READS.visit.map((column) => `ss.${column}`), 'ss.status', 'ss.annual_prepay_term_id', db.raw('COALESCE(MAX(jc.revenue), MAX(ss.estimated_price), 0) AS billed'));
-  const visitByRecord = new Map((await db('service_records').whereIn('customer_id', customerIds).whereNotNull('scheduled_service_id').select('id', 'scheduled_service_id')).map((row) => [row.id, row.scheduled_service_id]));
+    .select(...FIRST_APPLICATION_READS.visit.map((column) => `ss.${column}`), 'ss.status', 'ss.annual_prepay_term_id', db.raw('COALESCE(MAX(jc.revenue), MAX(ss.estimated_price), 0) AS billed'),
+      db.raw('ARRAY(SELECT sr.id::text FROM service_records sr WHERE sr.scheduled_service_id = ss.id) AS records'));
+  const visitByRecord = new Map(visits.flatMap(({ id, records }) => records.map((record) => [record, id])));
   const counted = visits.filter((visit) => !PREPAY_UNCOUNTED_VISIT_STATUSES.includes(visit.status));
   const named = new Map(invoices.map((invoice) => [invoice.id, visitsOn(invoice, visitByRecord)]));
   const firstBilled = onFirstBill(counted, named, { visits, invoices: loaded });

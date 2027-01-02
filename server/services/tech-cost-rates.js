@@ -183,19 +183,21 @@ const CARD_ORDER = [
 
 /**
  * Every cost card, newest first, for a reader that asks about many technicians or days (open time, Margins): the
- * lookups below then answer from these rows and do not ask again for each one. The tables hold a few rows. The pay rates
- * are for the cards that leave the wage to the profile.
+ * lookups below then answer from these rows and do not ask again for each one. The tables hold a few rows. Each card has
+ * the pay rate on its technician's profile, and the dated pay steps are read only when a card leaves the wage to it.
  */
 async function loadCardBook(conn) {
-  const technicianCards = await conn('technician_cost_cards').orderBy(CARD_ORDER);
-  const ids = [...new Set(technicianCards.map((card) => card.technician_id))];
+  const technicianCards = await conn('technician_cost_cards').orderBy(CARD_ORDER)
+    .select('*', conn('technicians').whereRaw('technicians.id = technician_cost_cards.technician_id').select('pay_rate').as('pay_rate'));
+  const ids = [...new Set(technicianCards.filter(leavesTheWage).map((card) => card.technician_id))];
   return {
     technician_cost_cards: technicianCards,
     vehicle_cost_cards: await conn('vehicle_cost_cards').orderBy(CARD_ORDER),
-    technicians: await conn('technicians').whereIn('id', ids).select('id', 'pay_rate'),
-    rateSteps: await loadRateSteps(conn, ids),
+    rateSteps: ids.length ? await loadRateSteps(conn, ids) : new Map(),
   };
 }
+
+const leavesTheWage = (card) => card.kind === 'w2' && !(Number(card.hourly_wage) > 0);
 
 // The card in effect on a date, or null (before the first card: none).
 async function cardInEffect(conn, table, keyColumn, keyId, onDate, book = null) {
@@ -241,8 +243,8 @@ async function loadVisitRates(conn, technicianId, onDate, book = null) {
     const card = await cardInEffect(conn, 'technician_cost_cards', 'technician_id', technicianId, onDate, book);
     if (!card) return null;
     let payRate = null;
-    if (card.kind === 'w2' && !(Number(card.hourly_wage) > 0)) {
-      const tech = book ? book.technicians.find(({ id }) => id === technicianId) : await conn('technicians').where({ id: technicianId }).first('pay_rate');
+    if (leavesTheWage(card)) {
+      const tech = book ? card : await conn('technicians').where({ id: technicianId }).first('pay_rate');
       // The rate of the visit's own pay week: a pay rate step applied later must not re-price this visit.
       const dated = tech && await payRatesOn(conn, [{ id: technicianId, pay_rate: tech.pay_rate }], dateString(onDate), book?.rateSteps);
       payRate = dated ? dated.get(technicianId) : null;
