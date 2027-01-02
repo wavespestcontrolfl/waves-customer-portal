@@ -208,7 +208,6 @@ const OVERRIDABLE_CATEGORIES = [
   'knowledge',
   'review',
   'credential',
-  'stale_visit_sweep',
   'wdo_report_attention',
   'schedule',
   'schedule_conflict',

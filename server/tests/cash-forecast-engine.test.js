@@ -5,7 +5,7 @@
 const { computeForecast, _private } = require('../services/cash-forecast/engine');
 
 const {
-  buildWeeks, weekOf, collectionCurve, spread, lander, seasonRatios, occurrences, hireCosts, addBusinessDays,
+  buildWeeks, weekOf, collectionCurve, spread, lander, seasonRatios, occurrences, hireCosts, addBusinessDays, addDays,
   classifyLines, spendTotals, findRepeating, merchantKey, monthlyAfter,
 } = _private;
 
@@ -98,6 +98,16 @@ describe('collection curve (per completed visit, censored by age)', () => {
   test('spread lands each share two business days after the payment day', () => {
     const curve = new Array(92).fill(1);
     expect(spread('visits', '2026-11-05', 100, curve, lander())).toEqual([{ day: '2026-11-09', line: 'visits', amount: 100 }]);
+  });
+
+  test('the bank day is the same for every way to reach a payment day, over weekends, clock changes and the year end', () => {
+    const land = lander();
+    for (let t = 0; t <= 200; t += 1) {
+      const paid = addDays('2026-10-20', t);
+      expect(land('2026-10-20', t)).toBe(addBusinessDays(paid, 2));
+      expect(land(paid, 0)).toBe(addBusinessDays(paid, 2));
+      expect(land(addDays(paid, -30), 30)).toBe(addBusinessDays(paid, 2));
+    }
   });
 });
 

@@ -31,6 +31,11 @@ function plan(waiting, slots, size = settings.size) {
   return [...alone, ...groups].slice(0, Math.max(0, slots));
 }
 
+/** A PR that clashes with main cannot be tested, so it waits outside the line: inside it, it holds first place for its group for good. */
+function clashes(git, base, sha) {
+  return git.try('merge-tree', '--write-tree', '--no-messages', base, sha) === null;
+}
+
 /** `base` with each PR merged on top. A PR that conflicts with the ones before it is left for a later batch. */
 function build(git, base, prs) {
   const included = [];
@@ -83,6 +88,10 @@ function waitingPr(pull, areaOf, ended) {
   const { answer } = check(pull.number, ended);
   if (!['TESTS_MISSING', 'TESTS_SPLIT'].includes(answer.code)) return null;
   const pr = describePr(pull);
+  if (clashes(pr.git, 'origin/main', pr.sha)) {
+    console.log(`#${pr.number} clashes with main, so it waits.`);
+    return null;
+  }
   const files = pr.git('diff', '--name-only', '--no-renames', `origin/main...${pr.sha}`).split('\n').filter(Boolean);
   if (workflowFiles(files)) return refuse(pr.sha);
   return { ...pr, alone: answer.code === 'TESTS_SPLIT', area: areaOf(files) };
@@ -145,4 +154,4 @@ if (require.main === module) {
   else tick(JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')).workflow_run);
 }
 
-module.exports = { plan, build, expired };
+module.exports = { plan, build, clashes, expired };
