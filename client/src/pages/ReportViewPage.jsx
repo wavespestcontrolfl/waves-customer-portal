@@ -65,7 +65,7 @@ import { reportProductPicture } from '../lib/reportProductPictures';
 import { adminLoginUrl, PREVIEW_SIGN_IN_CODES } from '../utils/admin-fetch';
 import createPreloadablePanel from '../components/report/createPreloadablePanel';
 import SameStopCard from '../components/report/panels/SameStopCard';
-import { StopReportLead, StopServiceTitle, inStopReport, stopParts } from '../components/report/StopReport';
+import { StopReportLead, StopServiceTitle, inStopReport, stopParts, withFreshMaps } from '../components/report/StopReport';
 import TracedTreatmentZoneMap from '../components/report/panels/tracedMapPanel';
 import {
   API_BASE,
@@ -2415,10 +2415,18 @@ function polishStatusProps(data, mode, override, layout) {
 // The lawn status card, standard or on the lawn layout (the layout drops "Your documents" and a next appointment the
 // plan area prints; see lawnLayoutStatusData).
 function LawnStatusCard({ data, mode, layout }) {
-  if (inStopReport(data)) return null;
+  if (inStopReport(data)) return <StopNextVisit data={layout ? lawnLayoutStatusData(data, mode) : data} mode={mode} />;
   if (layout) return <LawnLayoutStatus data={data} mode={mode} />;
   const props = polishStatusProps(data, mode, data.reportV2?.todaysResult || null, false);
   return <ServiceStatusCard data={props.data} mode={mode} resultOverride={props.override} />;
+}
+
+// A service on the stop's page has no status card of its own: its next visit, when neither its text nor a card below
+// names it.
+function StopNextVisit({ data, mode }) {
+  const said = (data.reportSections?.length && data.nextSameServiceAppointment) || data.termiteReportV2 || data.cockroachReportV2;
+  const label = said || nextVisitShownInPlanCard(data, mode, data.nextAppointment) ? null : formatNextAppointmentLabel(data.nextAppointment);
+  return label ? <p className="sr-meta" style={{ margin: 0 }}>Next visit: {label}</p> : null;
 }
 
 const termiteBondLines = (data) => (data.termiteBonds || [])
@@ -5585,13 +5593,7 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
       .then((fresh) => {
         if (!fresh || fresh.error || currentReportKey.current !== requestedFor) return;
         mapsLoadedAt.current = Date.now();
-        setData((prev) => (prev && !prev.error ? {
-          ...prev,
-          treatmentMap: prev.treatmentMap
-            ? { ...prev.treatmentMap, satellite: fresh.treatmentMap?.satellite ?? prev.treatmentMap.satellite }
-            : prev.treatmentMap,
-          stationMap: fresh.stationMap ?? prev.stationMap, extraStationMaps: fresh.extraStationMaps ?? prev.extraStationMaps, stopReport: fresh.stopReport ?? prev.stopReport,
-        } : prev));
+        setData((prev) => (prev && !prev.error ? withFreshMaps(prev, fresh) : prev));
       })
       .catch(() => {})
       .finally(() => { mapsRefreshing.current = false; });

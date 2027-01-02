@@ -42,3 +42,18 @@ export function StopServiceTitle({ data, name }) {
   if (!data.stopPart && !stopParts(data).length) return null;
   return <h2 className="stop-service-title" style={{ margin: '32px 0 0' }}>{shortName(name)}</h2>;
 }
+
+/** `prev` with only its map links from `fresh`, for every service already on the page. A service finished since then waits for the next open. */
+export function withFreshMaps(prev, fresh) {
+  const next = {
+    ...prev,
+    treatmentMap: prev.treatmentMap
+      ? { ...prev.treatmentMap, satellite: fresh.treatmentMap?.satellite ?? prev.treatmentMap.satellite }
+      : prev.treatmentMap,
+    stationMap: fresh.stationMap ?? prev.stationMap, extraStationMaps: fresh.extraStationMaps ?? prev.extraStationMaps,
+  };
+  if (!prev.stopReport) return next;
+  const freshData = new Map(stopParts(fresh).map(({ token, data }) => [token, data]));
+  const parts = stopParts(prev).map((part) => (freshData.has(part.token) ? { ...part, data: withFreshMaps(part.data, freshData.get(part.token)) } : part));
+  return { ...next, stopReport: { ...prev.stopReport, parts } };
+}

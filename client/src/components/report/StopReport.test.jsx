@@ -2,7 +2,7 @@
 import { render, screen, cleanup } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import PestReportV2Section from './pestV2/PestReportV2Section.jsx';
-import { StopReportLead, StopServiceTitle } from './StopReport.jsx';
+import { StopReportLead, StopServiceTitle, withFreshMaps } from './StopReport.jsx';
 
 afterEach(cleanup);
 const part = (name) => ({ token: name, name, data: { stopPart: true } });
@@ -32,5 +32,23 @@ describe('a written pest report without titles', () => {
     expect(container.textContent).toContain('Call us if they come back.Next visit: Jan 25');
     expect(container.textContent).not.toContain('A stock line.');
     expect(container.querySelector('h2, h3')).toBeNull();
+  });
+});
+
+describe('withFreshMaps', () => {
+  const map = (url) => ({ satellite: { live: { url } } });
+  const part = (token, url) => ({ token, name: token, data: { summary: `old ${token}`, treatmentMap: map(url) } });
+  it('refreshes the map of every service on the page and nothing else', () => {
+    const prev = { summary: 'rest', treatmentMap: map('old'), stopReport: { paragraph: [{ text: 'old' }], parts: [part('lawn', 'old')] } };
+    const fresh = { summary: 'new', treatmentMap: map('new'), stopReport: { paragraph: [{ text: 'new' }], parts: [{ ...part('lawn', 'new'), data: { summary: 'changed', treatmentMap: map('new') } }, part('mosquito', 'new')] } };
+    expect(withFreshMaps(prev, fresh)).toMatchObject({
+      summary: 'rest', treatmentMap: map('new'),
+      stopReport: { paragraph: [{ text: 'old' }], parts: [part('lawn', 'new')] },
+    });
+    expect(withFreshMaps(prev, fresh).stopReport.parts).toHaveLength(1);
+  });
+  it('a service finished since the page opened does not join it half way', () => {
+    const fresh = { stopReport: { paragraph: [], parts: [part('lawn', 'new')] } };
+    expect(withFreshMaps({ summary: 'whole text', treatmentMap: map('old') }, fresh)).not.toHaveProperty('stopReport');
   });
 });

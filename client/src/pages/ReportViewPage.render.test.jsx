@@ -1981,6 +1981,16 @@ describe('ReportViewPage — expiring signed map links', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/reports/second-service/agreement-sign-link'))).toBe(true));
   });
 
+  it('one report per stop: each service names its next visit once, in its text or under its name', async () => {
+    const nextAppointment = { serviceType: 'Lawn Care', scheduledDate: '2027-01-25', windowStart: '09:00:00' };
+    const part = (token, over) => ({ token, name: token, data: { ...legacyLawnReport, treatmentMap: null, stopPart: true, nextAppointment, upcomingVisits: null, plan: null, ...over } });
+    renderReport({
+      ...structuredClone(pestReportV2), nextAppointment, nextSameServiceAppointment: nextAppointment, upcomingVisits: null, plan: null,
+      stopReport: { paragraph: [], parts: [part('lawn-service', {})] },
+    });
+    await waitFor(() => expect(screen.getAllByText(/^Next visit: .*Jan(uary)? 25/)).toHaveLength(2));
+  });
+
   it('does not refetch when the map link is still good', async () => {
     class OkImage { set src(_v) { /* loads fine */ } }
     vi.stubGlobal('Image', OkImage);
