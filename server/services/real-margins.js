@@ -32,6 +32,7 @@ const { whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
 const { crewOf, emptyPaidTime, marginHour } = require('./margin-goals');
+const { vanCosts } = require('./vehicle-mileage');
 const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
 const { causesOf } = require('./corrects-visit');
@@ -499,7 +500,7 @@ async function readMargins(db, months, now) {
     total,
     office: await officeLine(db, visits, from, buyerRate),
     ads: await adLines(db, from, to),
-    ...(featureGates.marginGoalsLive() && { emptyTime: await emptyPaidTime(db, { from, now, crew }) }),
+    ...(featureGates.marginGoalsLive() && { emptyTime: await emptyPaidTime(db, { from, now, crew }), van: await vanCosts({ from, to }, await crew.book(), db) }),
     leftOut: Number((await visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('* as n').first()).n), // today's costs can still come
     reconciled: await addsUp(db, { from, to, total, shown: [...services, ...free], returned: figures(placed, buyerRate) }),
   };

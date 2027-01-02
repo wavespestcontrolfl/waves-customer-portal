@@ -8,6 +8,7 @@ const logger = require('./logger');
 const { recomputeSummariesForTrips } = require('./bouncie-mileage');
 const { etMonthEnd, parseETDateTime } = require('../utils/datetime-et');
 const { SEED_RULES } = require('./tax-ledger-seed-rules');
+const { cardInEffect } = require('./tech-cost-rates');
 
 const FUEL_CATEGORY = 'Vehicle Expenses';
 const FUEL_RE = new RegExp(SEED_RULES.find((rule) => rule.note === 'fuel' && rule.category === FUEL_CATEGORY).pattern, 'i');
@@ -75,6 +76,27 @@ async function truckUse(days = {}, conn = db) {
   return { trucks: [...trucks.values()].map(truckTotals), fuelCost: cents(total(charges, 'cost')) };
 }
 
+/**
+ * What gas and upkeep came to beside the miles driven, for Pricing > Margins: { since, miles, gas, upkeep, target }. Dollars are the booked Vehicle Expenses,
+ * the "Van gas and upkeep" line of the Costs screen, so a charge paid from another card counts too. A gas station charge is gas, the rest is upkeep.
+ * Counted from the first day a trip was ever logged (`since`, when that is after `from`): dollars with no miles beside them would raise the cost of a mile.
+ * `target` is dollars a mile on each truck's cost card, by the miles it drove, or null when a truck driven has none.
+ */
+async function vanCosts({ from, to }, book, conn = db) {
+  const trucks = await conn('mileage_log').groupBy('equipment_id')
+    .select('equipment_id', conn.raw('MIN(trip_date)::text AS first_day, COALESCE(SUM(distance_miles) FILTER (WHERE trip_date BETWEEN ? AND ?), 0)::float AS miles', [from, to]));
+  const [first] = trucks.map((truck) => truck.first_day).sort();
+  const since = first > from ? first : null;
+  const booked = await conn('expenses as x').join('expense_categories as c', 'c.id', 'x.category_id').where('c.name', FUEL_CATEGORY)
+    .modify(onDays('x.expense_date', { from: since || from, to })).select('x.vendor_name', 'x.description', 'x.amount');
+  const [gas, upkeep] = [true, false].map((fuel) => cents(total(booked.filter((row) => FUEL_RE.test(`${row.vendor_name || ''} ${row.description || ''}`) === fuel), 'amount')));
+  const driven = trucks.filter((truck) => truck.miles > 0);
+  const miles = total(driven, 'miles');
+  const cards = await Promise.all(driven.map((truck) => cardInEffect(conn, 'vehicle_cost_cards', 'equipment_id', truck.equipment_id, to, book)));
+  const aMile = (column) => driven.reduce((sum, truck, i) => sum + truck.miles * Number(cards[i][column]), 0) / miles;
+  return { since, miles: Math.round(miles), gas, upkeep, target: miles > 0 && cards.every(Boolean) ? { gas: aMile('fuel_per_mile'), upkeep: aMile('upkeep_per_mile') } : null };
+}
+
 const NO_USE = { total_miles: 0, business_miles: 0, total_fuel_cost: 0, total_irs_deduction: 0 };
 /** One truck of `trucks`; all zero for one with no trips, or for anything that is not a truck. */
 const pickTruck = (trucks, id) => trucks.find((truck) => truck.id === id) || NO_USE;
@@ -120,4 +142,4 @@ async function fillTripGallons(conn = db) {
   }
 }
 
-module.exports = { fuelCharges, truckUse, pickTruck, oneTruck, truckDays, fillTripGallons };
+module.exports = { fuelCharges, truckUse, vanCosts, pickTruck, oneTruck, truckDays, fillTripGallons };

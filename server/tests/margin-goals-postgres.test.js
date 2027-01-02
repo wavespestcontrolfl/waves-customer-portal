@@ -100,6 +100,7 @@ postgres('margin goals (live Postgres)', () => {
     const margins = await getRealMargins(trx, { now: NOW });
     expect(margins.buyerRate).toBe(35);
     expect(margins).not.toHaveProperty('emptyTime');
+    expect(margins).not.toHaveProperty('van');
   });
 
   it('counts an hour at $45 in Should, in Made and in the job margin of the Dashboard', async () => {
@@ -290,6 +291,7 @@ postgres('margin goals (live Postgres)', () => {
     expect(['time_entry_daily_summary', 'technician_cost_cards', 'vehicle_cost_cards'].map(margins.of)).toEqual([1, 1, 1]);
     expect(owner).toHaveBeenCalledTimes(1);
     expect(margins.found.emptyTime).toEqual({ paidHours: 20, emptyHours: 4, cost: 120 });
+    expect(margins.found.van).toMatchObject({ miles: expect.any(Number), gas: expect.any(Number), upkeep: expect.any(Number) });
     expect(margins.found.total.yours.marginPct).toBe(-9.4);
     const dashboard = await readsOf(() => jobMargins(trx, '2026-10-01', '2026-12-27'));
     expect(['lawn_protocols', 'property_application_history', 'products_catalog', 'technician_cost_cards'].map(dashboard.of)).toEqual([0, 0, 0, 0]);
