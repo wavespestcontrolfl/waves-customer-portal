@@ -428,6 +428,32 @@ it("shows empty paid time once the server counts it, and never $0 for hours nobo
   }
 });
 
+it("shows gas and van upkeep a mile beside the cost card, and says when the miles began", async () => {
+  const van = { since: null, miles: 5000, gas: 1250, upkeep: 300, target: { gas: 0.26, upkeep: 0.07 } };
+  const textOf = async (sent) => {
+    adminFetch.mockImplementation(() => answer({ ...fixture, buyerRate: 45, van: sent }));
+    const shown = show();
+    const row = await screen.findByRole("group", { name: "Gas and van upkeep" });
+    const closed = row.textContent;
+    fireEvent.click(within(row).getByRole("button"));
+    const open = row.textContent;
+    shown.unmount();
+    return [closed, open];
+  };
+  expect(await textOf(van)).toEqual([
+    "Gas and van upkeepAlready in the $45 hour$1,550",
+    "Gas and van upkeep$1,550A mile, over 5,000 milesTargetActualGas26.0¢25.0¢Upkeep7.0¢6.0¢Total33.0¢31.0¢",
+  ]);
+  const [closed, open] = await textOf({ ...van, since: "2026-05-16", target: null });
+  expect(closed).toContain("Since May 16. Already in the $45 hour");
+  expect(open).toContain("over 5,000 miles since May 16TargetActualGas–25.0¢");
+  expect((await textOf({ ...van, miles: 0, target: null }))[1]).toContain("No miles loggedTargetActualGas––");
+  adminFetch.mockImplementation(() => answer({ ...fixture, van: { ...van, miles: 0, gas: 0, upkeep: 0, target: null } }));
+  show();
+  await rowOf("Recurring", "Lawn");
+  expect(screen.queryByText("Gas and van upkeep")).not.toBeInTheDocument();
+});
+
 it("says when the services do not add up to the job costs", async () => {
   adminFetch.mockImplementation(() => answer({ ...fixture, reconciled: false }));
   show();
