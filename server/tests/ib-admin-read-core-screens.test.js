@@ -170,8 +170,8 @@ describe('keep mode (an allow-list) in the response projection', () => {
   });
   test('the 35 rows that were on main are unchanged: none is in keep mode', () => {
     // The email-template row (2026-10-28), the health score, SMS template and tech tip rows (2026-10-29) and the Ads campaigns and two time tracking rows (2026-11-23) were reviewed in keep mode too.
-    // The tech tip row is out since 2026-12-24 until a person re-reviews its handler (one import changed). The new-home mail list row went with its tab (2026-12-28).
-    expect(catalog.entries.filter(entry => entry.keep).length).toBe(NEW_ENDPOINTS.length + 6);
+    // The new-home mail list row went with its tab (2026-12-28).
+    expect(catalog.entries.filter(entry => entry.keep).length).toBe(NEW_ENDPOINTS.length + 7);
   });
   test('a row that is not in keep mode does not carry the reviewed-list note', async () => {
     process.env.GATE_IB_GENERAL_READ = 'true'; process.env.GATE_IB_PLATFORM = 'true';
