@@ -128,6 +128,21 @@ describe("createDictationOutcomeTracker", () => {
   });
 });
 
+describe("the request on the network", () => {
+  it("is one outcome post that carries no dictated or edited wording", () => {
+    localStorage.setItem("waves_admin_token", "tok");
+    const fetchMock = vi.fn(() => Promise.resolve({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const tracker = createDictationOutcomeTracker({ surface: "sms" });
+    tracker.onDictationInsert("", "Treated the lanai.", 18);
+    tracker.close("submitted", "Treated the garage.");
+    vi.unstubAllGlobals();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/tech\/dictation\/outcome$/);
+    expect(fetchMock.mock.calls[0][1].body).not.toMatch(/lanai|garage/i);
+  });
+});
+
 describe("useDictationOutcome", () => {
   it("preserves text supplied via setLatestText when the text option is omitted and submitted turns true", () => {
     const send = vi.fn();
