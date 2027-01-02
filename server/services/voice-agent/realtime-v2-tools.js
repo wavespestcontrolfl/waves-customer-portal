@@ -370,7 +370,7 @@ async function isLiveCallRecord(db, ctx) {
 
 async function handleInside24hVisit(svc, ctx) {
   const isToday = dateOnlyString(svc.scheduled_date) === etDateString();
-  const eta = isToday ? await require('./relay-visit').todayEtaText(ctx.customerId, { tier: 'full', recognisedContact: true }).catch(() => '') : '';
+  const eta = isToday ? await require('./relay-visit').todayEtaText(ctx.customerId, { tier: 'full', recognisedContact: true, arrivalTime: false }).catch(() => '') : '';
   const liveCall = await isLiveCallRecord(ctx.db || require('../../models/db'), ctx);
   const alerted = !liveCall ? false : Boolean(await require('./relay-alert').alertOwnerHotLead({
     first_name: ctx.customer?.first_name || null, phone: ctx.from, lead_quality: 'hot',
