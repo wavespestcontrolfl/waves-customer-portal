@@ -47,9 +47,10 @@ function keepToldWindows(rows, facts, dateStr) {
 }
 
 /** keepToldWindows for the technician's stops of one route context. Throws when the told read fails (no offer). */
-async function withToldWindows(conn, context, now) {
+async function withToldWindows(conn, context, now, routeDays = null) {
   const ids = context.rows.filter((row) => row.technician_id === context.target.technician_id && row.customer_id != null).map((row) => row.id);
-  const facts = await require('../auto-dispatch/told-visits').loadPromiseFacts(conn, ids, now);
+  const facts = routeDays ? await routeDays.promiseFacts(context.date)
+    : await require('../auto-dispatch/told-visits').loadPromiseFacts(conn, ids, now);
   return { ...context, rows: keepToldWindows(context.rows, facts, context.date) };
 }
 
@@ -100,9 +101,9 @@ async function atToldStart(conn, rows, now) {
   return starts.size ? rows.map((row) => (starts.has(String(row?.id)) ? { ...row, window_start: `${starts.get(String(row.id))}:00` } : row)) : rows;
 }
 
-/** The rows as a route model must drive them: a stop moved later still closes when its told window does. */
-async function withToldRanges(conn, rows, now) {
-  const starts = await toldStarts(conn, rows, now);
+/** The rows as a route model must drive them: a stop moved later still closes when its told window does. `read`: toldStarts already read. */
+async function withToldRanges(conn, rows, now, read = null) {
+  const starts = read || await toldStarts(conn, rows, now);
   return starts.size ? rows.map((row) => {
     const told = starts.get(String(row.id));
     return told ? { ...row, arrivalRange: { startMin: minutesOf(row.window_start), endMin: minutesOf(told) + TOLD_WINDOW_MIN } } : row;

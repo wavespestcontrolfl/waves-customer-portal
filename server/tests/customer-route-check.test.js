@@ -67,6 +67,13 @@ describe('filterOfferedSlots — the day reads', () => {
     expect(await mostAtOnce(undefined)).toBe(4);
   });
 
+  test('with the list\'s shared reads every day is named first, then all are asked for at once', async () => {
+    const routeDays = { now: new Date(), want: jest.fn(() => { expect(arrivalRoute.loadArrivalRouteContext).not.toHaveBeenCalled(); }) };
+    await run(week, { routeDays });
+    expect(routeDays.want).toHaveBeenCalledWith(week.map(({ date }) => date));
+    for (const [args] of arrivalRoute.loadArrivalRouteContext.mock.calls) expect(args).toMatchObject({ routeDays, now: routeDays.now });
+  });
+
   test('inside a transaction the days are read one at a time', async () => {
     expect(await mostAtOnce({ isTransaction: true })).toBe(1);
   });
