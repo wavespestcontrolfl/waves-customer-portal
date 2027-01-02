@@ -25,7 +25,7 @@ it('keeps independent growth panels usable when the main feed fails', () => {
   const retry = vi.fn();
   mount({ data: null, errors: { data: new Error('offline') }, onRetry: retry });
   expect(screen.getByRole('alert')).toHaveTextContent('Growth data could not be loaded');
-  for (const label of ['Leads booked', 'Marketing attribution']) {
+  for (const label of ['50% of leads booked', 'Marketing attribution']) {
     expect(screen.getByText(label)).toBeInTheDocument();
   }
   expect(screen.queryByText('Active customers')).not.toBeInTheDocument();
@@ -81,7 +81,7 @@ it('says once that some numbers could not be read, under no tile, and nothing wh
   cleanup();
   mount({ data, onRetry: retry, kpis: { ...props.kpis, sales: { error: 'x', booked: 0, leads: 0, inboundCalls: null }, membershipsSold: null } });
   expect(screen.getByRole('alert')).toHaveTextContent('Some growth numbers could not be loaded.');
-  for (const label of ['Leads booked', 'Calls booked', 'Memberships sold']) expect(screen.getByText(label).parentElement).toHaveTextContent(new RegExp(`^${label}—$`));
+  for (const label of ['Leads booked', 'Calls booked', 'Memberships sold']) expect(screen.getByText(label).closest('figure, .money-stat')).toHaveTextContent(new RegExp(`^${label}—$`));
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(retry).toHaveBeenCalledOnce();
 });
@@ -98,7 +98,7 @@ it('shows this month\'s revenue once, on the revenue card, and leaves monthly du
   expect(screen.queryByText('Monthly dues')).not.toBeInTheDocument();
   cleanup();
   mount({ data });
-  expect(screen.getByText(/^\w+ \d{4} · \$123$/)).toBeInTheDocument();
+  expect(screen.getByText('Revenue is $123 so far this month').closest('figure')).toHaveTextContent(/so far this month\w+ \d{4}/);
 });
 
 it('puts Log cost with the report that counts logged costs', () => {

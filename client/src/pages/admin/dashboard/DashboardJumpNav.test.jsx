@@ -92,19 +92,26 @@ afterEach(() => {
   delete Element.prototype.scrollIntoView;
 });
 
-describe("DashboardJumpNav period row", () => {
-  it("marks the period in use and switches with one tap", () => {
+const period = () => screen.getByRole("combobox", { name: "Period" });
+const pick = (value) => fireEvent.change(period(), { target: { value } });
+
+describe("DashboardJumpNav period menu", () => {
+  it("names every period, shows the one in use and switches with one pick", () => {
     const onSelectPeriod = vi.fn();
     renderNav({ onSelectPeriod });
-    expect(screen.getByRole("button", { name: "This month" })).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: "This quarter" }));
+    expect(within(period()).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "This week", "This month", "This quarter", "This year", "1 day", "7 days", "30 days", "90 days", "Custom",
+    ]);
+    expect(period()).toHaveDisplayValue("This month");
+    pick("qtd");
     expect(onSelectPeriod).toHaveBeenCalledWith("qtd");
   });
 
   it("asks for a start date under Custom and turns Apply off for a date that has not happened yet", () => {
     const onApplyCustomRange = vi.fn();
     renderNav({ onApplyCustomRange });
-    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    pick("pick");
+    expect(period()).toHaveDisplayValue("Custom");
     const from = screen.getByLabelText("Since");
     expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
     fireEvent.change(from, { target: { value: "2026-10-31" } });
@@ -115,9 +122,26 @@ describe("DashboardJumpNav period row", () => {
     expect(screen.queryByLabelText("Since")).not.toBeInTheDocument();
   });
 
-  it("names the custom start date on its chip", () => {
-    renderNav({ period: "custom", customRange: { from: "2026-10-12" } });
-    expect(screen.getByRole("button", { name: "Since Oct 12, 2026" })).toHaveAttribute("aria-pressed", "true");
+  it("names the custom start date, and lets it be changed", () => {
+    const onApplyCustomRange = vi.fn();
+    renderNav({ period: "custom", customRange: { from: "2026-10-12" }, onApplyCustomRange });
+    expect(period()).toHaveDisplayValue("Since Oct 12, 2026");
+    pick("pick");
+    expect(screen.getByLabelText("Since")).toHaveValue("2026-10-12");
+    fireEvent.change(screen.getByLabelText("Since"), { target: { value: "2026-10-20" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(onApplyCustomRange).toHaveBeenCalledWith("2026-10-20");
+  });
+
+  it("goes back to the period in use when the date box is cancelled, asking for nothing", () => {
+    const [onSelectPeriod, onApplyCustomRange] = [vi.fn(), vi.fn()];
+    renderNav({ onSelectPeriod, onApplyCustomRange });
+    pick("pick");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(period()).toHaveDisplayValue("This month");
+    expect(screen.queryByLabelText("Since")).not.toBeInTheDocument();
+    expect(onSelectPeriod).not.toHaveBeenCalled();
+    expect(onApplyCustomRange).not.toHaveBeenCalled();
   });
 });
 

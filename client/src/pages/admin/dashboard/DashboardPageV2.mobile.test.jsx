@@ -170,12 +170,12 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     );
     await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     fireEvent.click(navButton("Retention"));
-    const row = within(screen.getByRole("group", { name: "Period" }));
-    expect(row.getAllByRole("button").map((button) => button.textContent)).toEqual([
+    const period = screen.getByRole("combobox", { name: "Period" });
+    expect(within(period).getAllByRole("option").map((option) => option.textContent)).toEqual([
       "This week", "This month", "This quarter", "This year", "1 day", "7 days", "30 days", "90 days", "Custom",
     ]);
-    fireEvent.click(row.getByRole("button", { name: "This quarter" }));
-    expect(row.getByRole("button", { name: "This quarter" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(period, { target: { value: "qtd" } });
+    expect(period).toHaveDisplayValue("This quarter");
   });
 
   it("opens the section a ?tab= link names, and the Overview without one", async () => {

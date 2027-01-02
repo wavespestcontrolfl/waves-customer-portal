@@ -18,7 +18,7 @@ vi.mock("../../../hooks/useFeatureFlag", () => ({
   useFeatureFlag: () => false,
 }));
 
-// recharts' ResponsiveContainer needs ResizeObserver, which jsdom lacks.
+// The page measures itself with ResizeObserver, which jsdom lacks.
 class FakeResizeObserver {
   observe() {}
   unobserve() {}
@@ -286,11 +286,13 @@ describe("DashboardPageV2 sections", () => {
     // The Business cards come first.
     expect(await screen.findByText("Each stop takes $11 of office costs, down from $15")).toBeInTheDocument();
     expect(screen.getByText("88% of stops are done without you")).toBeInTheDocument();
-    expect(screen.getByText("Routes fit 1.8 stops an hour, up from 1.5")).toBeInTheDocument();
-    // TODAY — the completion tile, then the weekly reports.
+    // One figure with nothing to set it against is a number box, here and in Profit.
+    const stops = screen.getAllByText("Stops an hour").map((label) => label.closest(".money-stat"));
+    expect(stops[0]).toHaveTextContent("1.7");
+    // TODAY — the completion card, then the weekly reports.
     // The completion gauge card repeated the tile and is gone (owner 2026-12-21).
     expect(document.getElementById("today")).toContainElement(
-      screen.getByText("Jobs completed"),
+      screen.getByText("50% of jobs are done, under your 85% goal"),
     );
     expect(screen.queryByText("Today's Completion")).not.toBeInTheDocument();
     expect(document.getElementById("today")).toContainElement(
@@ -322,11 +324,10 @@ describe("DashboardPageV2 sections", () => {
     // PROFIT — the adjusted-EBITDA bridge is its own card NEXT TO the margin
     // tiles (company-level vs job-level; never combined).
     expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Workday spent on jobs"),
+      screen.getByText("Techs spend 74% of the workday on jobs"),
     );
-    expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Stops an hour"),
-    );
+    expect(document.getElementById("profit")).toContainElement(stops[1]);
+    expect(stops[1]).toHaveTextContent("1.8");
     // These moved to Services, Customers, Reviews, Invoices and Banking.
     for (const gone of ["Service mix", "Job margin by service line", "Why customers leave", "Accounts receivable aging", "Cash forecast & runway", "Recurring plans trend"]) {
       expect(screen.queryByText(gone)).not.toBeInTheDocument();
@@ -342,11 +343,11 @@ describe("DashboardPageV2 sections", () => {
     expect(within(screen.getByLabelText("Buyer view")).getByText("$19,000")).toBeInTheDocument();
     expect(within(screen.getByLabelText("Buyer view")).queryByText("61.2%")).not.toBeInTheDocument();
     // A number the business has no data for is left out of the scorecard.
-    expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem").length).toBeGreaterThan(3);
+    expect(screen.getByRole("region", { name: "Scorecard" }).querySelectorAll(".money-stat").length).toBeGreaterThan(3);
     expect(screen.queryByText("No data yet")).not.toBeInTheDocument();
     // RETENTION
     expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Re-services within 14 days"),
+      screen.getByText("1 of 80 visits needed another within 14 days, 1.3%"),
     );
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("Monthly dues grow 7% a month on average"),
@@ -359,7 +360,7 @@ describe("DashboardPageV2 sections", () => {
       screen.getByText("Churned (1)"),
     );
     expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("in progress"),
+      screen.getByText(/· in progress$/),
     );
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("Retention by cohort"),
@@ -372,7 +373,8 @@ describe("DashboardPageV2 sections", () => {
       screen.getByText("May ’26 snapshot"),
     );
     // Unsent drafts are their own number, in red while any wait.
-    expect(screen.getByText("Unsent drafts").closest(".ui-card, [class*=rounded]")).toHaveTextContent("1 invoice, 3+ days old");
+    expect(screen.getByText("Unsent drafts").closest(".money-stat")).toHaveTextContent("1 invoice, 3+ days old");
+    expect(screen.getByText("$145")).toHaveClass("text-alert-fg");
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("Billing health"),
     );
@@ -382,11 +384,11 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
     await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
-    const mtd = screen.getByRole("button", { name: "This month" });
-    expect(mtd).toBeInTheDocument();
+    const period = screen.getByRole("combobox", { name: "Period" });
+    expect(period).toHaveDisplayValue("This month");
 
     adminFetch.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+    fireEvent.change(period, { target: { value: "last_7" } });
     // The period effects re-fetch core-kpis + the three attribution endpoints.
     await vi.waitFor(() => {
       const urls = adminFetch.mock.calls.map((c) => String(c[0]));
@@ -450,14 +452,14 @@ describe("DashboardPageV2 sections", () => {
 
   it("keeps current-period KPI values visible after a failed refresh", async () => {
     renderPage();
-    await screen.findByText("3/6 jobs");
+    await screen.findByText(/3 of 6 jobs/);
     await act(async () => {});
     const fetchFixture = adminFetch.getMockImplementation();
     adminFetch.mockImplementation((path, options) => path.includes("/core-kpis")
       ? Promise.reject(new Error("Unavailable")) : fetchFixture(path, options));
     await act(async () => window.dispatchEvent(new Event("focus")));
     await screen.findByText(/Previously loaded values may be out of date/);
-    expect(screen.getByText("3/6 jobs")).toBeInTheDocument();
+    expect(screen.getByText(/3 of 6 jobs/)).toBeInTheDocument();
     expect(screen.queryByText("Failed to load KPIs for this period")).not.toBeInTheDocument();
   });
 
@@ -467,37 +469,36 @@ describe("DashboardPageV2 sections", () => {
     adminFetch.mockImplementation((path, options) => path.includes("/core-kpis")
       ? Promise.resolve({ ...CORE_KPIS, service }) : fetchFixture(path, options));
     renderPage();
-    expect(await screen.findByText("4 callbacks · $19 each")).toBeInTheDocument();
-    expect(screen.getByText("industry 3% · $57 each")).toBeInTheDocument();
-    expect(screen.getByText("1 not costed")).toBeInTheDocument();
+    expect(await screen.findByText("4 callbacks · $19 each · industry 3%, $57 each · 1 not costed")).toBeInTheDocument();
     cleanup();
     adminFetch.mockImplementation((path, options) => path.includes("/core-kpis")
       ? Promise.resolve({ ...CORE_KPIS, service: { ...service, callbacksCosted: 0, callbackCost: 0 } }) : fetchFixture(path, options));
     renderPage();
-    expect(await screen.findByText("4 callbacks")).toBeInTheDocument();
-    expect(screen.getByText("cost not recorded")).toBeInTheDocument();
+    expect(await screen.findByText("4 callbacks · industry 3%, $57 each · cost not recorded")).toBeInTheDocument();
     cleanup();
     adminFetch.mockImplementation((path, options) => path.includes("/core-kpis")
       ? Promise.resolve({ ...CORE_KPIS, service: { ...CORE_KPIS.service, callbacks: 1 } }) : fetchFixture(path, options));
     renderPage();
-    expect(await screen.findByText("1 callback")).toBeInTheDocument();
+    expect(await screen.findByText(/^1 callback ·/)).toBeInTheDocument();
   });
 
-  it("renders KPI history sparklines from the history response and removes them outside MTD", async () => {
+  it("sets a number beside the same day last month from the history response, and removes it outside this month", async () => {
+    vi.useFakeTimers({ now: new Date("2027-02-20T15:00:00Z"), toFake: ["Date"] });
     const fetchFixture = adminFetch.getMockImplementation();
     adminFetch.mockImplementation((path, options) => path.includes("/kpi-history")
-      ? Promise.resolve({ days: 90, series: { completion_rate: [{ value: 40 }, { value: 50 }] } })
+      ? Promise.resolve({ days: 90, series: { completion_rate: [{ date: "2027-01-20", value: 40 }, { date: "2027-02-19", value: 50 }] } })
       : fetchFixture(path, options));
     renderPage();
-    const label = await screen.findByText("Jobs completed");
-    await waitFor(() => expect(label.parentElement.querySelector("polyline")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
-    await waitFor(() => expect(within(document.getElementById("today")).getByText("Jobs completed").parentElement.querySelector("polyline")).toBeNull());
+    const card = () => within(document.getElementById("today")).getByText("50% of jobs are done, under your 85% goal").closest("figure");
+    await waitFor(() => expect(card()).toHaveTextContent("Same day last month40%"));
+    fireEvent.change(screen.getByRole("combobox", { name: "Period" }), { target: { value: "last_7" } });
+    await waitFor(() => expect(card()).not.toHaveTextContent("Same day last month"));
+    vi.useRealTimers();
   });
 
   it("hides the owner-only months of cash on 403 without locking other admins out of the dashboard", async () => {
     renderPage();
-    expect((await screen.findByText("Months of cash")).parentElement).toHaveTextContent("3.2");
+    expect((await screen.findByText("Months of cash")).closest(".money-stat")).toHaveTextContent("3.2");
     cleanup();
     clearAdminReadCache();
     const fetchFixture = adminFetch.getMockImplementation();
@@ -551,11 +552,11 @@ describe("DashboardPageV2 sections", () => {
       "Google reviews", "Calls booked", "Net plan revenue", "Net customers", "Plan customers kept",
       "Collection rate", "Average days unpaid", "On autopay",
     ]) {
-      const tile = screen.getAllByText(label).filter((node) => node.tagName !== "H2").map((node) => node.parentElement.textContent)
+      const tile = screen.getAllByText(label).filter((node) => node.tagName !== "H2").map((node) => (node.closest("figure, .money-stat") || node).textContent)
         .find((text) => text.startsWith(label) && text.includes("—"));
       expect(tile, label).toBe(`${label}—`);
     }
-    expect(screen.getByText(/Online time-picker conversion/)).toHaveTextContent(/: —$/);
+    expect(screen.getByText("Online time-picker conversion").closest(".money-stat")).toHaveTextContent(/^Online time-picker conversion—$/);
     for (const what of ["growth", "retention", "cash", "weekly"]) {
       const line = screen.getByText(`Some ${what} numbers could not be loaded.`).closest("[role=alert]");
       expect(within(line).getByRole("button", { name: "Retry" })).toBeInTheDocument();

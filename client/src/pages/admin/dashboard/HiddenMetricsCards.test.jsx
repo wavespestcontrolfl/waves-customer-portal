@@ -21,12 +21,13 @@ describe("OpsScoreboardCard", () => {
         }}
       />,
     );
-    const vmVal = screen.getByText("25%");
-    expect(vmVal.className).toContain("text-alert-fg");
-    expect(screen.getByText("5 voicemail · 10 AI · 3 staff · 2 transferred")).toBeInTheDocument();
+    const voicemail = screen.getByText("25% of calls went to voicemail");
+    expect(voicemail.className).toContain("text-alert-fg");
+    expect(voicemail.closest("figure")).toHaveTextContent("10 AI · 3 staff · 2 transferred");
+    expect(voicemail.closest("figure")).toHaveTextContent("Voicemail 5");
     expect(screen.getByText("11.4 min")).toBeInTheDocument();
     expect(screen.getByText(/313 van miles/)).toBeInTheDocument();
-    expect(screen.getByText("40%")).toBeInTheDocument();
+    expect(screen.getByText("40% of bookings came in without staff")).toBeInTheDocument();
     expect(screen.getByText(/2 pending/)).toBeInTheDocument();
     expect(screen.getByText("75%")).toBeInTheDocument();
     expect(screen.getByText(/50%/)).toBeInTheDocument();
