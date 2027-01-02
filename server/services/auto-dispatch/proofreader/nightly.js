@@ -269,7 +269,7 @@ function notAskable(record, state) {
   return null;
 }
 
-async function ask({ service, best }, { conn, proofreader, state }) {
+async function ask({ service, best }, { conn, proofreader, state, readKept = keptAnswer }) {
   try {
     const record = await proofreader.buildCustomerRecord(conn, { customerId: service.customer_id, serviceId: service.id, asOf: new Date() });
     const planned = await plannedMove(conn, service, best, record);
@@ -285,7 +285,7 @@ async function ask({ service, best }, { conn, proofreader, state }) {
       };
     }
     const question = questionPrint(move, record);
-    const kept = await keptAnswer(conn, service, question, record);
+    const kept = await readKept(conn, service, question, record);
     if (kept) return { answer: withUnread(kept, record) };
     // Only a call that goes to the model spends the run's call limit: a
     // record that cannot be read, or one too long to send, asks nobody
@@ -457,7 +457,11 @@ async function checkMove({ service, best, run }, deps = {}) {
     state.timedOut += outOf === 'deadline' ? 1 : 0;
     return stopped('not_asked', { verdict: 'unknown', why: outOf });
   }
-  const asked = await ask({ service, best }, { conn, proofreader: deps.proofreader || require('./index'), state });
+  const asked = await ask({ service, best }, {
+    conn, proofreader: deps.proofreader || require('./index'), state,
+    // The 4:40 re-plan keeps its answers in its own table (day-replan/move-check.js).
+    readKept: deps.keptAnswer,
+  });
   const { answer } = asked;
   if (answer.why === 'deadline') {
     state.notAsked += 1;
