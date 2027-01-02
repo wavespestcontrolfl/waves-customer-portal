@@ -1067,8 +1067,8 @@ async function runNightlyRetentionSweeps() {
   }
 }
 
-// The dictation pilot's clips and words are kept 7 days at most, so this runs every hour whatever the
-// pilot gate or GATE_CRON_JOBS says (clips outlive both). A failed run is a failed job, and the next run catches up.
+// The dictation pilot (ended 2026-12-29) kept clips and words 7 days at most, so this runs every hour whatever
+// GATE_CRON_JOBS says, until the last of them are gone (about 2027-01-05). A failed run is a failed job, and the next run catches up.
 async function runDictationPilotPurge() {
   if (!require('../config').s3?.bucket) return;
   try {
