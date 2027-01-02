@@ -5,11 +5,11 @@ Owner, 2027-01-01. A long chat recalls less and less of what is in it, and each 
 ## When
 
 1. **New job, new chat.** A job is finished and the next one is unrelated: start it in a fresh chat, however full this one is.
-2. **About 70% full.** This is the backup, for one long job that keeps growing. Move at the next clean stopping point, and start nothing new before that. `scripts/agent-room-check.js` tells the chat once, when a turn ends.
+2. **About 80% full.** This is the backup, for one long job that keeps growing. Move at the next clean stopping point, and start nothing new before that. `scripts/agent-room-check.js` tells the chat once, when a turn ends.
 3. **Nearly done: stay.** A chat that only waits for tests, a review or a release finishes where it is.
 4. **Never in the middle of a fix, and never while helper agents run.** Finish that first.
 
-How full it is: `get_session` with no id shows `context_usage`. `max_tokens` is the size at which the chat is condensed, usually 400,000. `used_tokens` can be a turn old, and is 0 in a chat's first turn.
+How full it is: `get_session` with no id shows `context_usage` and `autocompact_state`. Count `used_tokens` against 400,000, so the mark is 320,000. `threshold` is where the chat is condensed, usually 367,000. `max_tokens` can say 1,000,000 for that same chat: count against it only when `threshold` is over 400,000 too. `used_tokens` can be a turn old, and is 0 in a chat's first turn.
 
 ## How
 
@@ -43,7 +43,7 @@ Only one fresh chat for each move. Everything that was Adam's decision before is
 
 ## Do fuller chats make more mistakes?
 
-70% is our own number. Anthropic gives none. So the `Mistake:` line on issue #11888 ends with how full the chat was, such as `Mistake: misheard (chat 63% full)`. `scripts/agent-mistake-reminder.js` fills it in. It is a percentage only, because the issue is public. With enough of them, compare and change `MOVE_AT` if they say so. Most chats spend more time half full than nearly full, so compare with how full chats usually are, not only the counts.
+80% is our own number (70% until 2027-01-02). Anthropic gives none. So the `Mistake:` line on issue #11888 ends with how full the chat was, such as `Mistake: misheard (chat 63% full)`. `scripts/agent-mistake-reminder.js` fills it in. It is a percentage only, because the issue is public. With enough of them, compare and change `MOVE_AT` if they say so. Most chats spend more time half full than nearly full, so compare with how full chats usually are, not only the counts.
 
 ## Limits
 
