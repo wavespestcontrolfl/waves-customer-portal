@@ -56,7 +56,7 @@ function stopsAnHour(feed) {
     say: judged.length > 1 ? `Routes fit ${rate(judged.at(-1))} stops an hour${change(Number(rate(judged[0])), Number(rate(judged.at(-1))), (n) => n.toFixed(1))}` : `Routes fit ${rate(all)} stops an hour`,
     ...(points.length > 1
       ? { line: points, unfinished: running && worked(running) }
-      : { rows: [row("all", "Stops an hour", all.stops / all.hours, CHART_BAR, `${rate(all)}, ${all.stops} stops in ${Math.round(all.hours)}h`)] }),
+      : { note: `${all.stops} stops in ${Math.round(all.hours)}h`, rows: [row("all", "Stops an hour", all.stops / all.hours, CHART_BAR, rate(all))] }),
   };
 }
 

@@ -67,11 +67,12 @@ function byMonth({ name, value, metric, words, show, notes }, { targets, history
   const past = older && !last ? [older, { date: monthBefore(), value: null }] : [older, last].filter(Boolean); // a month with no figure leaves a gap
   const line = [...past.map((p) => point(p.date, p.value, formatETDateOnly(p.date, { month: "short", day: "numeric" }))), point(etDateString(), value, "Today")];
   const goal = resolveTargetDef(metric, targets);
+  const bad = missed(metric, value, targets);
+  const target = Number(goal?.target);
   return {
     name, title: `${words(show(value))}${last ? `${change(last.value, value, show)}${show(last.value) === show(value) ? "" : " a month ago"}` : ""}`,
-    ...(line.length > 1 ? { line } : { rows: [row("now", name, value, CHART_BAR, show(value))] }),
-    bad: missed(metric, value, targets),
-    sub: facts(line.length > 1 && "same day each month", ...notes, goal && `goal ${show(Number(goal.target))}`),
+    ...(line.length > 1 ? { line } : { rows: [row("now", "Now", value, bad ? CHART_ALERT : CHART_BAR, show(value)), goal && row("goal", "Goal", target, CHART_PRIOR, show(target))].filter(Boolean) }),
+    bad, sub: facts(line.length > 1 && "same day each month", ...notes, goal && line.length > 1 && `goal ${show(target)}`),
   };
 }
 
@@ -166,7 +167,7 @@ function reservices(reports) {
   const bad = visits >= FEW && rate(again, visits) >= BAD_RESERVICE;
   return { ...sides(name, `${again} of ${visits} visits needed another within 14 days, ${rate(again, visits)}%`,
     kinds.map(([label, p]) => [label, rate(p.reserviced, p.visits), bad ? CHART_ALERT : CHART_BAR, `${p.reserviced} of ${p.visits}, ${rate(p.reserviced, p.visits)}%`]),
-    { notes: ["re-services, last 30 days", opens, visits < FEW && "too few to judge"] }), bad };
+    { notes: ["re-services, last 30 days", opens, visits < FEW && "too few to judge"], whole: kinds.length === 1 ? 100 : null }), bad };
 }
 
 export function retentionCharts({ momentum, retention: r, periodLabel: now }, reports, shared) {

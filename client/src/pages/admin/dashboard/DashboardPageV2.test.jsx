@@ -286,7 +286,9 @@ describe("DashboardPageV2 sections", () => {
     // The Business cards come first.
     expect(await screen.findByText("Each stop takes $11 of office costs, down from $15")).toBeInTheDocument();
     expect(screen.getByText("88% of stops are done without you")).toBeInTheDocument();
-    expect(screen.getByText("Routes fit 1.7 stops an hour")).toBeInTheDocument();
+    // One figure with nothing to set it against is a number box, here and in Profit.
+    const stops = screen.getAllByText("Stops an hour").map((label) => label.closest(".money-stat"));
+    expect(stops[0]).toHaveTextContent("1.7");
     // TODAY — the completion card, then the weekly reports.
     // The completion gauge card repeated the tile and is gone (owner 2026-12-21).
     expect(document.getElementById("today")).toContainElement(
@@ -324,9 +326,8 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("profit")).toContainElement(
       screen.getByText("Techs spend 74% of the workday on jobs"),
     );
-    expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Techs finish 1.8 stops an hour"),
-    );
+    expect(document.getElementById("profit")).toContainElement(stops[1]);
+    expect(stops[1]).toHaveTextContent("1.8");
     // These moved to Services, Customers, Reviews, Invoices and Banking.
     for (const gone of ["Service mix", "Job margin by service line", "Why customers leave", "Accounts receivable aging", "Cash forecast & runway", "Recurring plans trend"]) {
       expect(screen.queryByText(gone)).not.toBeInTheDocument();

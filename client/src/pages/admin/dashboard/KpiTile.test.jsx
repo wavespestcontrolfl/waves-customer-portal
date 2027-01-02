@@ -80,6 +80,23 @@ describe("the goal in a card", () => {
   });
 });
 
+describe("a figure with nothing to set it against", () => {
+  const profit = (shared = {}) => profitCharts({ periodLabel: NOW, financial }, shared);
+
+  it("is a number box, never one full bar", () => {
+    show(profit());
+    expect(screen.queryByText("Each job brings in $130")).not.toBeInTheDocument();
+    expect(screen.getByText("Revenue per job").closest(".money-stat")).toHaveTextContent(/^Revenue per job\$13040 jobs$/);
+    expect(screen.getByText("Stops an hour").closest(".money-stat")).toHaveTextContent("1.8");
+  });
+
+  it("is a card with two bars as soon as there is a goal", () => {
+    show(profit({ targets: { revenue_per_job: { target: 100, lowerIsBetter: false, amberBandPct: 10 } } }));
+    expect(rows("Each job brings in $130")).toEqual(["Now$130", "Goal$100"]);
+    expect(screen.queryByText("Revenue per job")).not.toBeInTheDocument();
+  });
+});
+
 describe("few to count", () => {
   it("says so and gives no verdict, no goal and no comparison, however far off the number is", () => {
     const history = { completion_rate: [{ date: "2027-01-20", value: 88 }] };

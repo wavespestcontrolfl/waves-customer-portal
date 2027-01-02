@@ -2,7 +2,7 @@
 import KeptRoom from "../../../components/KeptRoom";
 import { ActionFeedback } from "../../../components/ui";
 import { EmptyState } from "../../../components/dashboard/chartPrimitives";
-import { NumberBoxes, Swipe, cardOf } from "./BusinessChart";
+import { NumberBoxes, Swipe, boxOf, cardOf, isLone } from "./BusinessChart";
 
 // Signed display for net-momentum tiles: explicit + on gains, a true minus
 // glyph on losses, bare 0 at flat. Magnitude is formatted by `fmt`.
@@ -30,8 +30,8 @@ function KpiTiles({ error, ready, children }) {
 export function TileCharts({ groups, figures }) {
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">
-      {groups.filter(({ slides }) => slides.length > 0).map(({ label, slides }) => <Swipe key={label} label={label} cards={slides.map(cardOf)} />)}
-      <NumberBoxes items={figures} />
+      {groups.map(({ label, slides }) => <Swipe key={label} label={label} cards={slides.filter((slide) => !isLone(slide)).map(cardOf)} />)}
+      <NumberBoxes items={[...figures, ...groups.flatMap(({ slides }) => slides.filter(isLone).map(boxOf))]} />
     </div>
   );
 }

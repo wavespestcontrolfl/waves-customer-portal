@@ -64,12 +64,12 @@ describe("a number month by month", () => {
     expect(card.line[1]).toMatchObject({ label: "Feb", text: "no figure" });
   });
 
-  it("is one bar while nothing earlier can be compared", () => {
+  it("stands alone while nothing earlier can be compared", () => {
     on("2027-01-20");
     const card = perJob(stored("revenue_per_job", ["2026-11-20", 90], ["2026-12-20", 100]));
     expect(card.title).toBe("Each job brings in $130");
     expect(card.line).toBeUndefined();
-    expect(values(card)).toEqual(["Revenue per job $130"]);
+    expect(values(card)).toEqual(["Now $130"]);
   });
 
   it("says no change when both read the same, and keeps a zero apart from nothing read", () => {

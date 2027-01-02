@@ -37,10 +37,10 @@ it("never compares a month still running, or one from before the minutes of a vi
   const before = slide({ buckets: old }, "Stops an hour"); // an average of them all, and no line
   expect(before.say).toBe("Routes fit 1.4 stops an hour");
   expect(before.line).toBeUndefined();
-  expect(before.rows[0].value).toBe("1.4, 170 stops in 120h");
+  expect(before.rows[0].value).toBe("1.4");
   const mixed = slide({ unfinished: true, buckets: [...old, month("01", 36, 20)] }, "Stops an hour");
   expect(mixed.say).toBe("Routes fit 1.8 stops an hour"); // the new minutes alone, once there are any
-  expect(mixed.rows[0].value).toBe("1.8, 36 stops in 20h");
+  expect(mixed).toMatchObject({ note: "36 stops in 20h", rows: [{ value: "1.8" }] });
 });
 
 it("waits with three cards, and leaves a failed read to the tab's own red line", () => {
