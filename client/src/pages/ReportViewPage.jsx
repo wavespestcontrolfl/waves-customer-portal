@@ -5035,7 +5035,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
           && !((inStopReport(data) ? ![data.summary, data.rodentReportRefresh].some(Boolean) : data.isCallback && data.reserviceGateOn && todaysResultCarriesSummary && data.serviceLine === 'lawn')
             && !data.reportV2 && !data.lawnAssessment && !data.mowingHeight && !routineFindings.length) && (
           <section data-glass="card" className="sr-section visit-summary-section" id="visit-summary">
-            <h2 hidden={inStopReport(data)}>Visit Summary</h2>
+            <h2 hidden={data.plainText === true}>Visit Summary</h2>
             <ReportText
               text={visitSummaryCopy(data, { skipPromotedBody: todaysResultCarriesSummary })}
               sections={reportSections}
@@ -5312,7 +5312,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             EVERY service report. Exception: a re-service lead report prints them at the end (owner 2026-12-24). */}
         {!reserviceLeadActive(data, mode, lawnLayoutOn) && reportTools}
         <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
-        <PendingAgreementBanner data={data} token={token} mode={mode} />
+        {[{ data, token }, ...stopParts(data)].map((shown) => <PendingAgreementBanner key={shown.token} data={shown.data} token={shown.token} mode={mode} />)}
         <SameStopCard data={data} mode={mode} />
         <StopReportLead data={data} firstName={greetingFirstName(data)} serviceName={serviceDisplayName(data)} date={formatDate(data.serviceDate)} cleanText={cleanVisitSummary} bondLines={termiteBondLines} />
         {report}{stopParts(data).map((part) => <ServiceReportV1 key={part.token} data={withoutRepeatedAppliedCard(part.data)} token={part.token} mode={mode} />)}
@@ -5404,6 +5404,10 @@ async function resolveReportAuthToken(preview) {
   } catch { /* degrade cleanly */ }
   return customerToken;
 }
+
+// The signed map images on the page, every service of the stop included: they expire, so the page asks for fresh ones.
+const liveMapUrls = (data) => (data && !data.error ? [data, ...stopParts(data).map((part) => part.data)] : [])
+  .map((report) => report.treatmentMap?.satellite?.live?.url || report.stationMap?.image?.url).filter(Boolean);
 
 export default function ReportViewPage({ previewServiceId = null } = {}) {
   const { token: routeToken } = useParams();
@@ -5565,8 +5569,8 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
 
   // Silent refresh of ONLY the map fields (fresh signed links); never touches
   // the loading state or any other part of the rendered report.
-  const dataHasMaps = Boolean(data && !data.error
-    && (data.treatmentMap?.satellite?.live?.url || data.stationMap?.image?.url));
+  const [mapProbeUrl = null] = liveMapUrls(data);
+  const dataHasMaps = Boolean(mapProbeUrl);
   const refreshReportMaps = useCallback(() => {
     if (mode !== 'live' || mapsRefreshing.current) return;
     mapsRefreshing.current = true;
@@ -5608,7 +5612,6 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
   }, [mode, dataHasMaps, refreshReportMaps]);
   // Once per page load: if the map image cannot load (an already-expired link,
   // e.g. a restored tab), fetch fresh links a single time.
-  const mapProbeUrl = data?.treatmentMap?.satellite?.live?.url || data?.stationMap?.image?.url || null;
   useEffect(() => {
     if (mode !== 'live' || !mapProbeUrl || typeof Image === 'undefined') return undefined;
     let done = false;

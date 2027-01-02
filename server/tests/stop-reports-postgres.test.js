@@ -200,7 +200,7 @@ postgres('two or more services finished at one stop', () => {
       await mockPg('service_records').where({ customer_id: f.customerId }).update({ report_viewed_at: null });
       process.env.GATE_ONE_REPORT_PER_STOP = 'true';
       const fromPest = await open(f, 'pest');
-      expect(fromPest.stopReport.paragraph).toBe(`${said('pest')} ${said('lawn')}`);
+      expect(fromPest.stopReport.paragraph.map(({ text }) => text).join(' ')).toBe(`${said('pest')} ${said('lawn')}`);
       expect(fromPest.stopReport.parts.map(({ name, data }) => [name, data.serviceLine, data.stopPart])).toEqual([[KINDS.lawn[1], 'lawn', true]]);
       expect(fromPest.sameStopServices).toEqual([{ name: KINDS.mosquito[1], reportPath: null }]);
       // Nothing a part carries says its words a second time.

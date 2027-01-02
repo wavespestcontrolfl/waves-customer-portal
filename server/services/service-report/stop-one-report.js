@@ -63,9 +63,18 @@ function splitReport(data) {
 
 const withBody = (card, text, rest) => (card && clean(card.body) === text ? { ...card, body: rest || null, plain: true } : card);
 
+// One part without a title: the page still knows the written report is shown, so it prints no second "What to expect" card.
+const untitled = (text) => [{ key: 'whatsNext', title: null, paragraphs: [text] }];
+function untitledSections(sections, text, rest) {
+  const own = sectionsText(sections || []);
+  const shown = own === text ? rest : own;
+  return shown ? { reportSections: untitled(shown) } : {};
+}
+
 /** The report with `text` replaced by `rest` wherever it would print it, and no section titles. */
 function withText(data, text, rest) {
-  const { reportSections: _titles, ...out } = data;
+  const { reportSections, ...kept } = data;
+  const out = { ...kept, ...(reportSections?.length ? untitledSections(reportSections, text, rest) : {}), plainText: true };
   if (!text) return out;
   if (clean(out.summary) === text) Object.assign(out, { summary: rest || null, summaryIsOwnNote: rest === text && data.summaryIsOwnNote === true });
   for (const key of DASHBOARDS.filter((name) => out[name]?.aiSummary)) out[key] = { ...out[key], aiSummary: withBody(out[key].aiSummary, text, rest) };
@@ -75,20 +84,21 @@ function withText(data, text, rest) {
   return out;
 }
 
-/** What one service adds to the stop's paragraph, and its report without those words. */
+/** What one service adds to the stop's paragraph ([{ text, ownNote }]), and its report without those words. */
 function takeLead(data) {
   const own = splitReport(data);
   let report = withText(data, own.text, own.rest);
-  const leads = [own.lead];
+  // The technician's own note prints as they wrote it; the page tidies every other text, as on a report of one service.
+  const leads = [{ text: own.lead, ownNote: data.summaryIsOwnNote === true && own.text === clean(data.summary) }];
   // A bait station visit finished with this one is a section of this report (finished-together.js): its result counts too.
   for (const { internalOnly, todaysResult } of report.companionReports) {
     const text = clean(todaysResult?.body);
     if (internalOnly || !text || text === own.rest) continue;
     const { lead, rest } = splitText(text);
-    leads.push(lead);
+    leads.push({ text: lead, ownNote: false });
     report = withText(report, text, rest);
   }
-  return { lead: leads.filter(Boolean).join(' '), report };
+  return { lead: leads.filter(({ text }) => text), report };
 }
 
 /** The other finished services of the stop as [{ token, name, data }]. One that cannot be shown is left out. */
@@ -133,7 +143,7 @@ async function asStopReport(data, { load, build, held, seen, track }) {
     ...own.report,
     sameStopServices: left.length ? left : undefined,
     stopReport: {
-      paragraph: [own.lead, ...parts.map(({ lead }) => lead)].filter(Boolean).join(' '),
+      paragraph: [own, ...parts].flatMap(({ lead }) => lead),
       parts: parts.map(({ token, name, data: part }) => ({ token, name, data: part })),
     },
   };

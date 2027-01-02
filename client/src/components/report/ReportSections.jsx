@@ -30,17 +30,18 @@ export default function ReportText({
       </>
     );
   }
+  const nextVisit = nextVisitLabel ? <p className={className} style={{ ...style, margin: '0 0 8px', fontWeight: 600 }}>Next visit: {nextVisitLabel}</p> : null;
   return (
     <div data-report-sections="">
+      {/* A part without a title is the whole text as one paragraph (GATE_ONE_REPORT_PER_STOP): its next visit comes last. */}
       {matched.map((section) => (
-        <div key={section.key}>
-          <h3 style={{ fontSize: 15, fontWeight: 600, margin: '14px 0 4px', ...titleStyle }}>{section.title}</h3>
-          {section.key === 'whatsNext' && nextVisitLabel ? (
-            <p className={className} style={{ ...style, margin: '0 0 8px', fontWeight: 600 }}>Next visit: {nextVisitLabel}</p>
-          ) : null}
+        <div key={section.key} style={section.title ? undefined : { marginTop: 12 }}>
+          {section.title && <h3 style={{ fontSize: 15, fontWeight: 600, margin: '14px 0 4px', ...titleStyle }}>{section.title}</h3>}
+          {section.key === 'whatsNext' && section.title ? nextVisit : null}
           {(section.paragraphs || []).map((paragraph, index) => (
             <p key={index} className={className} style={{ ...style, margin: '0 0 8px' }}>{paragraph}</p>
           ))}
+          {section.title ? null : nextVisit}
         </div>
       ))}
     </div>

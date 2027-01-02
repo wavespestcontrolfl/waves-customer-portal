@@ -16,6 +16,8 @@ export function StopReportLead({ data, firstName, serviceName, date, cleanText, 
   if (!data.stopReport) return null;
   const meta = [date, data.technician?.name || data.technicianName].filter(Boolean).join(' · ');
   const lines = [data, ...stopParts(data).map((part) => part.data)].flatMap(bondLines).map(({ label }) => label);
+  // A technician's own note is never reworded.
+  const paragraph = data.stopReport.paragraph.map(({ text, ownNote }) => (ownNote ? text : cleanText(text))).join(' ');
   const names = [serviceName, ...stopParts(data).map(({ name }) => name)].map(shortName).filter(Boolean);
   return (
     <section className="service-report-hero" id="service-status">
@@ -26,9 +28,9 @@ export function StopReportLead({ data, firstName, serviceName, date, cleanText, 
       />
       {meta && <p className="sr-meta" style={{ margin: 0 }}>{meta}</p>}
       {lines.map((line) => <p key={line} className="sr-meta" style={{ margin: 0 }}>{line}</p>)}
-      {data.stopReport.paragraph && (
+      {paragraph && (
         <div data-glass="card" className="report-card" data-section="stop-summary">
-          <p className="ai-summary-body" style={{ margin: 0 }}>{cleanText(data.stopReport.paragraph)}</p>
+          <p className="ai-summary-body" style={{ margin: 0 }}>{paragraph}</p>
         </div>
       )}
     </section>

@@ -11,6 +11,7 @@ const pest = (over = {}) => ({
 });
 const LAWN = ['We fed the St. Augustine in front.', 'We spot-sprayed 2 patches of sedge.', 'Water it in tonight.'];
 const lawn = () => ({ serviceType: 'Monthly Lawn Care Service', summary: LAWN.join(' '), reportV2: {} });
+const words = (leads) => leads.map(({ text }) => text).join(' ');
 const listed = (...tokens) => tokens.map((token) => ({ name: `${token} service`, reportPath: `/report/${token}` }));
 
 const reports = { lawn, pest };
@@ -26,10 +27,11 @@ describe('one report per stop', () => {
   test('two services: one paragraph of what was found and done, and the rest stays with its service, without titles', async () => {
     const deps = route();
     const out = await asStopReport({ ...pest(), sameStopServices: listed('lawn') }, deps);
-    expect(out.stopReport.paragraph).toBe([PEST[0], PEST[1], LAWN[0], LAWN[1]].join(' '));
+    expect(words(out.stopReport.paragraph)).toBe([PEST[0], PEST[1], LAWN[0], LAWN[1]].join(' '));
     expect(out.pestReportV2.aiSummary).toMatchObject({ body: `${PEST[2]} ${PEST[3]}`, plain: true });
     expect(out.summary).toBe(`${PEST[2]} ${PEST[3]}`);
-    expect(out).not.toHaveProperty('reportSections');
+    // Still marked as the written report, so the page prints no second "What to expect" card.
+    expect(out.reportSections).toEqual([{ key: 'whatsNext', title: null, paragraphs: [`${PEST[2]} ${PEST[3]}`] }]);
     expect(out.sameStopServices).toBeUndefined();
     const [part] = out.stopReport.parts;
     expect(part).toMatchObject({ token: 'lawn', name: 'lawn service', data: { stopPart: true, reviewRequestEligible: false, summary: LAWN[2] } });
@@ -56,13 +58,13 @@ describe('one report per stop', () => {
     const out = await asStopReport(pest(), route());
     expect(out.stopReport).toBeUndefined();
     expect(out.pestReportV2.aiSummary).toMatchObject({ body: PEST.join(' '), plain: true });
-    expect(out).not.toHaveProperty('reportSections');
+    expect(out.reportSections).toEqual([{ key: 'whatsNext', title: null, paragraphs: [PEST.join(' ')] }]);
   });
 
   test('a bait station visit on the pest report is in the paragraph; one kept from the customer is not', async () => {
     const card = (body, internalOnly) => ({ type: 'rodent_bait_station', internalOnly, todaysResult: { headline: 'Stations checked', body } });
     const out = await asStopReport(pest({ companionReports: [card('We checked 4 bait stations. We refilled one. Two were eaten.'), card('Staff only.', true)] }), route());
-    expect(out.stopReport.paragraph).toBe(`${PEST[0]} ${PEST[1]} We checked 4 bait stations. We refilled one.`);
+    expect(words(out.stopReport.paragraph)).toBe(`${PEST[0]} ${PEST[1]} We checked 4 bait stations. We refilled one.`);
     expect(out.companionReports[0].todaysResult.body).toBe('Two were eaten.');
     expect(out.companionReports[1].todaysResult.body).toBe('Staff only.');
   });
@@ -95,7 +97,7 @@ describe('one report per stop', () => {
   test("a technician's own note goes up whole, without the name signed under it", () => {
     const note = 'Ants at the door. Sprayed the band. Swept webs.';
     const { lead, report } = takeLead({ summary: `${note} — Adam`, summaryIsOwnNote: true });
-    expect(lead).toBe(note);
+    expect(lead).toEqual([{ text: note, ownNote: true }]);
     expect(report).toMatchObject({ summary: null, summaryIsOwnNote: false });
   });
 

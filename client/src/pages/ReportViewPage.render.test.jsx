@@ -1954,6 +1954,33 @@ describe('ReportViewPage — expiring signed map links', () => {
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/data?mode=live'))).toHaveLength(2);
   });
 
+  it('one report per stop: another service\'s expired map is refreshed, and its unsigned agreement keeps its button', async () => {
+    const probed = [];
+    vi.stubGlobal('Image', class {
+      set src(value) {
+        probed.push(value);
+        if (value.includes('EXPIRED')) setTimeout(() => this.onerror && this.onerror(), 0);
+      }
+    });
+    const stop = (url) => ({
+      ...legacyLawnReport,
+      treatmentMap: null,
+      stopReport: { paragraph: [], parts: [{ token: 'second-service', name: 'Termite Bait Stations', data: { ...withMapUrl(url), stopPart: true, pendingAgreements: [{ id: 'ctr-1', title: 'Termite Agreement' }] } }] },
+    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => stop('/api/public/map-image/v1.EXPIRED.sig') })
+      .mockResolvedValue({ ok: true, status: 200, json: async () => stop('/api/public/map-image/v1.FRESH.sig') });
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <MemoryRouter initialEntries={['/report/test-legacy-lawn']}>
+        <Routes><Route path="/report/:token" element={<ReportViewPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(probed.some((u) => u.includes('FRESH'))).toBe(true));
+    fireEvent.click(await screen.findByRole('button', { name: 'Email signing link' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/reports/second-service/agreement-sign-link'))).toBe(true));
+  });
+
   it('does not refetch when the map link is still good', async () => {
     class OkImage { set src(_v) { /* loads fine */ } }
     vi.stubGlobal('Image', OkImage);
