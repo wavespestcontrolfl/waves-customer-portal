@@ -183,13 +183,9 @@ async function deleteExpiredScoreClips({ maxAgeDays = RETENTION_DAYS, now = new 
 }
 
 module.exports = {
-  // The S3 plumbing the 7-day pilot store shares (dictation-pilot-storage.js).
-  defaultS3,
-  resolveBucket,
-  storageError,
+  // Shared with the dictation pilot's purge (dictation-pilot-storage.js).
   listKeysUnder,
   deleteKeyList,
-  streamToBuffer,
   SCORE_CLIP_PREFIX,
   RETENTION_DAYS,
   ALLOWED_SPEAKERS,

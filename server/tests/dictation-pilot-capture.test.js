@@ -1,6 +1,6 @@
 /**
- * GATE_DICTATION_PILOT_CAPTURE: only an ADMIN login, only while the ET date holds, only then a
- * pilotClipId; S3 trouble never reaches the person dictating; no words in the logs.
+ * The 7-day dictation pilot is over: a leftover GATE_DICTATION_PILOT_CAPTURE, even with a future date, saves
+ * nothing, and both dictation routes answer with the words only. Goes with the purge (dictation-pilot-storage.js).
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 
@@ -43,13 +43,11 @@ const express = require('express');
 const config = require('../config');
 const logger = require('../services/logger');
 const { transcribeVisitClip } = require('../services/fast-complete-voice-fill');
-const { dictationPilotCaptureLive } = require('../config/feature-gates');
 const dispatch = require('../routes/admin-dispatch');
 
 const CLIP = '11111111-1111-4111-8111-111111111111';
 const savedEnv = { ...process.env };
 const savedBucket = config.s3.bucket;
-const puts = () => mockSend.mock.calls.map(([cmd]) => cmd.input);
 const logged = () => JSON.stringify([logger.info, logger.warn, logger.error].map((f) => f.mock.calls));
 const flush = () => new Promise((r) => setTimeout(r, 20));
 
@@ -103,103 +101,21 @@ const postEdit = (body = {}) => fetch(`${base}/admin/mic-test/pilot-edits`, {
   body: JSON.stringify({ clipIds: [CLIP], surface: 'sms', action: 'submitted', editPairs: [{ before: 'lanai', after: 'garage' }], finalText: 'garage', ...body }),
 });
 
-describe('the gate', () => {
-  const at = (value, iso) => dictationPilotCaptureLive({ GATE_DICTATION_PILOT_CAPTURE: value }, new Date(iso));
-  test('holds through the end of its Eastern day and turns itself off after', () => {
-    expect(at('2026-12-29', '2026-12-22T12:00:00Z')).toBe(true);
-    expect(at('2026-12-29', '2026-12-30T04:59:59Z')).toBe(true);
-    expect(at('2026-12-29', '2026-12-30T05:00:00Z')).toBe(false);
-  });
-  test.each([undefined, '', 'off', 'true', '2026-13-45', '2026-02-30', '2026-12-29 ', '9999'])('%p reads as off', (value) => {
-    expect(at(value, '2026-01-01T12:00:00Z')).toBe(false);
-  });
+test('an admin clip is answered with its words and nothing is saved, on both routes', async () => {
+  const { status, body } = await dictate();
+  expect(status).toBe(200);
+  expect(body.text).toMatch(/treated the lanai/i);
+  expect(body).not.toHaveProperty('pilotClipId');
+  transcribeVisitClip.mockResolvedValue({ ok: true, text: 'treated the lanai' });
+  expect(await dictateVisitNote()).toEqual({ text: 'treated the lanai' });
+  transcribeVisitClip.mockResolvedValue({ ok: false, reason: 'nothing_heard' });
+  expect(await dictateVisitNote()).toEqual({ text: '' });
+  expect(mockSend).not.toHaveBeenCalled();
+  expect(logger.info).toHaveBeenCalled();
+  expect(logged()).not.toMatch(/lanai/i);
 });
 
-describe('capture on the two dictation routes', () => {
-  test('an admin clip is saved, including one where nothing was heard', async () => {
-    const { body } = await dictate();
-    expect(body.pilotClipId).toMatch(/^[0-9a-f-]{36}$/);
-    expect(puts().map((p) => p.Key.split('/').pop()).sort()).toEqual([`${body.pilotClipId}.json`, `${body.pilotClipId}.webm`]);
-    expect(logged()).not.toMatch(/lanai/);
-
-    mockSend.mockClear();
-    mockTranscribe.mockResolvedValue({ text: '' });
-    expect((await dictate()).body).toMatchObject({ text: '', pilotClipId: expect.any(String) });
-    expect(puts()).toHaveLength(2);
-  });
-
-  test('an admin visit note is saved, including one where nothing was heard', async () => {
-    transcribeVisitClip.mockResolvedValue({ ok: true, text: 'treated the lanai' });
-    expect(await dictateVisitNote()).toMatchObject({ text: 'treated the lanai', pilotClipId: expect.any(String) });
-    expect(puts()).toHaveLength(2);
-    transcribeVisitClip.mockResolvedValue({ ok: false, reason: 'nothing_heard' });
-    expect(await dictateVisitNote()).toMatchObject({ text: '', pilotClipId: expect.any(String) });
-    expect(puts()).toHaveLength(4);
-  });
-
-  test.each([
-    ['a technician login', () => { mockRole = 'technician'; }],
-    ['an expired date', () => { process.env.GATE_DICTATION_PILOT_CAPTURE = '2026-01-01'; }],
-    ['no gate', () => { delete process.env.GATE_DICTATION_PILOT_CAPTURE; }],
-    ['no bucket', () => { config.s3.bucket = undefined; }],
-  ])('%s saves nothing and gets the plain answer', async (_name, arrange) => {
-    arrange();
-    transcribeVisitClip.mockResolvedValue({ ok: true, text: 'treated the lanai' });
-    const { status, body } = await dictate();
-    expect(status).toBe(200);
-    expect(body).not.toHaveProperty('pilotClipId');
-    expect(await dictateVisitNote()).toEqual({ text: 'treated the lanai' });
-    expect(mockSend).not.toHaveBeenCalled();
-  });
-
-  test('a card number the transcriber already masked still keeps the recording out, on both routes', async () => {
-    mockTranscribe.mockResolvedValue({ text: 'card is [card ending 1111]', panCount: 1 });
-    await dictate();
-    transcribeVisitClip.mockResolvedValue({ ok: true, text: 'card is [card ending 1111]', panCount: 1 });
-    await dictateVisitNote();
-    expect(puts()).toHaveLength(2);
-    for (const put of puts()) {
-      expect(put.Key).toMatch(/\.json$/);
-      expect(JSON.parse(put.Body.toString())).toMatchObject({ audioKey: null, audioWithheld: 'card_number' });
-    }
-  });
-
-  test('S3 failing leaves the words intact and logs only an error code', async () => {
-    mockSend.mockRejectedValue(Object.assign(new Error('lanai secret'), { name: 'AccessDenied' }));
-    const { status, body } = await dictate();
-    expect(status).toBe(200);
-    expect(body.text).toMatch(/lanai/i);
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringMatching(/clip save failed .*code=AccessDenied/));
-    expect(logged()).not.toMatch(/lanai/);
-  });
-
-  test('S3 hanging does not hold up the answer', async () => {
-    mockSend.mockReturnValue(new Promise(() => {}));
-    expect((await dictate()).status).toBe(200);
-  });
-});
-
-describe('POST /api/admin/mic-test/pilot-edits', () => {
-  test('saves a scrubbed edit for an admin and logs no words', async () => {
-    const res = await postEdit({ finalText: 'garage 4111 1111 1111 1111', etDate: '2020-01-01' });
-    expect(res.status).toBe(201);
-    const { editId } = await res.json();
-    expect(puts()).toHaveLength(1);
-    expect(puts()[0].Key).toMatch(new RegExp(`/edit-${editId}\\.json$`));
-    expect(puts()[0].Key).not.toMatch(/2020-01-01/);
-    expect(puts()[0].Body.toString()).not.toMatch(/4111 1111/);
-    expect(logged()).not.toMatch(/lanai|garage/);
-  });
-
-  test('403 for a technician, 404 when off or expired, 400 for a bad body; none saves anything', async () => {
-    mockRole = 'technician';
-    expect((await postEdit()).status).toBe(403);
-    mockRole = 'admin';
-    expect((await postEdit({ clipIds: ['nope'] })).status).toBe(400);
-    process.env.GATE_DICTATION_PILOT_CAPTURE = '2026-01-01';
-    expect((await postEdit()).status).toBe(404);
-    delete process.env.GATE_DICTATION_PILOT_CAPTURE;
-    expect((await postEdit()).status).toBe(404);
-    expect(mockSend).not.toHaveBeenCalled();
-  });
+test('the wording endpoint is gone', async () => {
+  expect((await postEdit()).status).toBe(404);
+  expect(mockSend).not.toHaveBeenCalled();
 });
