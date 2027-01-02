@@ -480,7 +480,7 @@ const DB_READ_METHODS = new Set(['select', 'where', 'whereIn', 'whereNotIn', 'wh
   'whereNotBetween', 'whereExists', 'whereNotExists', 'whereRaw', 'whereLike', 'whereILike', 'orWhere', 'orWhereIn', 'orWhereNotIn',
   'orWhereNull', 'orWhereNotNull', 'orWhereRaw', 'orWhereNot', 'andWhere', 'andWhereRaw', 'andWhereNot', 'having', 'havingRaw', 'join',
   'leftJoin', 'rightJoin', 'innerJoin', 'crossJoin', 'leftOuterJoin', 'fullOuterJoin', 'joinRaw', 'groupBy', 'groupByRaw', 'orderBy',
-  'orderByRaw', 'limit', 'offset', 'first', 'count', 'countDistinct', 'sum', 'avg', 'min', 'max', 'pluck', 'distinct', 'as', 'from', 'table',
+  'orderByRaw', 'limit', 'offset', 'first', 'count', 'countDistinct', 'sum', 'avg', 'min', 'max', 'pluck', 'distinct', 'as', 'from', 'table', 'withMaterialized',
   'column', 'columns', 'columnInfo', 'hasTable', 'hasColumn', 'schema', 'withSchema', 'modify', 'clone', 'with', 'withRecursive', 'union',
   'unionAll', 'clearSelect', 'clearOrder', 'clearWhere', 'clearGroup', 'clearHaving', 'raw', 'fn', 'toSQL']);
 const DB_WHERE_RE = /^(or|and)?[Ww]here(Not)?[A-Z][A-Za-z]*$/; // whereLike, orWhereExists, andWhereNotNull ...

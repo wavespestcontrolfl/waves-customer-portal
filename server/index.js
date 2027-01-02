@@ -1607,6 +1607,9 @@ const primeGuardrails = primeCatalogNames.then(() => {
   }
 });
 
+// One read per release, so the website's first visitor does not wait for the social networks. Never rejects.
+if (process.env.WAVES_LOCAL_DEV !== '1' && config.nodeEnv !== 'test') primeGuardrails.then(() => require('./services/social-feed').getFeed());
+
 primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV === '1' ? '127.0.0.1' : undefined, () => {
   const mem = process.memoryUsage();
   logger.info(`Waves API running on port ${PORT} | RSS: ${Math.round(mem.rss/1024/1024)}MB | Heap: ${Math.round(mem.heapUsed/1024/1024)}MB`);
