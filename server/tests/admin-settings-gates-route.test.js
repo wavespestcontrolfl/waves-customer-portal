@@ -535,6 +535,48 @@ describe('GET /api/admin/settings/google/callback OAuth hardening', () => {
   });
 });
 
+describe('the first look after a release', () => {
+  // Every gate used to search its files again: thousands of searches, over a second with the whole server held.
+  test('reads each source file once, a few at a time, and lets other requests in between', async () => {
+    const fs = require('fs');
+    const before = listGates();
+    const read = jest.spyOn(fs, 'readFileSync');
+    const turns = [];
+    let running = true;
+    const tick = () => { turns.push(read.mock.calls.length); if (running) setImmediate(tick); };
+    try {
+      let fresh;
+      jest.isolateModules(() => { fresh = require('../services/gate-list'); });
+      read.mockClear();
+      setImmediate(tick);
+      await fresh.prepareGateList();
+      running = false;
+      const files = read.mock.calls.map(([file]) => String(file)).filter((file) => file.endsWith('.js'));
+      const readers = files.filter((file) => !file.endsWith('feature-gates.js'));
+      expect(readers.length).toBeGreaterThan(200);
+      expect(new Set(readers).size).toBe(readers.length);
+      expect(Math.max(...turns.map((count, i) => count - (turns[i - 1] || 0)))).toBeLessThanOrEqual(12);
+      read.mockClear();
+      expect(fresh.listGates()).toEqual(before);
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      running = false;
+      read.mockRestore();
+    }
+  });
+
+  test('a reader is still told apart by how it compares the value', () => {
+    const { readsOnFor } = require('../services/gate-list');
+    const kinds = { strict: 'GATE_STAFF_GOOGLE_SIGNIN', loose: 'GATE_LLM_DISPATCH_METRICS' };
+    for (const [value, strict, loose] of [['true', true, true], ['on', false, true], [undefined, false, false]]) {
+      withEnv({ [kinds.strict]: value, [kinds.loose]: value }, () => {
+        expect(readsOnFor(kinds.strict)).toBe(strict);
+        expect(readsOnFor(kinds.loose)).toBe(loose);
+      });
+    }
+  });
+});
+
 describe('listGates', () => {
   test('lists every gate the code reads (docs/gate-index.md), once each', () => {
     const names = listGates().map((g) => g.name);
