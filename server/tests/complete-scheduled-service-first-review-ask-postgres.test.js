@@ -32,8 +32,6 @@ jest.mock('../services/stripe', () => ({ chargeInvoiceWithSavedCard: jest.fn(),
   retrievePaymentIntent: jest.fn(async () => null),
   cancelPaymentIntent: jest.fn(async () => null),
 }));
-// The completion starts the cost calculation and does not wait for it, so the real one can outlive this file and fail the run.
-jest.mock('../services/job-costing', () => ({ ...jest.requireActual('../services/job-costing'), calculateJobCost: jest.fn(async () => {}) }));
 jest.mock('../services/feature-flags', () => ({ isUserFeatureEnabled: jest.fn(async () => false) }));
 jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn(async () => ({ suppressed: true })) }));
 jest.mock('../services/push-notifications', () => ({ sendToAdminUsers: jest.fn(async () => ({ sent: 0 })) }));
@@ -127,17 +125,14 @@ async function complete(f, extra) {
 
 postgres('the first review ask lock', () => {
   const alreadyWas = process.env.GATE_REVIEW_ALREADY_REVIEWED;
-  let cost; // a completion starts the visit's cost and does not wait for it
   beforeAll(async () => {
     process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
     mockPg = knex({ client: 'pg', connection: testUrl, pool: { min: 0, max: 4 } });
-    cost = jest.spyOn(require('../services/job-costing'), 'calculateJobCost');
   });
   afterEach(() => {
     if (alreadyWas === undefined) delete process.env.GATE_REVIEW_ALREADY_REVIEWED; else process.env.GATE_REVIEW_ALREADY_REVIEWED = alreadyWas;
   });
   afterAll(async () => {
-    await Promise.allSettled(cost.mock.results.map((run) => run.value));
     if (mockPg) await mockPg.destroy();
   });
 
