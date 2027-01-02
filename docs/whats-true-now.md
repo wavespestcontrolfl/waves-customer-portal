@@ -35,6 +35,7 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | Quotes show every visit count, with or without pest: lawn 9, 12; shrubs 4, 6; pest 4, 6, 12; mosquito 9, 12. The portal offers both shrub plans; the phone agent gives no price. Shrub 9, 12 and Light: retired. New plans skip weed barrier. | 2026-12-30 | `docs/design/decisions/2026-12-30-a-quote-shows-every-visit-count.md` |
 | A home buys one Cockroach Treatment for any roach. German Roach Cleanout is not sold to homes. | 2026-12-27 | `docs/design/decisions/2026-12-27-one-cockroach-treatment.md` |
 | Termite Trenching is sold. It came off the list and went back on the same day. Termite Liquid Treatment stays off. | 2026-12-28 | `docs/design/decisions/2026-12-28-termite-trenching-back-on-sale.md` |
+| Bed Weed Control is sold: one-time, or 6 visits a year. It is not part of Tree & Shrub and carries no guarantee. | 2027-01-01 | `docs/design/decisions/2027-01-01-bed-weeds-are-their-own-service.md` |
 | Termite stations are Trelona. HexPro is not a backup, whatever a 2026-12-28 page says. A quote that says Advance still gets Advance. | 2026-12-29 | `docs/design/decisions/2026-12-29-hexpro-is-not-a-backup.md` |
 | Rodent jobs are single services put together on one estimate, never packages. | 2026-12-28 | `docs/design/decisions/2026-12-28-each-rodent-job-is-one-service.md` |
 | Waves does no lawn top dressing and no dethatching. | 2026-12-26 | PR #11393 |
