@@ -56,6 +56,17 @@ describe("SmoothLine", () => {
     expect(screen.getByText("30")).toHaveClass("-translate-y-full");
   });
 
+  it("leaves a gap in the line where a value is not known, and nothing breaks when none is", () => {
+    const line = (...values) => render(<SmoothLine points={values.map((value, i) => day(i + 1, value, value === null ? { text: "no figure" } : {}))} />).container;
+    const strokes = (node) => node.querySelectorAll(".waves-line-stroke").length;
+    expect(named([4, null, 9, null])).toEqual([2, 0]);
+    expect(strokes(line(4, 5, null, 9, 3))).toBe(2);
+    expect(screen.getByRole("button", { name: "Dec 3: no figure" })).toBeInTheDocument();
+    cleanup();
+    const none = line(null, null);
+    expect([strokes(none), none.innerHTML.includes("NaN")]).toEqual([0, false]);
+  });
+
   it("leaves a gap in a second line where its figure is not known, never a zero", () => {
     const points = [[3, 5], [4, 5], [4, null], [6, 7], [5, 7]].map(([value, soft], i) => day(i + 1, value, { soft }));
     const { container } = render(<SmoothLine points={points} />);
