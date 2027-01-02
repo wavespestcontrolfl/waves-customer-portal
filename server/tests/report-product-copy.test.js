@@ -40,6 +40,7 @@ const APPROVED_CATALOG_PRODUCTS = [
   { name: 'Alpine WSG', epaReg: '499-561' },
   { name: 'Atticus Antapex WSG', epaReg: '91234-401' }, // same entry: the catalog row since 2026-10-26
   { name: 'Demand CS', epaReg: '100-1066' },
+  { name: 'Cyzmic CS', epaReg: '53883-389' }, // its own wording, never Demand's (owner 2027-01-02)
   { name: 'Onslaught Fastcap', epaReg: '1021-2574' },
   { name: 'Advion Evolution Cockroach Gel Bait', epaReg: '100-1484' },
   { name: 'Advion Ant Bait Gel', epaReg: '100-1498' },
@@ -53,8 +54,8 @@ const APPROVED_CATALOG_PRODUCTS = [
 ];
 
 describe('REPORT_PRODUCT_COPY config', () => {
-  it('carries exactly the 15 owner-approved products (original 12 + Crosscheck + Bora-Care + Navigator), no more, no fewer', () => {
-    expect(REPORT_PRODUCT_COPY).toHaveLength(15);
+  it('carries exactly the 16 owner-approved products (original 12 + Crosscheck + Bora-Care + Navigator + Cyzmic), no more, no fewer', () => {
+    expect(REPORT_PRODUCT_COPY).toHaveLength(16);
   });
 
   it('every entry\'s wording clears the shared banned-copy guard (premium-experience.js validateCustomerCopy)', () => {

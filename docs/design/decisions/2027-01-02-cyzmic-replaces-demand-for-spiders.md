@@ -11,6 +11,8 @@
 - 25 ft from lakes, rivers, streams, marshes and natural ponds.
 - The label sets a yearly maximum only for plants and commercial lawns: 52.4 fl oz an acre, which is 1.2 fl oz per 1,000 sq ft. Waves holds the home to it, and Demand CS counts in the same total (owner 2026-12-24).
 
+**Customer report:** the owner approved this wording the same day ("The wording is fun", dictated, read as "fine"): "Tiny capsules that stay on the surfaces we treated. Insects pick them up as they walk across." and "Keep people and pets off treated areas until the spray has dried." It leaves out Demand's "for weeks" and "stucco and wood", which Cyzmic's label does not say.
+
 **Unchanged:** Onslaught and Crosscheck on the card, one of the three and never two in a tank, customer prices, and Demand CS in the catalog and on old reports.
 
 **Revisit if:** Florida's registration list does not have Cyzmic CS, or its label changes.
