@@ -194,7 +194,7 @@ const MAX_FOUR_SECTION_CHARS = 3200;
 // Read at call time: with the switch off (never on, or turned off as the
 // kill switch) a four-section note is not reviewed report copy, so saved
 // four-section reports fall back like any unparsed note (Codex #5500).
-const { reportWriterRulesLive } = require('../../config/feature-gates');
+const { reportWriterRulesLive, oneReportPerStopLive } = require('../../config/feature-gates');
 const ANY_REPORT_HEADER_RE = /^\s*WHAT (?:WE DID(?: AND WHY)?|WE FOUND|TO EXPECT|['’]S NEXT):?\s*$/;
 
 // A title written inline ("WHAT WE FOUND: You mentioned…") is the same
@@ -578,7 +578,7 @@ function reportDependsOnWriterRules(service = {}) {
 // rule, never shows it: the render times out and nothing is stored. Every
 // other record renders the same in both states and waits for the root alone.
 function renderWriterRulesState() {
-  return reportWriterRulesLive() ? 'on' : 'off';
+  return `${reportWriterRulesLive() ? 'on' : 'off'}${oneReportPerStopLive() ? '-plain' : ''}`;
 }
 
 // The note state, in the same way. A record that carries the technician's own
@@ -613,7 +613,7 @@ function summaryCopySignature(service = {}) {
   // summary does, a gate flip included, and a cached PDF never keeps a
   // summary the live report dropped (codex r35 #3420).
   let state = '';
-  if (reportDependsOnWriterRules(service)) state = reportWriterRulesLive() ? '-fson' : '-fsoff';
+  if (reportDependsOnWriterRules(service)) state = reportWriterRulesLive() ? `-fson${oneReportPerStopLive() ? '-plain' : ''}` : '-fsoff';
   // A record that carries the technician's own note (or stored notes that
   // cannot be read) prints its cards without report text and its actions
   // from the form alone (report-data.js), with or without a summary. Its key

@@ -11,14 +11,17 @@
  * twice: before their fences, so a slow render never outlives another's seal, and at the send itself. A report that
  * drops out on the way is left out and keeps its own retry. A report finished later sends its own email.
  *
+ * With GATE_ONE_REPORT_PER_STOP on, any of the links opens the whole stop, so the email has one link and one PDF.
+ *
  * Every doubt (a failed read, a refused render of the shared email, files too big for one email) sends each its own.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
 const Library = require('../email-template-library');
-const { oneReportEmailPerStopLive } = require('../../config/feature-gates');
+const { oneReportEmailPerStopLive, oneReportPerStopLive } = require('../../config/feature-gates');
 const { JOIN_INELIGIBLE_STATUSES } = require('../visit-context/statuses');
 const { stopVisits } = require('../stop-reports');
+const { joinPdfs } = require('./stop-pdf');
 
 const WAIT_MS = 60 * 60 * 1000;
 // SendGrid takes 30 MB for the whole message; the files are counted as sent (base64).
@@ -122,10 +125,12 @@ const appendsOf = (asks) => {
   return require('../doc-offer-email-line').joinBodyAppends(...unique);
 };
 
+const REPORT_LINK = { type: 'cta', variant: 'link', label: 'See my full report' };
+
 /** The shared email's blocks: values stay in the payload, so a name or a note is escaped like in any template. */
-function stopBlocks(asks) {
+function stopBlocks(asks, oneReport) {
   return [
-    { type: 'paragraph', content: 'Hi {{first_name}}, here are your {{stop_count}} service reports from {{service_date}}.' },
+    { type: 'paragraph', content: oneReport ? 'Hi {{first_name}}, here is your service report from {{service_date}}.' : 'Hi {{first_name}}, here are your {{stop_count}} service reports from {{service_date}}.' },
     ...asks.flatMap((_, i) => [
       { type: 'heading', content: `{{s${i}_service_label}}` },
       { type: 'paragraph', content: `{{s${i}_visit_done_line}}` },
@@ -135,8 +140,9 @@ function stopBlocks(asks) {
         { label: 'Applications', value: `{{s${i}_application_summary}}` },
       ] },
       { type: 'paragraph', content: `{{s${i}_inspection_credit_note}}` },
-      { type: 'cta', variant: 'link', label: 'See my full report', url_variable: `s${i}_report_url` },
+      ...(oneReport ? [] : [{ ...REPORT_LINK, url_variable: `s${i}_report_url` }]),
     ]),
+    ...(oneReport ? [{ ...REPORT_LINK, url_variable: 's0_report_url' }] : []),
     { type: 'paragraph', content: '{{first_report_note}}' },
     { type: 'cta', label: 'How to read your report', variant: 'link', url_variable: 'first_report_guide_url' },
     { type: 'paragraph', content: 'See something between visits? Reply here and tell us what you saw.' },
@@ -146,19 +152,41 @@ function stopBlocks(asks) {
 
 const slug = (label) => String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
-/** sendTemplate's arguments for one email that carries every report in `asks`, sent under the first one's key. */
-function stopEmail(asks) {
-  const first = asks[0].args;
+/** The stop's PDFs as one file, or as they are when they cannot be joined. */
+async function oneFile(files) {
+  try {
+    const joined = await joinPdfs(files.map(({ content }) => Buffer.from(content, 'base64')));
+    return [{ ...files[0], content: joined.toString('base64') }];
+  } catch (err) {
+    logger.warn(`[stop-email] PDFs attached one by one: ${err.code || err.name || 'error'}`);
+    return null;
+  }
+}
+
+/** The email's files and the line that says whether any is missing. */
+async function attachmentsOf(asks, oneReport) {
+  const all = asks.flatMap(({ args }) => args.attachments);
+  const missing = all.length !== asks.length;
+  const joined = oneReport && all.length ? await oneFile(all) : null;
+  if (joined) return { files: joined, note: missing ? 'The rest of your PDF will be available shortly from your report.' : 'Your PDF service report is attached.' };
   const files = asks.map(({ args }) => args.attachments.map((file) => ({ ...file, filename: file.filename.replace(/\.pdf$/, `-${slug(args.payload.service_label)}.pdf`) }))).flat();
+  return { files, note: missing ? 'Any PDF not attached will be available shortly from its report.' : 'Your PDF service reports are attached.' };
+}
+
+/** sendTemplate's arguments for one email that carries every report in `asks`, sent under the first one's key. */
+async function stopEmail(asks) {
+  const first = asks[0].args;
+  const oneReport = oneReportPerStopLive();
+  const { files, note } = await attachmentsOf(asks, oneReport);
   const payload = {
     ...first.payload, stop_count: String(asks.length), stop_record_ids: asks.map(({ args }) => args.payload.record_id),
-    pdf_note: files.length === asks.length ? 'Your PDF service reports are attached.' : 'Any PDF not attached will be available shortly from its report.',
+    pdf_note: note,
   };
   asks.forEach(({ args }, i) => Object.entries(args.payload).forEach(([name, value]) => { payload[`s${i}_${name}`] = value; }));
   const { subject, html, text } = Library.renderTemplate({
     // The report email's own chrome and stream; only its words are these.
     template: { template_key: first.templateKey, name: 'Service reports', mode: 'service', send_stream: 'service_operational', required_variables: [] },
-    version: { subject: 'Your {{stop_count}} service reports: what we did and what we found', preview_text: 'What we did, what we found, and any re-entry time for each service.', blocks: stopBlocks(asks) },
+    version: { subject: oneReport ? 'Your service report: what we did and what we found' : 'Your {{stop_count}} service reports: what we did and what we found', preview_text: 'What we did, what we found, and any re-entry time for each service.', blocks: stopBlocks(asks, oneReport) },
     payload, bodyAppend: appendsOf(asks),
   });
   return {
@@ -178,7 +206,7 @@ const fits = (asks) => asks.reduce((sum, { args }) => sum + args.attachments.red
 async function together(asks) {
   let email = null;
   try {
-    email = stopEmail(asks);
+    email = await stopEmail(asks);
     return await Library.sendTemplate(email);
   } catch (err) {
     // It could not be written, or was refused before anything was sent: each report's own email decides for itself.
