@@ -240,6 +240,7 @@ const PRODUCT_EXPECTATION_CLASS = new Map([
   // Owner ruling 2026-11-18: LESCO Crosscheck Plus (bifenthrin) is the house bifenthrin now; Talak stays mapped for old records.
   ['lesco crosscheck plus', 'pyrethroid'],
   ['demand cs', 'pyrethroid'],
+  ['cyzmic cs', 'pyrethroid'], // Demand's lines: the same active ingredient (owner 2027-01-02)
   ['onslaught fastcap', 'pyrethroid'],
   // Delta Dust is its own class, NOT 'pyrethroid' (owner ruling 2026-09-28,
   // P1 audit round 2): it is a DUST formulation applied into cracks/voids,
@@ -288,6 +289,7 @@ const PRODUCT_ACTIVE_INGREDIENT = new Map([
   ['atticus talak 7.9 f', 'bifenthrin'],
   ['lesco crosscheck plus', 'bifenthrin'],
   ['demand cs', 'lambda-cyhalothrin'],
+  ['cyzmic cs', 'lambda-cyhalothrin'],
   ['onslaught fastcap', 'esfenvalerate'],
   ['delta dust', 'deltamethrin'],
   ['advion evolution cockroach gel bait', 'indoxacarb'],
