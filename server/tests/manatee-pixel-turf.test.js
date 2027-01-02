@@ -278,6 +278,7 @@ describe('manatee-pixel-turf eligibility, shadow isolation & gate', () => {
     expect(first).toBe(true);
     expect(second).toBe(false);
     release();
+    for (let i = 0; i < 400 && !(attachShadow.mock.calls.length); i += 1) await new Promise((r) => { setTimeout(r, 25); });
     await new Promise((r) => setTimeout(r, 30));
     expect(attachShadow).toHaveBeenCalledTimes(1);
   });

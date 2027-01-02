@@ -61,9 +61,22 @@ test('no test file takes the hold off a cost calculation', () => {
   expect(found).toEqual([]);
 });
 
-// Keep this test last: the file must end while the calculation is still waiting on its database.
+test('a timer a file left running never goes off after the file', async () => {
+  const Environment = require('./helpers/stops-timers-environment');
+  const projectConfig = { testEnvironmentOptions: {}, globals: {}, fakeTimers: {} };
+  const environment = new Environment({ projectConfig, globalConfig: {} }, {});
+  const wentOff = [];
+  environment.global.setTimeout(() => wentOff.push('timeout'), 40);
+  environment.global.setInterval(() => wentOff.push('interval'), 40);
+  await environment.teardown();
+  await new Promise((resolve) => { setTimeout(resolve, 120); });
+  expect(wentOff).toEqual([]);
+});
+
+// Keep these two tests last: the file must end while the calculation and the banner still wait on their database.
 const SLOW_DATABASE_MS = 600;
 let costEnded = false;
+let bannerEnded = false;
 
 test('a cost calculation nobody waits for is started', () => {
   const noSuchVisit = { where: () => noSuchVisit, first: () => new Promise((resolve) => { setTimeout(resolve, SLOW_DATABASE_MS); }) };
@@ -71,5 +84,14 @@ test('a cost calculation nobody waits for is started', () => {
   expect(costEnded).toBe(false);
 });
 
+test('the phone banner of an alert nobody waits for is started', () => {
+  const db = require('../models/db');
+  jest.spyOn(db.client, 'runner').mockImplementation(() => ({ run: () => new Promise((_resolve, reject) => {
+    setTimeout(() => { bannerEnded = true; reject(new Error('no database here')); }, SLOW_DATABASE_MS);
+  }) }));
+  const banner = require('../services/bell-banners').bannerAfterWrite({ id: 'an-alert', metadata: {} }, { metadata: { triggerKey: 'sandy_transfer_no_context' } });
+  expect([typeof banner?.then, bannerEnded]).toEqual(['function', false]);
+});
+
 // The shared clean-up's own afterAll is registered first, so it has run by now.
-afterAll(() => { expect(costEnded).toBe(true); });
+afterAll(() => { expect([costEnded, bannerEnded]).toEqual([true, true]); });
