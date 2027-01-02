@@ -63,7 +63,6 @@ const SERVICE_REPORT_APPLICATION_LIMIT = 6;
 // and 'complete' was unhandled — so during the completion window, before the
 // operational `status` catches up, the agent told a caller whose technician had
 // just finished that he "has not started toward the property yet".
-const EN_ROUTE_TRACK_STATE = 'en_route';
 const ON_PROPERTY_TRACK_STATE = 'on_property';
 const COMPLETE_TRACK_STATE = 'complete';
 // Terminal OPERATIONAL statuses that outrank a stale track_state (same
@@ -152,8 +151,10 @@ async function spokenArrivalWindow(db, row, dayOnly = false) {
 /**
  * Today's (ET) appointment for this customer, with a read-only peek at the
  * tracker lifecycle. Returns model-facing text; never writes.
+ * `arrivalTime`: the caller may also hear when we will be there (relay-arrival.js). The older bridge (realtime-v2-tools.js) asks for
+ * none: its speech check refuses any time that did not come from find_slots.
  */
-async function todayEtaText(customerId, { tier = 'redacted', recognisedContact = false } = {}) {
+async function todayEtaText(customerId, { tier = 'redacted', recognisedContact = false, arrivalTime = true } = {}) {
   const redacted = tier !== 'full';
   // PHYSICAL SECURITY: an unverified voice learns NOTHING about today, not even
   // that a visit exists. "Is anyone coming to 42 Oak today?" answered yes/no is
@@ -244,11 +245,8 @@ async function todayEtaText(customerId, { tier = 'redacted', recognisedContact =
       + 'few more minutes to catch up in the system.');
   } else if (String(row.track_state) === ON_PROPERTY_TRACK_STATE) {
     parts.push('The technician is already at the property.');
-  } else if (String(row.track_state) === EN_ROUTE_TRACK_STATE) {
-    parts.push('The technician is EN ROUTE right now — on the way to the property.');
   } else {
-    parts.push('The technician has not started toward the property yet, so there is no live arrival time. '
-      + (dayOnly ? 'Do not state or guess an hour.' : 'Give the window only; never invent a more precise ETA.'));
+    parts.push(await require('./relay-arrival').comingText(db, customerId, row, { dayOnly, spoken: arrivalTime }));
   }
   return parts.join(' ');
 }

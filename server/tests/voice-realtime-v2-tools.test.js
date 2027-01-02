@@ -406,12 +406,15 @@ describe('realtime-v2-tools P0 auth and P1 contract guards', () => {
     expect(mockReschedule).not.toHaveBeenCalled();
 
     // en_route visit is included in query and routed to live ETA / inside-24h handler (alerts only on live call_log).
-    mockLoadById.mockResolvedValueOnce({ ...svc1, status: 'en_route', customer_active: true, customer_deleted_at: null });
+    mockLoadById.mockResolvedValueOnce({ ...svc1, status: 'en_route', scheduled_date: require('../utils/datetime-et').etDateString(), customer_active: true, customer_deleted_at: null });
     const enRouteOut = await executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S2', visit_ref: 'V1' }, {
       db: makeVisitDb([svc1]), customerId: 'cust-1', callSid: 'CA-1', callerVerified: true, attested: true, customerTier: 'full',
       resolveVisitRef: () => svc1, resolveSlotRef: () => ({ date: '2026-12-11', startMinutes: 600, duration: 60 }),
     });
     expect(seenWhereIn.some((x) => x.vals.join(',') === 'pending,confirmed,rescheduled,en_route,on_site')).toBe(true);
+    // No arrival time here: this bridge's speech check refuses one (relay-arrival.js).
+    mockTodayEtaText.mock.calls.forEach(([, options]) => expect(options.arrivalTime).toBe(false));
+    expect(mockTodayEtaText).toHaveBeenCalled();
     expect(enRouteOut).toMatch(/Inside 24-hour route lock/i);
     expect(mockAlertHotLead).toHaveBeenCalled();
 
