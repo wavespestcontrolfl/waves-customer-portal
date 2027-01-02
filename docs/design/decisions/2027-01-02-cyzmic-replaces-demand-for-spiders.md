@@ -13,6 +13,8 @@
 
 **Customer report:** the owner approved this wording the same day ("The wording is fun", dictated, read as "fine"): "Tiny capsules that stay on the surfaces we treated. Insects pick them up as they walk across." and "Keep people and pets off treated areas until the spray has dried." It leaves out Demand's "for weeks" and "stucco and wood", which Cyzmic's label does not say.
 
+**"Why" and "what to expect" lines:** the owner said "Yes." to both on 2027-01-02. The "why" line is for spiders only. "What to expect" and the spider card use the lines Demand already has, because the active ingredient is the same.
+
 **Unchanged:** Onslaught and Crosscheck on the card, one of the three and never two in a tank, customer prices, and Demand CS in the catalog and on old reports.
 
 **Revisit if:** Florida's registration list does not have Cyzmic CS, or its label changes.

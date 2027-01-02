@@ -24,6 +24,11 @@ const RESERVICE_WHY_COPY = Object.freeze({
   'demand cs': {
     works: ({ one }) => `It’s held in microscopic capsules that stay on the surfaces we treated for weeks. ${one} that walks across picks them up, even if it was hidden while we were here.`,
   },
+  // Owner 2027-01-02, for spiders. No "for weeks": Cyzmic's label does not say it.
+  'cyzmic cs': {
+    onlyFor: ['spiders'],
+    works: ({ one }) => `It’s held in tiny capsules that stay on the surfaces we treated. ${one} that walks across picks them up, even if it was hidden while we were here.`,
+  },
   'atticus talak': { works: barrier },
   'lesco crosscheck plus': { works: barrier },
   'taurus sc': {
