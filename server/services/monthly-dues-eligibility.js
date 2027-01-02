@@ -77,6 +77,15 @@ function prepayGuard(customer, coveredIds, pendingIds) {
   return null;
 }
 
+// Everyone an annual prepay covers on the day, and everyone whose prepay invoice is unpaid. Throws when it cannot be read.
+function prepayIdsOn(today, dbh) {
+  const AnnualPrepayRenewals = require('./annual-prepay-renewals');
+  return Promise.all([
+    AnnualPrepayRenewals.getActivelyCoveredCustomerIds(today, dbh, { throwOnError: true }),
+    AnnualPrepayRenewals.getPaymentPendingCustomerIds(today, dbh, { throwOnError: true }),
+  ]);
+}
+
 const PLAIN = {
   customer_missing: 'No customer matches that id.',
   customer_not_in_cohort: 'The monthly dues run skips this customer (inactive, no monthly rate, or service paused after failed payments).',
@@ -95,10 +104,12 @@ const PLAIN = {
  * Would the dues run charge this customer today, under `overrides` (the fields
  * a pending edit would write, e.g. { billing_mode })? Reads on `dbh` (a
  * transaction at commit). Fails closed: a read error is "not eligible".
+ * `readPrepayIds(today, dbh)`: a caller asking about many customers for the same
+ * day passes one that reads the day's two id sets once.
  *
  * @returns {Promise<{eligible:boolean, reason:string|null, message:string|null}>}
  */
-async function monthlyDuesVerdict(dbh, customerId, { overrides = {}, now = new Date() } = {}) {
+async function monthlyDuesVerdict(dbh, customerId, { overrides = {}, now = new Date(), readPrepayIds = prepayIdsOn } = {}) {
   const no = (reason, extra = '') => ({ eligible: false, reason, message: `${PLAIN[reason]}${extra}` });
   try {
     const row = await applyDuesCohort(dbh('customers').where('id', customerId))
@@ -110,12 +121,7 @@ async function monthlyDuesVerdict(dbh, customerId, { overrides = {}, now = new D
     const customer = { ...row, ...overrides };
     const guard = autopayGuard(customer, now) || laneGuard(customer);
     if (guard) return no(guard.event);
-    const AnnualPrepayRenewals = require('./annual-prepay-renewals');
-    const today = etDateString(now);
-    const [covered, pending] = await Promise.all([
-      AnnualPrepayRenewals.getActivelyCoveredCustomerIds(today, dbh, { throwOnError: true }),
-      AnnualPrepayRenewals.getPaymentPendingCustomerIds(today, dbh, { throwOnError: true }),
-    ]);
+    const [covered, pending] = await readPrepayIds(etDateString(now), dbh);
     const prepay = prepayGuard(customer, covered, pending);
     if (prepay) return no(prepay.event);
     if (!(await customerOnAutopay(customer, { db: dbh, failClosed: true, now }))) return no('no_chargeable_method');
@@ -134,5 +140,6 @@ module.exports = {
   autopayGuard,
   laneGuard,
   prepayGuard,
+  prepayIdsOn,
   monthlyDuesVerdict,
 };
