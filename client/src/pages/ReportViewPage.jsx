@@ -65,6 +65,7 @@ import { reportProductPicture } from '../lib/reportProductPictures';
 import { adminLoginUrl, PREVIEW_SIGN_IN_CODES } from '../utils/admin-fetch';
 import createPreloadablePanel from '../components/report/createPreloadablePanel';
 import SameStopCard from '../components/report/panels/SameStopCard';
+import { StopReportLead, StopServiceTitle, inStopReport, stopParts } from '../components/report/StopReport';
 import TracedTreatmentZoneMap from '../components/report/panels/tracedMapPanel';
 import {
   API_BASE,
@@ -329,7 +330,7 @@ async function preloadReportChunks(payload, effectiveMode, { isPreview = false }
     return;
   }
   const tasks = LIVE_CHUNK_PRELOADERS
-    .filter(([matches]) => matches(payload, effectiveMode))
+    .filter(([matches]) => [payload, ...stopParts(payload).map(({ data }) => data)].some((report) => matches(report, effectiveMode)))
     .map(([, preload]) => preload());
   if (isPreview) tasks.push(PreloadablePreviewBanner.preload());
   if (tasks.length) await Promise.allSettled(tasks);
@@ -833,7 +834,8 @@ function visitSummaryCopy(data = {}, { skipPromotedBody = false } = {}) {
   // the legacy section keeps its deterministic framing line instead of
   // repeating the paragraph (codex r69 #3420).
   const cleaned = skipPromotedBody ? '' : printedVisitSummary(data);
-  if (cleaned) return cleaned;
+  // In a stop's one report the paragraph at the top already said it.
+  if (cleaned || inStopReport(data)) return cleaned;
   if (visitDeclined(data)) return 'Service was not completed at this visit.';
   // V2 reports carry the full findings below — the summary line should frame
   // the professional record, not shrug (owner 2026-07-21). Treatment wording
@@ -2413,6 +2415,7 @@ function polishStatusProps(data, mode, override, layout) {
 // The lawn status card, standard or on the lawn layout (the layout drops "Your documents" and a next appointment the
 // plan area prints; see lawnLayoutStatusData).
 function LawnStatusCard({ data, mode, layout }) {
+  if (inStopReport(data)) return null;
   if (layout) return <LawnLayoutStatus data={data} mode={mode} />;
   const props = polishStatusProps(data, mode, data.reportV2?.todaysResult || null, false);
   return <ServiceStatusCard data={props.data} mode={mode} resultOverride={props.override} />;
@@ -4492,7 +4495,7 @@ function PestLeadReportView({
     </div>
   );
   const nextApptFallback = nextVisitShownInPlanCard(data, mode, data.nextAppointment) ? null : formatNextAppointmentLabel(data.nextAppointment);
-  const statusCard = data.isCallback
+  const statusCard = data.isCallback || inStopReport(data)
     ? <LawnStatusCard data={data} mode={mode} layout={false} />
     : (
       <PestLeadHeaderCard
@@ -4590,7 +4593,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
   }, [data.lawnProgramOverview?.estimateId, data.lawnProgramOverview?.packetId, mode, token]);
 
   const visitTimelineServiceType = data.coverageServiceType || data.serviceLine || data.serviceType;
-  const normalizedVisitTimeline = normalizeVisitTimeline({
+  const normalizedVisitTimeline = data.stopPart ? { enabled: false } : normalizeVisitTimeline({
     visitTimeline: data.visitTimeline,
     workflowEvents: data.workflowEvents,
     customerInteraction: data.customerInteraction,
@@ -4757,24 +4760,9 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
     </div>
   );
   const reportTools = <ReportTools data={data} mode={mode} token={token} pdfUrl={pdfUrl} onShare={share} />;
-  return (
-    <div className={`service-report-v1${sharedTemplate ? ' customer-report-template' : ''}`} style={SERVICE_REPORT_V1_CSS_VARS}>
-      {/* Page-local .sr-top bar removed — the WavesShell top bar (App.jsx
-          route wrap, owner 2026-07-06) provides the standard chrome. */}
-      {/* div, not <main> — WavesShell supplies the main landmark. */}
-      <CustomerColumn className="sr-shell">
-        {/* Staff-only shadow reports keep the internal notice on top. */}
-        {mode === 'live' && data.internalOnly && <InternalReviewBar />}
-        {/* RULE (owner 2026-07-30, supersedes the 07-28 audit placement):
-            the report tools — Download PDF / Share / Print / Portal Login —
-            render at the TOP of EVERY service report, above the Waves AI
-            bar. Exception: a re-service lead report puts the answer first
-            and prints both at the end (owner 2026-12-24). */}
-        {!reserviceLeadActive(data, mode, lawnLayoutOn) && reportTools}
-
-        <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
-        <PendingAgreementBanner data={data} token={token} mode={mode} />
-        <SameStopCard data={data} mode={mode} />
+  const report = (
+    <>
+        <StopServiceTitle data={data} name={serviceDisplayName(data)} />
         {/* GATE_LAWN_REPORT_LAYOUT: LawnLayoutBody prints phone-order sections on live lawn reports; otherwise children render unchanged. */}
         <PestLeadSwitch active={pestLeadOrderActive(data, mode, lawnLayoutOn)} layout={<ReserviceLeadReport data={data} mode={mode} token={token} tools={reportTools}><PestLeadReportView data={data} mode={mode} token={token} dynamicContext={dynamicContext} reportSections={reportSections} nextSameServiceLabel={nextSameServiceLabel} recordedFindingsList={recordedFindingsList} reviewAskOnTop={reviewAskOnTop} visitTimelineServiceType={visitTimelineServiceType} normalizedVisitTimeline={normalizedVisitTimeline} orderedProofMoments={orderedProofMoments} /></ReserviceLeadReport>}>
         <LawnLayoutSwitch
@@ -5049,10 +5037,11 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             complete." dedup stub (owner 2026-08-30) — any real inner content
             (V2 dashboard, legacy assessment, mowing block) keeps it. */}
         {!data.pestReportV2 && !data.mosquitoReportV2 && !termiteV2Primary && !cockroachV2Primary && !typedNarrativeOwnsSummary
+          && !(inStopReport(data) && !data.summary && !data.reportV2 && !data.lawnAssessment && !data.mowingHeight && !data.rodentReportRefresh && !routineFindings.length)
           && !(data.isCallback && data.reserviceGateOn && todaysResultCarriesSummary
             && data.serviceLine === 'lawn' && !data.reportV2 && !data.lawnAssessment && !data.mowingHeight && !routineFindings.length) && (
           <section data-glass="card" className="sr-section visit-summary-section" id="visit-summary">
-            <h2>Visit Summary</h2>
+            {!inStopReport(data) && <h2>Visit Summary</h2>}
             <ReportText
               text={visitSummaryCopy(data, { skipPromotedBody: todaysResultCarriesSummary })}
               sections={reportSections}
@@ -5318,6 +5307,34 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
         {!reviewAskOnTop && <ReviewRequestCard data={data} token={token} mode={mode} placement="bottom" />}
         </LawnLayoutSwitch>
         </PestLeadSwitch>
+    </>
+  );
+  if (data.stopPart) return report;
+  return (
+    <div className={`service-report-v1${sharedTemplate ? ' customer-report-template' : ''}`} style={SERVICE_REPORT_V1_CSS_VARS}>
+      {/* Page-local .sr-top bar removed — the WavesShell top bar (App.jsx
+          route wrap, owner 2026-07-06) provides the standard chrome. */}
+      {/* div, not <main> — WavesShell supplies the main landmark. */}
+      <CustomerColumn className="sr-shell">
+        {/* Staff-only shadow reports keep the internal notice on top. */}
+        {mode === 'live' && data.internalOnly && <InternalReviewBar />}
+        {/* RULE (owner 2026-07-30, supersedes the 07-28 audit placement):
+            the report tools — Download PDF / Share / Print / Portal Login —
+            render at the TOP of EVERY service report, above the Waves AI
+            bar. Exception: a re-service lead report puts the answer first
+            and prints both at the end (owner 2026-12-24). */}
+        {!reserviceLeadActive(data, mode, lawnLayoutOn) && reportTools}
+
+        <CommercialPartnerLiveSlot data={data} token={token} mode={mode} />
+        <PendingAgreementBanner data={data} token={token} mode={mode} />
+        <SameStopCard data={data} mode={mode} />
+        <StopReportLead
+          data={data} firstName={greetingFirstName(data)} serviceName={serviceDisplayName(data)} cleanText={cleanVisitSummary}
+          meta={[formatDate(data.serviceDate), data.technician?.name || data.technicianName].filter(Boolean).join(' · ')}
+          lines={[data, ...stopParts(data).map((part) => part.data)].flatMap(termiteBondLines).map(({ label }) => label)}
+        />
+        {report}
+        {stopParts(data).map((part) => <ServiceReportV1 key={part.token} data={withoutRepeatedAppliedCard(part.data)} token={part.token} mode={mode} />)}
         {/* Questions come last on every report (owner 2026-12-26). */}
         <FloatingAskWaves mode={mode} token={token} serviceLine={data.serviceLine} data={data} />
         <ServiceReportFooter live={mode === 'live'}>
@@ -5542,8 +5559,10 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
         // Error sentinels (404/410) never carry the flag, so they decide
         // nothing either way.
         if (d && !d.error) {
-          if (d.staffViewer || isPreview) staffViewTokens.add(token);
-          else staffViewTokens.delete(token);
+          for (const shown of [token, ...stopParts(d).map((part) => part.token)]) {
+            if (d.staffViewer || isPreview) staffViewTokens.add(shown);
+            else staffViewTokens.delete(shown);
+          }
         }
         if (d?.error === 'preview_refused') setPreviewRefusal(d.message);
         mapsLoadedAt.current = Date.now();
@@ -5589,6 +5608,7 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
             ? { ...prev.treatmentMap, satellite: fresh.treatmentMap?.satellite ?? prev.treatmentMap.satellite }
             : prev.treatmentMap,
           stationMap: fresh.stationMap ?? prev.stationMap, extraStationMaps: fresh.extraStationMaps ?? prev.extraStationMaps,
+          stopReport: fresh.stopReport ?? prev.stopReport,
         } : prev));
       })
       .catch(() => {})

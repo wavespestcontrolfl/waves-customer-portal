@@ -2822,7 +2822,7 @@ router.get('/:token/data', async (req, res, next) => {
       const pinnedLawnAssessmentId = requestedAssessment;
       const pinnedLawnHistoryIdentity = requestedAssessment ? require('../services/service-report/assessment-pin').assessmentPinHistory(req.query.asig) : null;
       const pinnedWeekPlanAvailableAt = requestedAssessment && requestedPlan ? (requestedPlan === 'none' ? null : requestedPlan) : undefined;
-      const [v1Data] = await Promise.all([
+      let [v1Data] = await Promise.all([
         buildServiceReportV1ResponseData(service, req.params.token, {
           // The render path is the only consumer of the cross-sell/referral
           // keys, so it is the only caller that pays to compose them.
@@ -2867,6 +2867,12 @@ router.get('/:token/data', async (req, res, next) => {
       // so the print pipeline stays byte-identical.
       if (mode === 'live') {
         Object.assign(v1Data, { glassDefault: true }, await require('../services/stop-reports').sameStopPayload(service, v1Data, db));
+        v1Data = await require('../services/service-report/stop-one-report').asStopReport(v1Data, {
+          load: (token) => loadServiceRecordForData({ report_view_token: token }),
+          build: buildServiceReportV1ResponseData,
+          held: serviceReportSuppressedOrHeld,
+          seen: (record) => { if (shouldTrackView) trackServiceReportView(record).catch(() => {}); },
+        });
       }
       // The writer-rules state this PDF payload was built in: the report page
       // shows it on its root, and the renderer prints only once it matches
