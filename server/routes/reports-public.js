@@ -2824,8 +2824,7 @@ router.get('/:token/data', async (req, res, next) => {
       // on every record: 'none' on one without the technician's own note
       // (technician-report-copy reportNoteRenderState).
       if (mode === 'pdf') {
-        v1Data = plainReport(v1Data);
-        v1Data.writerRules = renderWriterRulesState();
+        v1Data = { ...plainReport(v1Data), writerRules: renderWriterRulesState() };
         v1Data.reportNote = reportNoteRenderState(service, v1Data);
       }
       const responsePayload = await layerCommercialCapaViewer(v1Data, service, req, { mode, suppressedOrHeld });
