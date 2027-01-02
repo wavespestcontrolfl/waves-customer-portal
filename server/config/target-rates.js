@@ -53,8 +53,8 @@ const CROSSCHECK = [
   ...bifenthrinLawn([1.2, 1.6, 2], { ...TALSTAR_LAWN, note: ALL_BIFENTHRIN }, ['Mole crickets', 'Ants', 'Ticks']).filter(({ site }) => site !== 'fire_ants_lawn'),
   ...mound('up to 12 in', 1, '1 gal'), ...mound('over 12 in', 0.5, '2 gal'),
 ];
-const CYZMIC = { ...DEMAND, note: 'Around the home, never on the lawn.' };
-const SCION = { ...CYZMIC };
+const CYZMIC = { ...DEMAND, note: `${DEMAND.note} Demand CS counts too.` };
+const SCION = { ...DEMAND, note: 'Around the home, never on the lawn.' };
 
 // Halosulfuron, 75%: SedgeHammer, Halo and Empero. 0.32 fl oz a gallon is 1.28 fl oz in 4 gal; 2 teaspoons is 8.
 const HALOSULFURON = { ...LAWN, unit: 'g', carrierGalPer1000: 2 };
