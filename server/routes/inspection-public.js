@@ -1983,6 +1983,8 @@ router.get('/:token', async (req, res, next) => {
     // but sits outside the service area must stop here with the out-of-area
     // page state, not fall through to needs_address:false with an empty
     // calendar (Codex pre-push P1, 2026-09-24).
+    const booking = require('./booking');
+    booking._internals.readRainOutlook(); // not awaited: the list joins it, so the forecast and the address checks run together
     const resolved = await finalizeBookingLocation(lead, custRow, null);
     // The hero shows the address actually being booked (Codex #4737 r22
     // P2): when the stored one did not geocode and the lead's address won,
@@ -2006,7 +2008,6 @@ router.get('/:token', async (req, res, next) => {
       });
     }
 
-    const booking = require('./booking');
     const config = await booking._internals.loadBookingConfig();
     const range = bookingRange(config);
     const catalog = await loadAssessmentCatalog();
