@@ -18,9 +18,9 @@
  * Each row keeps what the scan showed that day (`seen`) and why that is only a look-up (`why`). Anything new the scan
  * shows on that screen shuts it again until someone reads it.
  *
- * Run `npm run claude:open-reads` to add new screens. claude-open-reads.test.js
- * fails only when a listed screen stopped being a plain read, never because a
- * new admin route is missing here.
+ * Run `npm run claude:open-reads` to add new screens. `--check` (on every push,
+ * push-tests.yml) and claude-open-reads.test.js fail only when a listed screen
+ * stopped being a plain read, never because a new admin route is missing here.
  */
 const fs = require('fs');
 const path = require('path');
@@ -128,10 +128,22 @@ function buildOpenReads({ routes = scan.routeTable(), reviewed = scan.loadReview
   return [...listed.values()].sort((a, b) => (a.endpoint < b.endpoint ? -1 : 1));
 }
 
-if (require.main === module) {
+// Listed screens whose row no longer matches the code.
+function staleReads(entries = buildOpenReads()) {
+  const now = new Map(entries.map(entry => [entry.endpoint, JSON.stringify(entry)]));
+  return JSON.parse(fs.readFileSync(OUT_FILE, 'utf8')).filter(entry => now.get(entry.endpoint) !== JSON.stringify(entry)).map(entry => entry.endpoint);
+}
+
+if (require.main === module && process.argv.includes('--check')) {
+  const stale = staleReads();
+  if (stale.length) {
+    console.error(`These screens changed and the list Claude may open is out of date: ${stale.join(', ')}\nRun: npm run claude:open-reads, and commit the result.`);
+    process.exit(1);
+  }
+} else if (require.main === module) {
   const entries = buildOpenReads();
   fs.writeFileSync(OUT_FILE, `[\n${entries.map(entry => `  ${JSON.stringify(entry)}`).join(',\n')}\n]\n`);
   console.log(`Wrote ${entries.length} screens to ${path.relative(process.cwd(), OUT_FILE)}`);
 }
 
-module.exports = { answersItself, buildOpenReads, isPlainRead, OUT_FILE };
+module.exports = { answersItself, buildOpenReads, isPlainRead, staleReads, OUT_FILE };

@@ -23,7 +23,7 @@ const { triggerNotification } = require('../services/notification-triggers');
 const NotificationService = require('../services/notification-service');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { renderRequiredSmsTemplate } = require('../services/sms-template-renderer');
-const { etDateString, addETBusinessDays } = require('../utils/datetime-et');
+const { etDateString, addETDays, addETBusinessDays } = require('../utils/datetime-et');
 const {
   assertInvoicePaymentIntentTenderMatches,
   isAchPaymentIntent,
@@ -3089,8 +3089,8 @@ async function armMonthlyAutopayRetryForAsyncFailure(paymentIntent, processingRo
   // Lazy require: pulls only the cadence constant, keeping the cron
   // machinery out of this module's load path.
   const { RETRY_DELAYS_DAYS } = require('../services/billing-cron');
-  const retryAt = new Date();
-  retryAt.setDate(retryAt.getDate() + (RETRY_DELAYS_DAYS?.[0] ?? 2));
+  // Early morning ET, before the 10:07 AM sweep: the retry runs on the date the customer is emailed.
+  const retryAt = addETDays(new Date(), RETRY_DELAYS_DAYS?.[0] ?? 2);
 
   // whereNull guards make this idempotent under webhook redelivery and
   // keep it from clobbering a ladder some other path armed first.
