@@ -9,8 +9,7 @@ import {
   Sparkline,
 } from "../../../components/dashboard/chartPrimitives";
 import { kpiTargetTone } from "@kpi-targets";
-import { ChartGrid } from "../../../components/dashboard/ChartsTab";
-import { MoneySummaryGrid } from "../../../components/admin/MoneyLayout";
+import { ChartCards, NumberBoxes } from "./BusinessChart";
 import { resolveTargetDef } from "./kpi-targets";
 
 // Below this sample size a rate is noise, not signal — fade the tile and say
@@ -49,11 +48,11 @@ function KpiTiles({ error, ready, gridClassName, children }) {
 
 // A tile only when there is a number to show. One that could not be read still gets a KpiTile, with its dash.
 // DRAFT: a section's tiles as chart cards, then the figures that stay figures in one group.
-export function TileCharts({ id, slides, figures }) {
+export function TileCharts({ slides, figures }) {
   return (
     <div className="grid gap-3">
-      <ChartGrid slides={slides} fit id={`draft|${id}`} />
-      {figures.length > 0 && <MoneySummaryGrid items={figures} className="[--money-gap:0px] [--money-inset:16px] md:![grid-template-columns:repeat(auto-fit,minmax(200px,1fr))]" />}
+      <ChartCards slides={slides} />
+      <NumberBoxes items={figures} />
     </div>
   );
 }
@@ -63,7 +62,7 @@ export const KnownTile = ({ known, ...tile }) => (known == null ? null : <KpiTil
 // One red line for every dash in a section, so no tile says it again. `failed` is never true while a feed still loads.
 export function NumbersFailed({ failed, what, onRetry }) {
   if (!failed) return null;
-  return <ActionFeedback error onRetry={onRetry} className="mb-3">Some {what} numbers could not be loaded.</ActionFeedback>;
+  return <ActionFeedback error onRetry={onRetry} className="min-w-0">Some {what} numbers could not be loaded.</ActionFeedback>;
 }
 
 // `metricKey` opts a tile into the target store + sparkline history:

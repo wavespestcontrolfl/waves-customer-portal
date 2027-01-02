@@ -1,7 +1,6 @@
 // admin-ui-standard: v1
 import DashboardFeed from "../DashboardFeed";
 import {
-  ChartCard,
   TechLeaderboardBars,
   fmtMoney,
 } from "../../../../components/dashboard/charts";
@@ -11,6 +10,7 @@ import { KpiStrip, TileCharts } from "../KpiTile";
 import { profitCharts } from "../tile-charts";
 import { resolveTargetDef } from "../kpi-targets";
 import { kpiTargetTone } from "@kpi-targets";
+import { ReportCard } from "../BusinessChart";
 import BookEbitda, { hasBooks } from "../BookEbitda";
 import { ebitdaHead, techHead } from "../section-headlines";
 
@@ -47,34 +47,34 @@ export default function ProfitSection({
   const feed = (key, value, label) => ({ value, label, onRetry, pending: pending[key] });
   return (
     <DashboardSection id="profit" title="Profit">
-      <div className="mb-4 md:mb-5">
+      <div>
         <KpiStrip gridClassName="charts" section="profit" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && <TileCharts id="profit" slides={profitCharts(kpis, { targets: kpiTargets, history: kpiHistory })} figures={profitFigures(kpis, kpiTargets, opsMetrics)} />}
         </KpiStrip>
       </div>
 
       {(!ebitda || hasBooks(ebitda)) && (
-        <ChartCard {...ebitdaHead(ebitda)} className="mb-4 md:mb-5">
+        <ReportCard {...ebitdaHead(ebitda)}>
           <DashboardFeed {...feed("ebitda", ebitda, "profitability")}>
             <BookEbitda books={ebitda} />
           </DashboardFeed>
-        </ChartCard>
+        </ReportCard>
       )}
 
-      <ChartCard title="Route and hire calculators" className="mb-4 md:mb-5">
+      <ReportCard title="Route and hire calculators">
         <DashboardFeed {...feed("opsMetrics", opsMetrics, "calculator numbers")}>
           <RouteCalculators data={opsMetrics} />
         </DashboardFeed>
-      </ChartCard>
+      </ReportCard>
 
       {/* Hidden until the 3rd technician is hired (owner 2026-12-21; the owner is tech 1). An empty list = no
           completed visits yet, so no card. A missing or null list = the read failed, and the card says so. */}
       {kpis?.financial?.activeTechs >= LEADERBOARD_MIN_TECHS && kpis.leaderboard?.length !== 0 && (
-        <ChartCard {...techHead(kpis.leaderboard, kpis.periodLabel)} className="mb-4 md:mb-5">
+        <ReportCard {...techHead(kpis.leaderboard, kpis.periodLabel)}>
           <DashboardFeed value={kpis.leaderboard} label="tech leaderboard" onRetry={onRetry}>
             <TechLeaderboardBars leaderboard={kpis.leaderboard} />
           </DashboardFeed>
-        </ChartCard>
+        </ReportCard>
       )}
     </DashboardSection>
   );

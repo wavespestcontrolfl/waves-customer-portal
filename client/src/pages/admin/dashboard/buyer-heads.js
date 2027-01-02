@@ -25,7 +25,7 @@ export function afterPayHead(profit) {
   const say = ownerPaidProfit < 0
     ? `${pay.replace("your", "Your")} is ${dollars(-ownerPaidProfit)} more than the business makes`
     : `${dollars(ownerPaidProfit)} is left after ${pay}${share}`;
-  return { ...headed(`EBITDA after ${pay}`, counted, say), left: `Left after ${pay}` };
+  return { ...headed(`EBITDA after ${pay}`, counted, say), left: `Left after ${pay}`, ...(ownerPaidProfit < 0 && { bad: true }) };
 }
 
 export function revenueYearHead({ growthPct, monthsCounted }, series) {

@@ -5,12 +5,12 @@ import { ActionFeedback } from "../../../../components/ui";
 import {
   AttributionScorecard,
   CapitalAllocationCard,
-  ChartCard,
   RevenueByCity,
   RevenueTrendArea,
   fmtInt,
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
+import { PAIR, ReportCard } from "../BusinessChart";
 import { KpiStrip, NumbersFailed, TileCharts } from "../KpiTile";
 import { growthCharts } from "../tile-charts";
 import FunnelBySource from "../FunnelBySource";
@@ -55,9 +55,9 @@ function growthFailed(data, kpis) {
 function RevenueCard({ data, compare }) {
   const { period, against } = compare || {};
   return (
-    <ChartCard {...revenueHead(data.kpis.revenueMTD, compare)}>
-      <RevenueTrendArea current={period?.series || data.revenueChart?.daily} prior={against?.series} />
-    </ChartCard>
+    <ReportCard {...revenueHead(data.kpis.revenueMTD, compare)}>
+      <RevenueTrendArea current={period?.series || data.revenueChart?.daily} prior={against?.series} names={[period?.label || "This month", against?.label]} />
+    </ReportCard>
   );
 }
 
@@ -65,19 +65,17 @@ function RevenueCard({ data, compare }) {
 function StaleNote({ label, value, error, onRetry }) {
   if (!value || !error) return null;
   return (
-    <ActionFeedback error onRetry={onRetry} className="mb-3">
+    <ActionFeedback error onRetry={onRetry}>
       {label} could not be refreshed. Showing last loaded data.
     </ActionFeedback>
   );
 }
 
-const CARD = "mb-4 md:mb-5";
-
 // A report that was read and has nothing in its `list` gets no card. One not read yet, or not readable, keeps its card and
 // says so. So does one with caveats, which name a part that could not be read.
-function Report({ head, list, className, children, ...feed }) {
+function Report({ head, list, children, ...feed }) {
   if (feed.value != null && !feed.value[list]?.length && !feed.value.caveats?.length) return null;
-  return <ChartCard {...head} className={className}><DashboardFeed {...feed}>{children}</DashboardFeed></ChartCard>;
+  return <ReportCard {...head}><DashboardFeed {...feed}>{children}</DashboardFeed></ReportCard>;
 }
 
 // GROWTH: is the business growing, and where do leads come from? Speed to lead and estimate results sit in Quotes.
@@ -106,16 +104,17 @@ export default function GrowthSection({
   const loaded = !!data?.kpis;
   const [funnelView, setFunnelView] = useState("source"); // kept here: the card reloads with each period
   const attribution = attributionLoading || attributionError ? null : leadsBySource;
+  const nothing = [attribution, callsBySource, leadReports?.callsThisMonth].every((report) => report && !report.sources?.length); // only the buttons
   return (
     <DashboardSection id="growth" title="Growth">
       {!loaded && (
-        <ActionFeedback error={!!errors.data} onRetry={errors.data ? onRetry : undefined} className="mb-4">
+        <ActionFeedback error={!!errors.data} onRetry={errors.data ? onRetry : undefined}>
           {errors.data ? "Growth data could not be loaded." : "Loading growth…"}
         </ActionFeedback>
       )}
       <StaleNote {...stale("data", data?.kpis, "Growth data")} />
 
-      <div className="mb-4 grid grid-cols-1 gap-3 md:mb-5 md:grid-cols-2 md:[&>:only-child]:col-span-2">
+      <div className={PAIR}>
         {loaded && <RevenueCard data={data} compare={compare} />}
         <Report list="cities" head={cityHead(revenueByCity, periodTag(revenueByCity, kpis))} {...feed("revenueByCity", revenueByCity, "revenue by city")}>
           <RevenueByCity cities={revenueByCity?.cities} />
@@ -123,7 +122,7 @@ export default function GrowthSection({
       </div>
 
       <NumbersFailed failed={growthFailed(data, kpis)} what="growth" onRetry={onRetry} />
-      <div className="mb-4 md:mb-5">
+      <div>
         <KpiStrip gridClassName="charts" section="growth" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
             <TileCharts id="growth" slides={growthCharts(kpis, { targets: kpiTargets, history: kpiHistory })}
@@ -133,16 +132,16 @@ export default function GrowthSection({
       </div>
 
       <StaleNote {...stale("serviceLines", serviceLines, "Service line numbers")} />
-      <Report list="lines" head={serviceLineHead(serviceLines, periodTag(serviceLines, kpis))} className={CARD} {...feed("serviceLines", serviceLines, "service line numbers")}>
+      <Report list="lines" head={serviceLineHead(serviceLines, periodTag(serviceLines, kpis))} {...feed("serviceLines", serviceLines, "service line numbers")}>
         <ServiceLineTiles data={serviceLines} />
       </Report>
 
       {/* Last 90 days whatever the period: server/services/capital-allocation.js. */}
-      <Report list="channels" head={leadSourceHead(capAlloc)} className={CARD} {...feed("capAlloc", capAlloc, "lead sources")}>
+      <Report list="channels" head={leadSourceHead(capAlloc)} {...feed("capAlloc", capAlloc, "lead sources")}>
         <CapitalAllocationCard data={capAlloc} />
       </Report>
 
-      <ChartCard {...attributionHead(attribution, periodTag(callsBySource, kpis))} className={CARD}>
+      <ReportCard {...attributionHead(attribution, periodTag(callsBySource, kpis))}>
         <DashboardFeed value={attribution} pending={attributionLoading} label="marketing attribution" onRetry={onRetry}>
           <AttributionScorecard
             callsBySource={callsBySource} leadsBySource={leadsBySource} channelMix={channelMix}
@@ -150,11 +149,11 @@ export default function GrowthSection({
           />
         </DashboardFeed>
         <CallsThisMonth reports={leadReports} feed={feed} />
-        <LeadSourceActions onSaved={onRetry} />
-      </ChartCard>
+        <div className={nothing ? "-mt-4" : undefined}><LeadSourceActions onSaved={onRetry} /></div>
+      </ReportCard>
 
       <StaleNote {...stale("leadFunnel", leadFunnel, "Lead funnel")} />
-      <Report list="sources" head={funnelHead(leadFunnel, periodTag(leadFunnel, kpis))} className={CARD} {...feed("leadFunnel", leadFunnel, "lead funnel")}>
+      <Report list="sources" head={funnelHead(leadFunnel, periodTag(leadFunnel, kpis))} {...feed("leadFunnel", leadFunnel, "lead funnel")}>
         <FunnelBySource data={leadFunnel} view={funnelView} onView={setFunnelView} />
       </Report>
       <CallProcessingCard reports={leadReports} feed={feed} />

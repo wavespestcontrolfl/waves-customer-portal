@@ -1,7 +1,8 @@
 // admin-ui-standard: v1
-import { UiSurface } from "../../../components/ui";
-import { fmtInt } from "../../../components/dashboard/chartPrimitives";
+import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, fmtInt } from "../../../components/dashboard/chartPrimitives";
+import { NumberBoxes, PAIR, ReportCard, Split } from "./BusinessChart";
 import { NumbersFailed } from "./KpiTile";
+import { bookingsHead, callsHead } from "./section-headlines";
 
 // Weekly Ops Scoreboard — surfaces the read-only operational metrics already
 // computed by /api/admin/dashboard/ops-scoreboard: voicemail / missed-call
@@ -10,31 +11,6 @@ import { NumbersFailed } from "./KpiTile";
 function pctText(share) {
   if (share == null || !Number.isFinite(Number(share))) return "—";
   return `${Math.round(Number(share) * 100)}%`;
-}
-
-function MetricCell({ label, value, sub, alert = false }) {
-  return (
-    <div>
-      <div className="text-ui-caption font-medium text-ink-secondary">{label}</div>
-      <div className={`mt-1 text-22 font-medium u-nums ${alert ? "text-alert-fg" : "text-zinc-900"}`}>
-        {value}
-      </div>
-      {sub && <div className="mt-0.5 text-ui-caption text-ink-secondary">{sub}</div>}
-    </div>
-  );
-}
-
-function voicemailMetrics(aiCalls) {
-  if (!aiCalls || aiCalls.error) return { value: "—", failed: true };
-  const total = (aiCalls.aiHandled || 0) + (aiCalls.transferred || 0) + (aiCalls.humanAnswered || 0) + (aiCalls.voicemail || 0);
-  if (total === 0) return null;
-  const transferred = aiCalls.transferred > 0 ? ` · ${fmtInt(aiCalls.transferred)} transferred` : "";
-  const vmPct = Math.round(((aiCalls.voicemail || 0) / total) * 100);
-  return {
-    value: `${vmPct}%`,
-    sub: `${fmtInt(aiCalls.voicemail || 0)} voicemail · ${fmtInt(aiCalls.aiHandled || 0)} AI · ${fmtInt(aiCalls.humanAnswered || 0)} staff${transferred}`,
-    alert: vmPct >= 20,
-  };
 }
 
 function driveMetrics(drive) {
@@ -47,16 +23,6 @@ function driveMetrics(drive) {
   };
 }
 
-function bookingMetrics(bookings) {
-  if (!bookings || bookings.error) return { value: "—", failed: true };
-  if (bookings.share == null && !(bookings.aiPendingReview > 0)) return null;
-  const pending = bookings.aiPendingReview > 0 ? ` · ${fmtInt(bookings.aiPendingReview)} pending` : "";
-  return {
-    value: pctText(bookings.share),
-    sub: `${fmtInt(bookings.ai || 0)} AI · ${fmtInt(bookings.customerSelfServe || 0)} self · ${fmtInt(bookings.staff || 0)} staff${pending}`,
-  };
-}
-
 function routeMetrics(routes) {
   if (!routes || routes.error) return { value: "—", failed: true };
   if (!(routes.denominator > 0)) return null;
@@ -66,35 +32,48 @@ function routeMetrics(routes) {
   };
 }
 
-// The week's numbers, without any that had nothing to count.
-const opsCells = (data) => [
-  ["Calls to voicemail", voicemailMetrics(data.aiCallShare)],
-  ["Drive time per stop", driveMetrics(data.driveMinutesPerStop)],
-  ["Booked without staff", bookingMetrics(data.bookingsWithoutStaff)],
-  ["AI routes followed", routeMetrics(data.aiRouteDays)],
-].filter(([, metric]) => metric);
 const hasPicker = ({ customerPickerConversion: picker }) => Boolean(picker?.error || picker?.denominator > 0);
-export const hasOps = (data) => opsCells(data).length > 0 || hasPicker(data);
+const unread = (feed) => !feed || Boolean(feed.error);
 
-export default function OpsScoreboardCard({ data, onRetry }) {
+// Only when there is no share to draw: it could not be read, or some bookings still wait for a look.
+function bookingBox(bookings) {
+  if (unread(bookings)) return { value: "—", failed: true };
+  const waiting = bookings.aiPendingReview;
+  return bookings.share == null && waiting > 0 ? { value: "—", sub: `${fmtInt(waiting)} pending` } : null;
+}
+
+function pickerMetrics(data) {
   const picker = data.customerPickerConversion;
-  const cells = opsCells(data);
+  if (!hasPicker(data)) return null;
+  if (picker.error) return { value: "—", failed: true };
+  return { value: pctText(picker.share), sub: `${fmtInt(picker.numerator)}/${fmtInt(picker.denominator)} estimates booked after selecting a slot` };
+}
 
+// The week's numbers that stay numbers, without any that had nothing to count. A split that could not be read is one dash.
+const opsBoxes = (data) => [
+  ["Calls to voicemail", unread(data.aiCallShare) ? { value: "—", failed: true } : null],
+  ["Booked without staff", bookingBox(data.bookingsWithoutStaff)],
+  ["Drive time per stop", driveMetrics(data.driveMinutesPerStop)],
+  ["AI routes followed", routeMetrics(data.aiRouteDays)],
+  ["Online time-picker conversion", pickerMetrics(data)],
+].filter(([, metric]) => metric);
+export const hasOps = (data) => opsBoxes(data).length > 0 || Boolean(callsHead(data.aiCallShare) || bookingsHead(data.bookingsWithoutStaff));
+
+export default function OpsScoreboardCard({ data, when, onRetry }) {
+  const boxes = opsBoxes(data);
+  const calls = callsHead(data.aiCallShare, when);
+  const bookings = bookingsHead(data.bookingsWithoutStaff, when);
+  const split = (part, partCount, color, rest, restCount) => (
+    <Split parts={[{ label: part, amount: partCount, value: fmtInt(partCount), color }, { label: rest, amount: restCount, value: fmtInt(restCount), color: CHART_BAR_SOFT }]} />
+  );
   return (
-    <UiSurface>
-      <NumbersFailed failed={picker?.error || cells.some(([, metric]) => metric.failed)} what="weekly" onRetry={onRetry} />
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        {cells.map(([label, { failed: _failed, ...metric }]) => <MetricCell key={label} label={label} {...metric} />)}
+    <>
+      <NumbersFailed failed={boxes.some(([, metric]) => metric.failed)} what="weekly" onRetry={onRetry} />
+      <div className={PAIR}>
+        {calls && <ReportCard {...calls.head}>{split("Voicemail", calls.missed, calls.head.bad ? CHART_ALERT : CHART_BAR, "Answered", calls.all - calls.missed)}</ReportCard>}
+        {bookings && <ReportCard {...bookings.head}>{split("Without staff", bookings.alone, CHART_BAR, "By staff", bookings.staff)}</ReportCard>}
       </div>
-      {hasPicker(data) && (
-        <div className="mt-2.5 text-ui-caption text-ink-secondary u-nums">
-          Online time-picker conversion:{" "}
-          {picker.error ? "—" : <>
-            <span className="font-medium text-ink-primary">{pctText(picker.share)}</span>{" "}
-            ({fmtInt(picker.numerator)}/{fmtInt(picker.denominator)} estimates booked after selecting a slot)
-          </>}
-        </div>
-      )}
-    </UiSurface>
+      <NumberBoxes items={boxes.map(([label, { failed: _failed, ...metric }]) => ({ label, ...metric }))} />
+    </>
   );
 }

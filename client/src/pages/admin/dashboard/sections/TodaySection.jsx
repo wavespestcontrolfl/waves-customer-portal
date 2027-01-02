@@ -1,5 +1,4 @@
 // admin-ui-standard: v1
-import { ChartCard } from "../../../../components/dashboard/chartPrimitives";
 import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
 import WorkdayOverview from "../WorkdayOverview";
@@ -10,7 +9,6 @@ import OwnerScorecard from "../OwnerScorecard";
 import PaceCard from "../PaceCard";
 import { KpiStrip, TileCharts } from "../KpiTile";
 import { todayCharts } from "../tile-charts";
-import { opsHead } from "../section-headlines";
 import { formatETDateOnly } from "../../../../lib/timezone";
 
 function TodayExtraReports({ buyerView, opsScoreboard, pending, onRetry }) {
@@ -20,11 +18,11 @@ function TodayExtraReports({ buyerView, opsScoreboard, pending, onRetry }) {
     <>
       <BuyerViewRow data={buyerView} pending={pending.buyerView} onRetry={onRetry} />
       {(!opsScoreboard || hasOps(opsScoreboard)) && (
-        <ChartCard {...opsHead(opsScoreboard, opsSub)} className="mb-4">
+        <section aria-label="Weekly ops scoreboard">
           <DashboardFeed value={opsScoreboard} pending={pending.opsScoreboard} label="weekly ops scoreboard" onRetry={onRetry}>
-            <OpsScoreboardCard data={opsScoreboard} onRetry={onRetry} />
+            {opsScoreboard && <div className="grid gap-3"><OpsScoreboardCard data={opsScoreboard} when={opsSub} onRetry={onRetry} /></div>}
           </DashboardFeed>
-        </ChartCard>
+        </section>
       )}
     </>
   );
@@ -50,7 +48,7 @@ export default function TodaySection({
       <OwnerScorecard feeds={{ recurringPlansBridge, capAlloc, opsMetrics, buyerView, kpis }} errors={errors} pending={pending} onRetry={onRetry} />
       <PaceCard data={compare} pending={pending.compare} onRetry={onRetry} />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
-      <div className="mb-4">
+      <div>
         <KpiStrip gridClassName="charts" section="today" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && <TileCharts id="today" slides={todayCharts(kpis, { targets: kpiTargets, history: kpiHistory })} figures={[]} />}
         </KpiStrip>

@@ -1,12 +1,12 @@
 // admin-ui-standard: v1
 import DashboardFeed from "../DashboardFeed";
 import {
-  ChartCard,
   fmtMoneyCompact,
   fmtMonth,
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
 import BillingHealthPanel from "../BillingHealthPanel";
+import { ReportCard } from "../BusinessChart";
 import { KpiStrip, NumbersFailed, TileCharts } from "../KpiTile";
 import { cashCharts } from "../tile-charts";
 import { billingHead } from "../section-headlines";
@@ -43,7 +43,7 @@ export default function CashSection({
   return (
     <DashboardSection id="cash" title="Cash">
       <NumbersFailed failed={kpis && (cashFailed(kpis) || (!buyerView && !pending.buyerView))} what="cash" onRetry={onRetry} />
-      <div className="mb-4 md:mb-5">
+      <div>
         <KpiStrip gridClassName="charts" section="cash" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
             <TileCharts id="cash" slides={cashCharts(kpis, { targets: kpiTargets, history: kpiHistory })} figures={cashFigures(kpis.billing?.staleDrafts, buyerView, cashForecast)} />
@@ -51,11 +51,11 @@ export default function CashSection({
         </KpiStrip>
       </div>
 
-      <ChartCard {...billingHead(billing)}>
+      <ReportCard {...billingHead(billing)}>
         <DashboardFeed value={billing} pending={pending.billing} label="billing health" onRetry={onRetry}>
           <BillingHealthPanel summary={billing} />
         </DashboardFeed>
-      </ChartCard>
+      </ReportCard>
     </DashboardSection>
   );
 }

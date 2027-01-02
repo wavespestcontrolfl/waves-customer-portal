@@ -1,8 +1,8 @@
 // admin-ui-standard: v1
 import LeadSourceCell from "../../../components/admin/LeadSourceCell";
-import { ChartCard } from "../../../components/dashboard/chartPrimitives";
 import { UiSurface } from "../../../components/ui";
 import { formatETDateOnly } from "../../../lib/timezone";
+import { ReportCard } from "./BusinessChart";
 import DashboardFeed from "./DashboardFeed";
 
 const count = (value) => Number(value) || 0;
@@ -33,7 +33,7 @@ export function CallsThisMonth({ reports = {}, feed }) {
   const name = month && formatETDateOnly(month.start, { month: "long" });
   const inSegment = (isNew) => (month?.sources || []).filter((source) => (source.segment === "new_lead") === isNew);
   return (
-    <UiSurface className="mb-4">
+    <UiSurface>
       <DashboardFeed {...feed("callsThisMonth", month, "this month's calls")}>
         <MonthSources title={`New-lead calls in ${name}`} sources={inSegment(true)} />
         <MonthSources title={`All other calls in ${name}`} sources={inSegment(false)} />
@@ -79,12 +79,12 @@ export function CallProcessingCard({ reports = {}, feed }) {
   const { callPipeline } = reports;
   if (callPipeline && !pipelineFacts(callPipeline).length) return null;
   return (
-    <ChartCard title="Call processing" className="mb-4">
+    <ReportCard title="Call processing">
       <div className="space-y-5">
         <DashboardFeed {...feed("callPipeline", callPipeline, "call recordings")}>
           {callPipeline && <Facts title="Recordings" facts={pipelineFacts(callPipeline)} />}
         </DashboardFeed>
       </div>
-    </ChartCard>
+    </ReportCard>
   );
 }

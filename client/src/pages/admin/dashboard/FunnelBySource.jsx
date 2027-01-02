@@ -1,6 +1,8 @@
 // admin-ui-standard: v1
 import { Badge, Tab, TabList, Tabs, UiSurface } from "../../../components/ui";
-import { CHART_PRIMARY, CHART_SUCCESS, EmptyState, fmtInt, fmtMoneyCompact } from "../../../components/dashboard/charts";
+import { CHART_BAR, CHART_BAR_SOFT, EmptyState, fmtInt, fmtMoneyCompact } from "../../../components/dashboard/chartPrimitives";
+import { BarRows } from "../../../components/dashboard/exhibits";
+import { row } from "../../../components/dashboard/slide-parts";
 import SampleBadge from "./SampleBadge";
 
 // Lead funnel (/admin/dashboard/lead-funnel): how far each channel's leads get. Source names are plain labels, not
@@ -32,24 +34,11 @@ const visibleStages = (present = {}) => ALL_STAGES.filter((st) => st.key === "co
 
 function StageBars({ s, stages }) {
   return (
-    <div className="space-y-1">
-      {stages.map((st) => {
-        const count = s[st.key] || 0;
-        const pct = s.leads > 0 ? Math.round((count / s.leads) * 100) : 0;
-        return (
-          <div key={st.key} className="flex items-center gap-2 text-14 text-ink-secondary">
-            <span className="w-20 shrink-0">{st.label}</span>
-            <div className="waves-progress-track h-2 flex-1 overflow-hidden">
-              <div
-                className="h-full rounded-full"
-                style={{ width: `${Math.min(100, pct)}%`, background: st.key === "completed" ? CHART_SUCCESS : CHART_PRIMARY }}
-              />
-            </div>
-            <span className="w-20 shrink-0 text-right u-nums">{fmtInt(count)} · {pct}%</span>
-          </div>
-        );
-      })}
-    </div>
+    <BarRows max={100} rows={stages.map((st) => {
+      const count = s[st.key] || 0;
+      const pct = s.leads > 0 ? Math.round((count / s.leads) * 100) : 0;
+      return row(st.key, st.label, pct, st.key === "completed" ? CHART_BAR : CHART_BAR_SOFT, `${fmtInt(count)} · ${pct}%`);
+    })} />
   );
 }
 
@@ -62,7 +51,7 @@ function FunnelRow({ s, stages }) {
   return (
     <li>
       {/* Wraps, so the numbers drop to their own line on a narrow phone and never squeeze the name. */}
-      <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-14">
+      <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-14">
         <span className="min-w-0 font-medium text-zinc-900 [overflow-wrap:anywhere]">{s.source}</span>
         {s.isPaid && <Badge>paid</Badge>}
         <SampleBadge n={s.leads} />
@@ -80,16 +69,13 @@ export default function FunnelBySource({ data, view, onView }) {
   const stages = visibleStages(data.stagesPresent);
   return (
     <UiSurface>
-      <div className="mb-3 u-nums text-14 text-ink-secondary">
-        paid {fmtInt(data.paid?.leads || 0)} · organic {fmtInt(data.organic?.leads || 0)}
-      </div>
       <Tabs value={view} onValueChange={onView} variant="section" className="mb-4">
         <TabList scrollable aria-label="View by">
           {VIEWS.map((v) => <Tab key={v.key} value={v.key} className="min-w-11">{v.label}</Tab>)}
         </TabList>
       </Tabs>
       {rows.length === 0 && <EmptyState>No leads in this view</EmptyState>}
-      <ul className="m-0 list-none space-y-4 p-0">
+      <ul className="m-0 grid list-none gap-5 p-0 md:grid-cols-2">
         {rows.slice(0, TOP_N).map((s) => <FunnelRow key={s.sourceKey} s={s} stages={stages} />)}
       </ul>
       {rest > 0 && (
