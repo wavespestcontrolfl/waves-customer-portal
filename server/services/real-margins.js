@@ -443,8 +443,8 @@ async function plansOf(db, rows, { lawnProgram, usage }) {
 }
 
 /** Every finished visit between two days, priced on both bases. `buyerOnly`: for the buyer's margin and nothing else, so what only Yours, the plan or
- * the product lists need is not read. */
-async function pricedVisits(db, from, to, { buyerOnly = false, crew = crewOf(db) } = {}) {
+ * the product lists need is not read. `supplies`: whether `noProducts` is read too, which needs the catalog's signs and stickers. */
+async function pricedVisits(db, from, to, { buyerOnly = false, supplies = !buyerOnly, crew = crewOf(db) } = {}) {
   const programs = buyerOnly ? undefined : await readPrograms(db);
   // A row typed in by hand can hold anything in its product list.
   const rows = (await visitRows(db, from, to)).map((row) => ({ ...row, products_used: Array.isArray(row.products_used) ? row.products_used.filter((used) => UUID.test(used?.product_id)) : [] }));
@@ -459,7 +459,7 @@ async function pricedVisits(db, from, to, { buyerOnly = false, crew = crewOf(db)
     fees: await feesByVisit(db, rows),
     cards: buyerOnly ? new Map() : await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to, crew),
     plans: buyerOnly ? new Map() : await plansOf(db, rows, programs),
-    supplies: new Set(buyerOnly ? [] : await db('products_catalog').whereRaw("LOWER(TRIM(category)) = 'supplies'").pluck('id')),
+    supplies: new Set(!supplies ? [] : await db('products_catalog').whereRaw("LOWER(TRIM(category)) = 'supplies'").pluck('id')),
   };
   return { buyerRate, programs, visits: rows.map((row) => priceVisit(row, context)) };
 }

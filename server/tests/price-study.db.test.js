@@ -117,6 +117,60 @@ postgres('the price check (live Postgres)', () => {
     expect(await study()).toMatchObject({ services: [], bundles: 2 });
   });
 
+  test('reads only the priced part of each saved estimate, and the answer is the one the whole estimate gives', async () => {
+    const { PRICED_DATA, currentData, oneServiceOf } = require('../services/estimate-one-service');
+    const { dimensionsFrom } = require('../services/estimate-pricing-audit');
+    const unread = { sendSnapshot: { pricingBundle: { text: 'frozen copy' } } };
+    const pest = { recurring: { services: [{ name: 'Pest Control', mo: 40 }] }, property: { homeSqFt: 2100 } };
+    const lawn = { lineItems: [{ service: 'lawn_care', monthly: 60, annual: 720, bedArea: 400 }] };
+    const profile = { homeSqFt: 1400, lotSqFt: 9000, measuredTurfSf: 3000, bedArea: 700, _aiAnalysis: { text: 'property look-up' } };
+    const saved = [
+      [{ ...unread, result: pest, engineResult: lawn, engineRequest: { profile } }, 'SERVER'],
+      [{ ...unread, result: pest, engineResult: lawn, engineRequest: { profile: {} } }, null],
+      [{ ...unread, result: { notes: 'prices nothing' }, engineResult: lawn, inputs: { homeSqFt: 1800 } }, null],
+      [{ ...unread, result: { notes: 'prices nothing' }, engineResult: lawn, pricingAuthorityAtLock: 'SERVER', inputs: { svcMosquito: true, lotSqFt: 9000 } }, null],
+      [{ ...unread, engineResult: lawn, engineInput: { homeSqFt: 2400 } }, 'SERVER'],
+      [{ ...unread, result: { notes: 'nothing priced' }, engineRequest: { options: { areaAddOns: ['fire_ant_yard'] } }, automation: { draftEstimateAutomation: { engineInput: { homeSqFt: 1300 } } } }, null],
+      [{ ...unread, result: pest, proposal: { enabled: true } }, null],
+      [{ ...unread, result: {}, manualQuoteLines: [{ service: 'commercial_pest', quoteRequired: true }] }, null],
+      [{ ...unread, result: {}, engineInputs: { svcTs: true, bedArea: 1500 } }, null],
+      [{ oneTime: { items: [{ service: 'pre_slab_termidor', name: 'Pre-Slab', price: 500 }] } }, null], // no saved result: an old one
+      ['not an object', null], [['a list'], null], [null, null],
+    ];
+    for (const [data, pricing_authority] of saved) {
+      const id = await estimate(0, 'accepted', { estimate_data: JSON.stringify(data), pricing_authority });
+      const whole = await trx('estimates').where({ id }).first();
+      const read = await trx('estimates').where({ id }).first('id', 'monthly_total', 'pricing_authority', 'service_interest', 'notes', trx.raw(PRICED_DATA));
+      const seen = (row) => [oneServiceOf(row), dimensionsFrom(currentData(row))];
+      expect({ data, seen: seen(read) }).toEqual({ data, seen: seen(whole) });
+      expect(JSON.stringify(read.estimate_data)).not.toMatch(/frozen copy|property look-up/);
+      if (pricing_authority === 'SERVER' && data.result) expect(read.estimate_data.engineResult).toBeNull();
+    }
+  });
+
+  test('sends no whole estimate from the database, and no read that only Margins shows', async () => {
+    const own = await customer();
+    const id = await estimate(40, 'accepted', { customer_id: own });
+    await trx('estimates').where({ id }).update({ estimate_data: trx.raw("estimate_data || '{\"sendSnapshot\":{\"text\":\"frozen copy\"}}'") });
+    await visit(own);
+    const reads = [];
+    const onRead = (rows, { sql }) => reads.push({ sql, rows });
+    database.client.on('query-response', onRead);
+    await study();
+    database.client.off('query-response', onRead);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(JSON.stringify(reads.map(({ rows }) => rows.rows || rows))).not.toContain('frozen copy');
+    expect(reads.filter(({ sql }) => /service_product_usage|property_application_history|lawn_protocol/.test(sql)).map(({ sql }) => sql)).toEqual([]);
+  });
+
+  test('a visit with only a yard sign on file still counts as having no products', async () => {
+    const own = await customer();
+    await estimate(40, 'accepted', { customer_id: own });
+    const [{ id: sign }] = await trx('products_catalog').insert({ name: 'Sample Yard Sign', category: 'Supplies' }).returning('id');
+    for (let i = 0; i < 10; i += 1) await visit(own, { products_cost: 2, total_cost: 2, products_used: JSON.stringify([{ product_id: sign, qty: 1, unit: 'each', line: 2 }]) });
+    expect((await study()).services[0].marginPct).toBeNull();
+  });
+
   const job = (name, onetime_total, { data, ...fields } = {}) => estimate(0, 'accepted', { onetime_total, estimate_data: { inputs: { homeSqFt: 2000 }, result: { oneTime: { items: [{ name, price: onetime_total }] } }, ...data }, ...fields });
 
   test('compares a one-time job only with the same job, beside the margin of the visits it sold', async () => {
