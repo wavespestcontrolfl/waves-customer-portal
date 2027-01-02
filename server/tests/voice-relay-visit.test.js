@@ -21,7 +21,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/lead-from-extraction', () => ({ createLeadFromExtraction: jest.fn() }));
 jest.mock('../services/conversations', () => ({ syncVoiceMessageForCall: jest.fn() }));
-jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => false), reportWriterRulesLive: jest.fn(() => false) }));
+jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => false), gateEnvValue: jest.fn(() => false), reportWriterRulesLive: jest.fn(() => false) }));
 // The day-only read is its own suite (day-only-promise-d-voice*.test.js): here every visit keeps its hour.
 jest.mock('../services/day-only-ai-context', () => ({
   ...jest.requireActual('../services/day-only-ai-context'),
