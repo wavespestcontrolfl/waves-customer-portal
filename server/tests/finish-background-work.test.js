@@ -61,16 +61,17 @@ test('no test file takes the hold off a cost calculation', () => {
   expect(found).toEqual([]);
 });
 
-test('a timer a file left running never goes off after the file', async () => {
+test('a timer nothing waits for never goes off after its file; one that holds the process open still does its work', async () => {
   const Environment = require('./helpers/stops-timers-environment');
   const projectConfig = { testEnvironmentOptions: {}, globals: {}, fakeTimers: {} };
   const environment = new Environment({ projectConfig, globalConfig: {} }, {});
   const wentOff = [];
-  environment.global.setTimeout(() => wentOff.push('timeout'), 40);
-  environment.global.setInterval(() => wentOff.push('interval'), 40);
+  environment.global.setTimeout(() => wentOff.push('timeout'), 40).unref();
+  environment.global.setInterval(() => wentOff.push('interval'), 40).unref();
+  environment.global.setTimeout(() => wentOff.push('closes idle connections'), 40);
   await environment.teardown();
   await new Promise((resolve) => { setTimeout(resolve, 120); });
-  expect(wentOff).toEqual([]);
+  expect(wentOff).toEqual(['closes idle connections']);
 });
 
 // Keep these two tests last: the file must end while the calculation and the banner still wait on their database.
