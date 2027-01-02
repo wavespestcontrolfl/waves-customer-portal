@@ -18,6 +18,7 @@ const { evaluateWaveGuardManagerApprovals } = require('./waveguard-approval-engi
 const { convertToOz, normalizeQuantityToOz } = require('./product-costing');
 const {
   getProtocolWindowContext,
+  getPlannedProductsByMonth,
   summarizeProtocolContext,
 } = require('./lawn-protocol-operating-layer');
 const { describeInventoryConversion } = require('./inventory-units');
@@ -767,17 +768,24 @@ function v13ApplyAloneBlocks(selectedItems) {
 // `spotMonth` (1-12; a rounds visit's tank sheet): the weed and spot rows come from that month's window while every other row comes from
 // `monthName`'s (getProtocolWindowContext roundStep). Absent, one window, as always. `catchUp` (with spotMonth): the spring pre-emergent
 // catch-up row of the March window joins them (lawn-rounds-catchup.js).
-async function loadV13RowsForMonth(knex, trackKey, monthName, { includeBermudaRemoval = false, spotMonth = null, catchUp = false, reads } = {}) {
+async function loadV13RowsForMonth(knex, trackKey, monthName, { includeBermudaRemoval = false, spotMonth = null, catchUp = false } = {}) {
   if (featureGates.lawnV13Live?.() !== true) return new Map();
   const serviceDate = new Date(Date.UTC(2026, MONTH_ABBR.indexOf(monthName), 15, 16));
   const summary = summarizeProtocolContext(await getProtocolWindowContext(knex, {
-    serviceDate, grassTrack: trackKey, strict: true, planning: true, reads, ...(includeBermudaRemoval ? { includeBermudaRemoval: true } : {}),
+    serviceDate, grassTrack: trackKey, strict: true, planning: true, ...(includeBermudaRemoval ? { includeBermudaRemoval: true } : {}),
     ...(spotMonth ? { roundStep: roundsCatchUp.roundStepFields({ month: MONTH_ABBR.indexOf(monthName) + 1, spotMonth }, catchUp) } : {}),
   }));
-  if (summary?.version !== LAWN_V13_VERSION) {
-    throw Object.assign(new Error(`GATE_LAWN_V13 is on but the staged ${LAWN_V13_VERSION} protocol is missing for ${trackKey}`), { code: 'lawn_v13_protocol_missing' });
-  }
+  if (summary?.version !== LAWN_V13_VERSION) throw v13Missing(trackKey);
   return v13ProtocolRows(summary);
+}
+
+const v13Missing = (trackKey) => Object.assign(new Error(`GATE_LAWN_V13 is on but the staged ${LAWN_V13_VERSION} protocol is missing for ${trackKey}`), { code: 'lawn_v13_protocol_missing' });
+
+/** What loadV13RowsForMonth answers for every month of the program, by month name, in one read and without the yearly caps: for a price. */
+async function loadV13Program(knex, trackKey) {
+  const months = await getPlannedProductsByMonth(knex, trackKey);
+  if (!months.size) throw v13Missing(trackKey);
+  return new Map([...months].map(([month, products]) => [MONTH_ABBR[month - 1], v13ProtocolRows(summarizeProtocolContext({ protocol: { version: LAWN_V13_VERSION }, products }))]));
 }
 
 // How a matched staged v13 protocol row sets the planned rate: its own stated
@@ -1720,16 +1728,18 @@ function lawnVisitsFromRecurrence(pattern, intervalDays) {
 // actually dates the visits, and what a generic "Lawn Care" booking carries), then
 // the visit's own service name. All text goes through the one resolver the plan
 // sync uses; its catch-all ("Lawn Care Program", quarterly) is not a stated plan.
-// `service` needs service_id, recurring_pattern, recurring_interval_days, service_type.
+// `service` needs service_id, recurring_pattern, recurring_interval_days, service_type. A reader of many visits hands over
+// each one's catalog service too (`catalog_service`: { service_key, name }, or null), and then nothing is read here.
 async function lawnVisitsPerYear(knex, service) {
   const { resolveLawnCareRecurringPlan } = require('./self-booking-plan-sync');
   const stated = (text) => {
     const plan = text ? resolveLawnCareRecurringPlan(text) : null;
     return plan && plan.planKey !== 'lawn_care' && Number(plan.visitsPerYear) > 0 ? Number(plan.visitsPerYear) : null;
   };
-  const catalog = service.service_id
+  const known = service.catalog_service;
+  const catalog = known === undefined && service.service_id
     ? await savepointRead(knex, (k) => k('services').where({ id: service.service_id }).first('service_key', 'name')).catch(() => null)
-    : null;
+    : known;
   return stated(catalog && `${catalog.service_key} ${catalog.name}`)
     ?? lawnVisitsFromRecurrence(service.recurring_pattern, service.recurring_interval_days)
     ?? stated(service.service_type);
@@ -1844,21 +1854,23 @@ async function loadServiceCalibrations(knex, service, options = {}, { strict = f
 // strict: a failed catalog read throws instead of reading as an empty
 // catalog (the job card treats that plan as unavailable; the Lawn plan and
 // closeout keep the lenient default).
+const PRODUCT_COLUMNS = [
+  'id', 'name', 'category', 'active_ingredient', 'moa_group',
+  'frac_group', 'irac_group', 'hrac_group',
+  'analysis_n', 'analysis_p', 'analysis_k',
+  'default_rate_per_1000', 'rate_unit',
+  'best_price', 'cost_per_unit', 'cost_unit', 'container_size', 'unit_size_oz', 'needs_pricing',
+  'mixing_order_category', 'mixing_instructions',
+  'label_verified_at', 'application_method', 'formulation',
+  'active', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold',
+];
+
 async function getProducts(knex, { strict = false } = {}) {
   const products = await savepointRead(knex, (k) => k('products_catalog')
     .where(function () {
       this.where({ active: true }).orWhereNull('active');
     })
-    .select(
-      'id', 'name', 'category', 'active_ingredient', 'moa_group',
-      'frac_group', 'irac_group', 'hrac_group',
-      'analysis_n', 'analysis_p', 'analysis_k',
-      'default_rate_per_1000', 'rate_unit',
-      'best_price', 'cost_per_unit', 'cost_unit', 'container_size', 'unit_size_oz', 'needs_pricing',
-      'mixing_order_category', 'mixing_instructions',
-      'label_verified_at', 'application_method', 'formulation',
-      'active', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold',
-    ))
+    .select(PRODUCT_COLUMNS))
     .catch((err) => { if (strict) throw err; return []; });
 
   if (!products.length) return products;
@@ -3128,6 +3140,8 @@ module.exports = {
   v13ProtocolRows,
   v13RateOptions,
   loadV13RowsForMonth,
+  loadV13Program,
+  PRODUCT_COLUMNS,
   getProducts,
   lawnV13PlanBlock,
   v13GateNotes,
