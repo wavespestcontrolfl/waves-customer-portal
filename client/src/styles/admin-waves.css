@@ -649,6 +649,7 @@ html.admin-app:has(.admin-shell-v2) .waves-line-bad { stroke: var(--waves-ring-a
 html.admin-app:has(.admin-shell-v2) .waves-line-soft { stroke: var(--waves-bar-soft); }
 html.admin-app:has(.admin-shell-v2) .waves-line-open { stroke-dasharray: 1 8; }
 html.admin-app:has(.admin-shell-v2) .waves-line-zero { stroke: var(--border-default); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+html.admin-app:has(.admin-shell-v2) .waves-line-target { stroke: var(--text-secondary); stroke-width: 1.5px; stroke-dasharray: 5 5; vector-effect: non-scaling-stroke; }
 html.admin-app:has(.admin-shell-v2) .waves-line i.waves-line-below { background: var(--waves-ring-alert); }
 html.admin-app:has(.admin-shell-v2) .waves-line i { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 999px; background: var(--waves-bar); }
 html.admin-app:has(.admin-shell-v2) .waves-fig-track { display: block; height: 14px; overflow: hidden; border-radius: 999px; background: var(--waves-bar-track); }

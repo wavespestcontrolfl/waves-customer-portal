@@ -33,6 +33,13 @@ describe("SmoothLine", () => {
     expect(open(container)).toBe(0);
   });
 
+  it("names and dashes the line at zero, also when no value is below it", () => {
+    const { container } = render(<SmoothLine points={[4, 2].map((value, i) => day(i + 1, value))} zeroName="Target" />);
+    expect(screen.getByText("Target")).toBeInTheDocument();
+    expect(container.querySelector(".waves-line-target")).not.toBeNull();
+    expect(container.querySelector(".waves-line-zero")).toBeNull();
+  });
+
   it("marks a value below zero in red, over a line at zero", () => {
     const { container } = render(<SmoothLine points={[4, -2, 5].map((value, i) => day(i + 1, value))} />);
     expect(screen.getByText("-2")).toHaveClass("text-alert-fg");

@@ -11,6 +11,7 @@ import PricingRow from "../../components/admin/PricingRow";
 import { day, longMonth } from "../../components/dashboard/slide-parts";
 import useKeptRead from "../../hooks/useKeptRead";
 import { adminFetch } from "../../lib/adminFetch";
+import MarginTrend from "./MarginTrend";
 import PlannedMargins, { UnderPlan } from "./PlannedMargins";
 import { afterOffice, money, plural, problem, shortProduct } from "./margin-heads";
 import { requestReason } from "../../lib/requestReason";
@@ -215,6 +216,7 @@ function Margins({ value, months, old }) {
       {!value.reconciled && <ActionFeedback error>These services do not add up to the job costs.</ActionFeedback>}
       {value.leftOut > 0 && <p className="m-0 text-14 text-ink-secondary">{plural(value.leftOut, "finished visit")} without costs {value.leftOut === 1 ? "is" : "are"} not counted here.</p>}
       <ChartSlides label="Margins">
+        <MarginTrend />
         {office?.bad ? charts.reverse() : charts}
       </ChartSlides>
       <PlannedMargins services={value.planned} target={value.targetPct} />
