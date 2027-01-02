@@ -16,6 +16,7 @@ const roundsCatchUp = require('./lawn-rounds-catchup');
 const { evaluateWaveGuardManagerApprovals } = require('./waveguard-approval-engine');
 const { convertToOz, normalizeQuantityToOz } = require('./product-costing');
 const {
+  getPlannedProductsByMonth,
   getProtocolWindowContext,
   summarizeProtocolContext,
 } = require('./lawn-protocol-operating-layer');
@@ -774,9 +775,18 @@ async function loadV13RowsForMonth(knex, trackKey, monthName, { includeBermudaRe
     ...(spotMonth ? { roundStep: roundsCatchUp.roundStepFields({ month: MONTH_ABBR.indexOf(monthName) + 1, spotMonth }, catchUp) } : {}),
   }));
   if (summary?.version !== LAWN_V13_VERSION) {
-    throw Object.assign(new Error(`GATE_LAWN_V13 is on but the staged ${LAWN_V13_VERSION} protocol is missing for ${trackKey}`), { code: 'lawn_v13_protocol_missing' });
+    throw missingV13Protocol(trackKey);
   }
   return v13ProtocolRows(summary);
+}
+
+const missingV13Protocol = (trackKey) => Object.assign(new Error(`GATE_LAWN_V13 is on but the staged ${LAWN_V13_VERSION} protocol is missing for ${trackKey}`), { code: 'lawn_v13_protocol_missing' });
+
+// The same rows for every month of the program at once, by month name: for pricing the whole year (planned-costs.js). Two reads, not a dozen a month.
+async function loadV13RowsByMonth(knex, trackKey) {
+  const byMonth = await getPlannedProductsByMonth(knex, trackKey);
+  if (!byMonth) throw missingV13Protocol(trackKey);
+  return new Map([...byMonth].map(([month, products]) => [MONTH_ABBR[month - 1], v13ProtocolRows(summarizeProtocolContext({ protocol: { version: LAWN_V13_VERSION }, products }))]));
 }
 
 // How a matched staged v13 protocol row sets the planned rate: its own stated
@@ -1711,6 +1721,12 @@ function lawnVisitsFromRecurrence(pattern, intervalDays) {
   return [[38, 46, 9], [28, 33, 12], [56, 65, 6]].find(([min, max]) => days >= min && days <= max)?.[2] ?? null;
 }
 
+async function catalogServiceOf(knex, { service_id: id, catalog_service_key: key, catalog_service_name: name }) {
+  if (!id) return null;
+  if (name !== undefined) return name && { service_key: key, name };
+  return savepointRead(knex, (k) => k('services').where({ id }).first('service_key', 'name')).catch(() => null);
+}
+
 // The applications a year (6, 9 or 12) of the lawn plan this visit belongs to, or
 // null when no source states one. Ranked by authority: the catalog service the
 // visit is booked under (its key and name are the plan's own identity; the
@@ -1718,16 +1734,15 @@ function lawnVisitsFromRecurrence(pattern, intervalDays) {
 // actually dates the visits, and what a generic "Lawn Care" booking carries), then
 // the visit's own service name. All text goes through the one resolver the plan
 // sync uses; its catch-all ("Lawn Care Program", quarterly) is not a stated plan.
-// `service` needs service_id, recurring_pattern, recurring_interval_days, service_type.
+// `service` needs service_id, recurring_pattern, recurring_interval_days, service_type. A caller with many visits joins `services` and
+// passes `catalog_service_key` and `catalog_service_name`, so that the catalog is not read for each one.
 async function lawnVisitsPerYear(knex, service) {
   const { resolveLawnCareRecurringPlan } = require('./self-booking-plan-sync');
   const stated = (text) => {
     const plan = text ? resolveLawnCareRecurringPlan(text) : null;
     return plan && plan.planKey !== 'lawn_care' && Number(plan.visitsPerYear) > 0 ? Number(plan.visitsPerYear) : null;
   };
-  const catalog = service.service_id
-    ? await savepointRead(knex, (k) => k('services').where({ id: service.service_id }).first('service_key', 'name')).catch(() => null)
-    : null;
+  const catalog = await catalogServiceOf(knex, service);
   return stated(catalog && `${catalog.service_key} ${catalog.name}`)
     ?? lawnVisitsFromRecurrence(service.recurring_pattern, service.recurring_interval_days)
     ?? stated(service.service_type);
@@ -3121,6 +3136,7 @@ module.exports = {
   v13ProtocolRows,
   v13RateOptions,
   loadV13RowsForMonth,
+  loadV13RowsByMonth,
   getProducts,
   lawnV13PlanBlock,
   v13GateNotes,

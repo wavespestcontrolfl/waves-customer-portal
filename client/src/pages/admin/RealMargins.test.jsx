@@ -9,6 +9,7 @@ const adminFetch = vi.fn();
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: (...args) => adminFetch(...args) }));
 vi.mock("../../components/ProductPhoto", () => ({ BesideProductPhoto: ({ children }) => <span>{children}</span>, ProductPhotoById: () => null }));
 
+import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 import RealMargins from "./RealMargins";
 import { monthProduct, plannedProduct, shortProduct } from "./margin-heads";
 
@@ -21,7 +22,7 @@ const plan = async (service, name) => {
   return screen.getByRole("button", { name });
 };
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); localStorage.clear(); _resetAdminReadCacheForTests(); });
 beforeEach(() => { adminFetch.mockReset(); adminFetch.mockImplementation(() => answer(fixture)); });
 
 it("has one row for every service, the largest shortfall first, then the jobs with no goal, then those with no visits", async () => {
@@ -274,6 +275,45 @@ it("reads three months, and twelve when asked", async () => {
   expect(adminFetch).toHaveBeenLastCalledWith("/admin/job-costs/margins?months=3");
   fireEvent.change(screen.getByLabelText("Time"), { target: { value: "12" } });
   await waitFor(() => expect(adminFetch).toHaveBeenLastCalledWith("/admin/job-costs/margins?months=12"));
+});
+
+it("keeps the old figures under their own period's name until the new ones are in", async () => {
+  show();
+  await screen.findByText("Pest keeps 58% and should keep 78%");
+  const twelve = Promise.withResolvers();
+  adminFetch.mockImplementation(() => twelve.promise);
+  fireEvent.change(screen.getByLabelText("Time"), { target: { value: "12" } });
+  await waitFor(() => expect(adminFetch).toHaveBeenLastCalledWith("/admin/job-costs/margins?months=12"));
+  expect(screen.getByLabelText("Time")).toHaveDisplayValue("3 months");
+  expect(screen.getByText("Pest keeps 58% and should keep 78%").closest("[aria-busy]")).toHaveAttribute("aria-busy", "true");
+  twelve.resolve(await answer({ ...fixture, leftOut: 7 }));
+  expect(await screen.findByText(/^7 finished visits without costs/)).toBeInTheDocument();
+  expect(screen.getByLabelText("Time")).toHaveDisplayValue("12 months");
+});
+
+it("opens with the last copy of its period, and holds the room of the page before there is one", async () => {
+  localStorage.setItem("waves_admin_token", "synthetic");
+  const first = show();
+  expect(first.container.querySelectorAll("[aria-hidden=true] > .h-\\[73px\\]").length).toBeGreaterThan(10);
+  await screen.findByText("Pest keeps 58% and should keep 78%");
+  first.unmount();
+  adminFetch.mockImplementation(() => new Promise(() => {}));
+  show();
+  expect(screen.getByText("Pest keeps 58% and should keep 78%")).toBeInTheDocument();
+  expect(screen.queryByText("Loading margins…")).not.toBeInTheDocument();
+});
+
+it("shows no figure of another period when the one asked for does not load", async () => {
+  show();
+  await screen.findByText("Pest keeps 58% and should keep 78%");
+  adminFetch.mockImplementation(() => answer({}, false));
+  fireEvent.change(screen.getByLabelText("Time"), { target: { value: "12" } });
+  expect(await screen.findByText("The margins did not load.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Time")).toHaveDisplayValue("12 months");
+  expect(screen.queryByText("Pest keeps 58% and should keep 78%")).not.toBeInTheDocument();
+  adminFetch.mockImplementation(() => answer(fixture));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Pest keeps 58% and should keep 78%")).toBeInTheDocument();
 });
 
 it("names the largest gap under plan and takes the office bills off one month", async () => {

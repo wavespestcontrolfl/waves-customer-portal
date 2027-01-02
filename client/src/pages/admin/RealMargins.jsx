@@ -2,13 +2,14 @@
 // Pricing > Margins: what each service should keep beside what it made (PlannedMargins.jsx), the office bills of a month, and what the
 // free visits cost. There "Yours" is the owner's own cost cards, "Buyer" is a hired technician. Read when it opens
 // (server/services/planned-margins.js, real-margins.js). Changes nothing.
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ActionFeedback, Button, Card, Select, cn } from "../../components/ui";
 import { BarRows, ChartSlides, Exhibit } from "../../components/dashboard/exhibits";
 import { BesideProductPhoto } from "../../components/ProductPhoto";
 import PricingRow from "../../components/admin/PricingRow";
 import { day, longMonth } from "../../components/dashboard/slide-parts";
+import useKeptRead from "../../hooks/useKeptRead";
 import { adminFetch } from "../../lib/adminFetch";
 import PlannedMargins, { UnderPlan } from "./PlannedMargins";
 import { afterOffice, money, plural, problem, shortProduct } from "./margin-heads";
@@ -189,26 +190,37 @@ function Margins({ value, old }) {
   );
 }
 
-export default function RealMargins({ lastPriceRequest }) {
-  const [months, setMonths] = useState(PERIODS[0][0]);
-  const [attempt, setAttempt] = useState(0);
-  const [{ value, error, read }, setAnswer] = useState({});
-  const asked = `${months}:${attempt}`;
-  useEffect(() => {
-    let current = true;
-    lastPriceRequest.current // a price can still be on its way
-      .then(() => adminFetch(`/admin/job-costs/margins?months=${months}`))
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(requestReason("", response.status)))))
-      .then((next) => current && setAnswer({ value: next, read: asked }))
-      .catch(() => current && setAnswer({ error: true, read: asked }));
-    return () => { current = false; };
-  }, [asked, months, lastPriceRequest]);
+const LOADING_ROWS = Array.from({ length: 18 }, (_, i) => ["w-1/3", "w-1/2", "w-2/5"][i % 3]); // about as many as there are services
+
+/** The size of what replaces it: the chart, then a row for each service. */
+function Loading() {
   return (
     <div className="space-y-5">
-      <div className="w-[132px]"><Select data-swipe-free className="waves-ice-select" aria-label="Time" value={months} onChange={(event) => setMonths(Number(event.target.value))}>{PERIODS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></div>
-      {error && read === asked && <div className="space-y-3"><ActionFeedback error>The margins did not load.</ActionFeedback><Button onClick={() => setAttempt(attempt + 1)}>Retry</Button></div>}
-      {!value && !error && <ActionFeedback className="min-h-20">Loading margins…</ActionFeedback>}
-      {value && <Margins value={value} old={read !== asked} />}
+      <Card className="min-h-[270px] max-w-[720px]"><ActionFeedback>Loading margins…</ActionFeedback></Card>
+      <Card aria-hidden="true" className="max-w-[720px] overflow-hidden pt-9">
+        {LOADING_ROWS.map((width, i) => <div key={i} className="h-[73px] px-4 py-3"><div className={cn("h-3 rounded-sm bg-zinc-200", width)} /><div className="mt-3 h-2 w-1/4 rounded-sm bg-zinc-100" /></div>)}
+      </Card>
+    </div>
+  );
+}
+
+const readMargins = (months) => adminFetch(`/admin/job-costs/margins?months=${months}`)
+  .then((response) => (response.ok ? response.json() : Promise.reject(Object.assign(new Error(requestReason("", response.status)), { status: response.status }))));
+
+export default function RealMargins({ lastPriceRequest }) {
+  const [months, setMonths] = useState(PERIODS[0][0]);
+  // The last copy of each period shows first. A price can still be on its way, so the read waits for it.
+  const read = useKeptRead(`pricing:margins:${months}`, () => lastPriceRequest.current.then(() => readMargins(months)), { anyWidth: true });
+  // A period with no copy yet: the figures on screen stay, under their own period's name, until its own are in.
+  const shown = useRef(null);
+  if (read.value) shown.current = { months, value: read.value };
+  const on = read.error && !read.value ? null : shown.current;
+  return (
+    <div className="space-y-5">
+      <div className="w-[132px]"><Select data-swipe-free className="waves-ice-select" aria-label="Time" value={on ? on.months : months} onChange={(event) => setMonths(Number(event.target.value))}>{PERIODS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></div>
+      {read.error && <div className="space-y-3"><ActionFeedback error>The margins did not load.</ActionFeedback><Button onClick={read.reread}>Retry</Button></div>}
+      {!on && !read.error && <Loading />}
+      {on && <Margins value={on.value} old={!read.fresh} />}
     </div>
   );
 }

@@ -128,12 +128,7 @@ function v13UnservedRow(protocol) {
   return protocol?.version === LAWN_V13_VERSION && plannedLawnTrack(protocol.grass_track) !== protocol.grass_track;
 }
 
-async function getActiveLawnProtocol(knex = db, filters = {}) {
-  const { strict = false, planning = false } = filters;
-  const soft = (query, fallback) => {
-    const read = savepointRead(knex, () => query);
-    return strict ? read : read.catch(() => fallback);
-  };
+function activeProtocolQuery(knex, filters) {
   // GATE_LAWN_V13 on, for a PLANNING caller (planning: true: the plan engine, tank
   // sheet, pre-visit brief, live assessment, admin reference views): a visit with
   // no assignment resolves the staged v13 version and nothing else (an assigned
@@ -145,7 +140,7 @@ async function getActiveLawnProtocol(knex = db, filters = {}) {
   // planning, so a legacy completed record with no ledger row and no pin keeps the
   // pre-gate resolution and never reads as having followed v13. Off, the query is
   // exactly the old one.
-  const v13Planning = planning && featureGates.lawnV13Live?.() === true;
+  const v13Planning = filters.planning && featureGates.lawnV13Live?.() === true;
   const query = knex('lawn_protocols');
   if (v13Planning) {
     query.where({ status: 'staged', version: LAWN_V13_VERSION }).whereNot('grass_track', BAHIA_TRACK);
@@ -155,8 +150,15 @@ async function getActiveLawnProtocol(knex = db, filters = {}) {
   if (filters.protocolKey) query.where({ protocol_key: filters.protocolKey });
   if (filters.grassTrack) query.where({ grass_track: v13Planning ? plannedLawnTrack(filters.grassTrack) : filters.grassTrack });
   if (filters.region) query.where({ region: filters.region });
+  return query;
+}
 
-  const protocol = normalizeProtocol(await soft(query.first(), null));
+async function getActiveLawnProtocol(knex = db, filters = {}) {
+  const soft = (query, fallback) => {
+    const read = savepointRead(knex, () => query);
+    return filters.strict ? read : read.catch(() => fallback);
+  };
+  const protocol = normalizeProtocol(await soft(activeProtocolQuery(knex, filters).first(), null));
   if (!protocol) return null;
 
   // Savepoints sharing a transaction must finish before the next starts.
@@ -232,12 +234,12 @@ async function withV13CapMetadata(knex, protocol, products) {
   return clamped;
 }
 
-// The rows of one window, in sort order, with their catalog fields. Bermuda removal rows (migration 20261006190100) belong to the lawns
+// The rows of one window (or of each window in a list of ids), in sort order, with their catalog fields. Bermuda removal rows (migration 20261006190100) belong to the lawns
 // that asked for the step, never to the window as a whole: every reader leaves them out unless it names the account as a bermuda removal lawn.
 async function readWindowProducts(knex, window, { strict, includeBermudaRemoval }) {
   const productsQuery = activeProtocolProducts(knex('lawn_protocol_products as lpp'), 'lpp')
     .leftJoin('products_catalog as pc', 'lpp.product_id', 'pc.id')
-    .where('lpp.lawn_protocol_window_id', window.id)
+    .whereIn('lpp.lawn_protocol_window_id', Array.isArray(window) ? window : [window.id])
     .select(
       'lpp.*',
       'pc.name as catalog_product_name',
@@ -256,6 +258,17 @@ async function readWindowProducts(knex, window, { strict, includeBermudaRemoval 
   const productsRead = savepointRead(knex, () => productsQuery);
   const products = strict ? await productsRead : await productsRead.catch(() => []);
   return products.map(normalizeProduct);
+}
+
+/** The rows of every month of the program a grass plans from now, by month (1-12), in two reads; null when it has none. For pricing the whole
+ * program: they come without the yearly caps, which no price reads (withV13CapMetadata), and a failed read throws. */
+async function getPlannedProductsByMonth(knex, grassTrack) {
+  const live = activeProtocolQuery(knex, { grassTrack, region: 'swfl', planning: true }).limit(1).select('id');
+  const windows = await savepointRead(knex, (k) => k('lawn_protocol_windows').where('lawn_protocol_id', live).orderBy('sort_order', 'asc').orderBy('month', 'asc').select('id', 'month'));
+  if (!windows.length) return null;
+  const rows = Map.groupBy(await readWindowProducts(knex, windows.map(({ id }) => id), { strict: true, includeBermudaRemoval: false }), (row) => row.lawn_protocol_window_id);
+  // Of two windows for one month the first is read, as in windowForVisit.
+  return new Map(windows.toReversed().map(({ id, month }) => [Number(month), rows.get(id) || []]));
 }
 
 // The month whose window a visit reads when it is not pinned: the round's step month for a rounds visit, else the month of its date.
@@ -396,5 +409,6 @@ module.exports = {
   getLawnProtocolById,
   withRoundSpotRows,
   getProtocolWindowContext,
+  getPlannedProductsByMonth,
   summarizeProtocolContext,
 };

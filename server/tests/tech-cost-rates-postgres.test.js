@@ -216,6 +216,19 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       expect(asked).toBe(0);
     });
 
+    it('a book with the pay rates of a day answers a card without a wage as the database does, a later pay step left out', async () => {
+      const { loadCardBook, loadVisitRates } = require('../services/tech-cost-rates');
+      await addTechCard({ hourly_wage: null });
+      await trx('payroll_rate_steps').insert({ technician_id: techId, created_by: techId, hourly_rate: 30, previous_rate: 21, effective_on: '2026-11-02', applied_at: new Date('2026-11-02T12:00:00Z') });
+      await trx('technicians').where({ id: techId }).update({ pay_rate: 30 });
+      const rates = [];
+      for (const day of ['2026-10-26', '2026-11-09']) {
+        rates.push(await loadVisitRates(trx, techId, day, await loadCardBook(trx, { payOn: day })));
+        expect(rates.at(-1)).toEqual(await loadVisitRates(trx, techId, day));
+      }
+      expect(rates[1].laborPerWorkedHourCents).toBeGreaterThan(rates[0].laborPerWorkedHourCents);
+    });
+
     it('the card in effect (SQL): greatest effective date on or before the day; tie newest created_at, then id', async () => {
       const { cardInEffect } = require('../services/tech-cost-rates');
       const a = await addTechCard({ effective_date: '2026-03-01', created_at: '2026-03-01T10:00:00Z' });

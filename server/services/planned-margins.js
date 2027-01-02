@@ -207,40 +207,43 @@ async function plannedService(service, context) {
   return { ...row, ...(service.lawnFreq ? await plannedLawn(service, quote.price, context) : plannedJob(service, quote, context)) };
 }
 
-/** The products the program names itself, by name. */
+/** The products the program names itself, by name, and the short name staff gave any product, by id. */
 async function namedCatalog(db) {
   const products = [CARTRIDGE, FOAM, BORA_CARE, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY].map(([name]) => name)];
-  const rows = await db('products_catalog').where({ active: true }).whereIn('name', products).select('id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
-  return new Map(rows.map((row) => [row.name, row]));
+  const rows = await db('products_catalog').where((q) => q.where({ active: true }).whereIn('name', products)).orWhereNotNull('display_name').select('active', 'display_name', 'id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
+  return {
+    catalog: new Map(rows.filter(({ active, name }) => active && products.includes(name)).map((row) => [row.name, row])),
+    shortNames: new Map(rows.filter((row) => row.display_name != null).map((row) => [row.id, row.display_name])),
+  };
 }
 
-async function readPlanned(db, now) {
+async function readPlanned(db, now, { buyerRate, programs } = {}) {
+  const { catalog, shortNames } = await namedCatalog(db);
   const context = {
     db,
     year: Number(etDateString(now).slice(0, 4)),
-    rate: await resolveConfiguredLaborRate(db, { preferPricingConfig: true }),
-    usage: await readUsageRows(db),
-    lawnProgram: await pricedLawnProgram(db),
-    catalog: await namedCatalog(db),
+    rate: buyerRate ?? await resolveConfiguredLaborRate(db, { preferPricingConfig: true }),
+    usage: programs ? programs.usage : await readUsageRows(db),
+    lawnProgram: programs ? programs.lawnProgram : await pricedLawnProgram(db),
+    catalog,
   };
   const planned = [];
   for (const service of SERVICES) planned.push(await plannedService(service, context));
-  await useDisplayNames(db, planned);
+  useDisplayNames(planned, shortNames);
   return planned;
 }
 
 /** The short name staff gave a product, where it has one. */
-async function useDisplayNames(db, planned) {
+function useDisplayNames(planned, names) {
   const items = planned.flatMap((row) => [...(row.items || []), ...(row.months || []).flatMap((month) => month.items)]);
-  const rows = await db('products_catalog').whereIn('id', [...new Set(items.map(({ id }) => id))]).whereNotNull('display_name').select('id', 'display_name');
-  const names = new Map(rows.map((row) => [row.id, row.display_name]));
   for (const item of items) item.name = names.get(item.id) || item.name;
 }
 
-/** The goal of every service that has one. It never reads a visit. */
-async function plannedServices(db, { now = new Date() } = {}) {
+/** The goal of every service that has one. It never reads a visit. `known`: an answer of getRealMargins, whose rate, lawn program and lists of amounts it then uses. */
+async function plannedServices(db, { now = new Date(), known } = {}) {
   // A goal at yesterday's price is no goal: without the live prices the screen says that it did not load.
   if (pricingEngine.needsSync() && !(await pricingEngine.syncConstantsFromDB(db))) throw new Error('The live prices could not be read');
+  if (known) return readPlanned(db, now, known); // one read is left
   return db.transaction((trx) => readPlanned(trx, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 

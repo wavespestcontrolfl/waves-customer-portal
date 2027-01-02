@@ -184,12 +184,26 @@ const CARD_ORDER = [
 /**
  * Every cost card, newest first, for a reader that asks about many technicians or days (open time, Margins): the
  * lookups below then answer from these rows and do not ask again for each one. The two tables hold a few rows.
+ * `payOn` adds the pay rates of the pay week of one day, for the cards that hold no wage: such a book is for that day only.
  */
-async function loadCardBook(conn) {
-  return {
+async function loadCardBook(conn, { payOn = null } = {}) {
+  const book = {
     technician_cost_cards: await conn('technician_cost_cards').orderBy(CARD_ORDER),
     vehicle_cost_cards: await conn('vehicle_cost_cards').orderBy(CARD_ORDER),
   };
+  if (!payOn) return book;
+  const unpriced = book.technician_cost_cards.filter(readsPayRate).map((card) => card.technician_id);
+  return { ...book, pay: unpriced.length ? await payRatesOn(conn, await conn('technicians').whereIn('id', unpriced).select('id', 'pay_rate'), payOn) : new Map() };
+}
+
+// A W-2 card made before cards kept a wage.
+const readsPayRate = (card) => card.kind === 'w2' && !(Number(card.hourly_wage) > 0);
+
+// The rate of the visit's own pay week: a pay rate step applied later must not re-price this visit.
+async function payRateOf(conn, technicianId, onDate) {
+  const tech = await conn('technicians').where({ id: technicianId }).first('pay_rate');
+  const dated = tech && await payRatesOn(conn, [{ id: technicianId, pay_rate: tech.pay_rate }], dateString(onDate));
+  return dated ? dated.get(technicianId) : null;
 }
 
 // The card in effect on a date, or null (before the first card: none).
@@ -236,12 +250,7 @@ async function loadVisitRates(conn, technicianId, onDate, book = null) {
     const card = await cardInEffect(conn, 'technician_cost_cards', 'technician_id', technicianId, onDate, book);
     if (!card) return null;
     let payRate = null;
-    if (card.kind === 'w2' && !(Number(card.hourly_wage) > 0)) {
-      const tech = await conn('technicians').where({ id: technicianId }).first('pay_rate');
-      // The rate of the visit's own pay week: a pay rate step applied later must not re-price this visit.
-      const dated = tech && await payRatesOn(conn, [{ id: technicianId, pay_rate: tech.pay_rate }], dateString(onDate));
-      payRate = dated ? dated.get(technicianId) : null;
-    }
+    if (readsPayRate(card)) payRate = book?.pay ? book.pay.get(technicianId) ?? null : await payRateOf(conn, technicianId, onDate);
     const labor = computeTechnicianRate(card, payRate);
     if (!labor.ok) return null;
     // No vehicle on the card (or no vehicle card in effect): zero vehicle rates.

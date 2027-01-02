@@ -24,6 +24,7 @@ const { costLineFromUsage } = require('./product-costing');
 const { indexUsageRows, readUsageRows, usageOfRecords, usageOfVisit } = require('./tech-scorecard-siteone-use');
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
+const { mapInTurns } = require('../utils/yield-to-loop');
 const featureGates = require('../config/feature-gates');
 const { DEFAULT_DRIVE_MINUTES_PER_STOP } = require('./job-costing');
 
@@ -69,10 +70,11 @@ async function pricedLawnProgram(db) {
   if (!featureGates.lawnV13Live?.()) return null;
   const { visits } = lawnProtocols()[TRACK];
   const products = new Map((await engine.getProducts(db, { strict: true })).map((product) => [product.id, product]));
+  const rowsByMonth = await engine.loadV13RowsByMonth(db, TRACK);
   const steps = new Map();
   const asNeeded = new Set();
   for (const visit of visits) {
-    const rows = [...(await engine.loadV13RowsForMonth(db, TRACK, visit.month)).values()];
+    const rows = [...(rowsByMonth.get(visit.month)?.values() || [])];
     for (const row of rows) if (isAsNeededRow(row) && !row.gates?.retired) asNeeded.add(row.productId);
     const variants = [...Object.values(visit.cadenceVariants || {}), ...Object.values(visit.roundVariants || {})];
     for (const step of [visit, ...variants.map((variant) => ({ ...visit, ...variant }))]) steps.set(stepKey(step), { month: visit.month, ...priceStep(step, products, rows) });
@@ -80,26 +82,24 @@ async function pricedLawnProgram(db) {
   return { visits, steps, asNeeded };
 }
 
+const BOOKED_AS = ['ss.service_id', 'ss.service_type', 'sv.service_key as catalog_service_key', 'sv.name as catalog_service_name']; // what lawnVisitsPerYear reads
+
 // `month` is the step the visit was assigned, which stays with it when the visit moves to another month.
 const recordedOn = (db, recordIds) => db('lawn_protocol_service_completions as c').join('scheduled_services as ss', 'ss.id', 'c.scheduled_service_id')
-  .join('lawn_protocol_windows as step', 'step.id', 'c.lawn_protocol_window_id').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id')
+  .join('lawn_protocol_windows as step', 'step.id', 'c.lawn_protocol_window_id').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id').leftJoin('services as sv', 'sv.id', 'ss.service_id')
   .whereIn('c.service_record_id', recordIds).where({ 'c.protocol_version': LAWN_V13_VERSION, 'turf.active': true }).where('turf.lawn_sqft', '>', 0).whereNotNull('ss.recurring_pattern')
   .select(db.raw(`ARRAY(SELECT a.product_id::text FROM lawn_protocol_product_actuals a WHERE a.lawn_protocol_service_completion_id = c.id
     AND a.status IN ('applied', 'substituted_applied') AND a.role IS NOT NULL AND a.role !~ '_spot$|^insect_curative$|^insecticide_optional_addon$' AND a.product_id IS NOT NULL) AS on_the_day`),
-  'c.service_record_id', 'step.month', 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
+  'c.service_record_id', 'step.month', 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', ...BOOKED_AS, 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
 
-/** The plan of each lawn visit that has one, by service record: whole cents for its lawn, and which products it covers. */
-async function lawnPlans(db, recordIds) {
-  const program = recordIds.length ? await pricedLawnProgram(db) : null;
-  const plans = new Map();
-  if (!program) return plans;
-  const rows = await recordedOn(db, recordIds);
-  for (const row of rows) {
+/** The plan of each lawn visit that has one, by service record: whole cents for its lawn, and which products it covers. `program` is null without one. */
+async function lawnPlans(db, recordIds, program) {
+  if (!program || !recordIds.length) return new Map();
+  return new Map(await mapInTurns(await recordedOn(db, recordIds), async (row) => {
     const { visit: step } = await engine.visitForPlan(db, program.visits[row.month - 1], row, null, { trackKey: TRACK });
     const { per1000, ids, missing } = program.steps.get(stepKey(step));
-    plans.set(row.service_record_id, { sqft: row.lawn_sqft, cents: Math.round((per1000 * row.lawn_sqft) / 10), ids: new Set([...ids, ...row.on_the_day]), missing, asNeeded: program.asNeeded });
-  }
-  return plans;
+    return [row.service_record_id, { sqft: row.lawn_sqft, cents: Math.round((per1000 * row.lawn_sqft) / 10), ids: new Set([...ids, ...row.on_the_day]), missing, asNeeded: program.asNeeded }];
+  }));
 }
 
 /** Each lawn visit with a lawn size on file and a plan, at the step it was finished on, else the one of its round, else its month: whole cents of products for that lawn, or
@@ -109,17 +109,15 @@ async function lawnSteps(db, visitIds, plans = new Map(), priced = null) {
   if (!program) return [];
   const finished = db('lawn_protocol_service_completions as c').join('lawn_protocol_windows as step', 'step.id', 'c.lawn_protocol_window_id').whereIn('c.scheduled_service_id', visitIds)
     .where('c.protocol_version', LAWN_V13_VERSION).distinctOn('c.scheduled_service_id').orderBy(['c.scheduled_service_id', { column: 'c.created_at', order: 'desc' }]).select('c.scheduled_service_id', 'step.month');
-  const lawns = await db('scheduled_services as ss').leftJoin(finished.as('finished'), 'finished.scheduled_service_id', 'ss.id').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id').whereIn('ss.id', visitIds)
+  const lawns = await db('scheduled_services as ss').leftJoin(finished.as('finished'), 'finished.scheduled_service_id', 'ss.id').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id').leftJoin('services as sv', 'sv.id', 'ss.service_id').whereIn('ss.id', visitIds)
     .where('turf.active', true).where('turf.lawn_sqft', '>', 0).whereNotNull('ss.recurring_pattern')
-    .select('ss.id', 'finished.month as finished_step', db.raw('EXTRACT(MONTH FROM ss.scheduled_date)::int AS month'), 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
-  const visits = [];
-  for (const row of lawns) {
+    .select('ss.id', 'finished.month as finished_step', db.raw('EXTRACT(MONTH FROM ss.scheduled_date)::int AS month'), 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', ...BOOKED_AS, 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
+  return mapInTurns(lawns, async (row) => {
     const month = row.finished_step || engine.roundRouting(row, TRACK)?.month || row.month;
     const { visit: step } = await engine.visitForPlan(db, program.visits[month - 1], row, plans.get(row.id) || null, { trackKey: TRACK });
     const { per1000, missing } = program.steps.get(stepKey(step));
-    visits.push({ ...row, month, calendarMonth: row.month, cents: missing.length ? null : Math.round((per1000 * row.lawn_sqft) / 10) });
-  }
-  return visits;
+    return { ...row, month, calendarMonth: row.month, cents: missing.length ? null : Math.round((per1000 * row.lawn_sqft) / 10) };
+  });
 }
 
 /** What the products of visits still to come should cost, in whole cents by visit: a lawn by its step, a listed service by its list.
@@ -177,10 +175,10 @@ async function quotedProducts(db, quote) {
 const unpricedUsage = async (db) => (await readUsageRows(db)).filter((row) => !costLineFromUsage(row).source);
 
 /** The plan of each finished visit whose service has a list of amounts, by service record. */
-async function listedPlans(db, recordIds) {
+async function listedPlans(db, recordIds, usage) {
   const plans = new Map();
   if (!recordIds.length) return plans;
-  for (const { id, service_date: day, rows, areaSqFt } of await usageOfRecords(db, recordIds)) {
+  for (const { id, service_date: day, rows, areaSqFt } of await usageOfRecords(db, recordIds, { usage })) {
     if (!rows.length) continue;
     const since = etDateString(new Date(Math.max(...rows.map((row) => row.list_changed_at))));
     if (dateOnlyString(day) < since) continue;
