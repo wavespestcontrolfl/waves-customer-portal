@@ -3,7 +3,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
-const { answersItself, buildOpenReads, isPlainRead } = require('../../scripts/build-claude-open-reads');
+const { answersItself, isPlainRead, staleReads } = require('../../scripts/build-claude-open-reads');
 const listed = require('../services/intelligence-bar/claude-open-reads.json');
 const catalog = require('../services/intelligence-bar/admin-read-catalog.json');
 const rules = require('../utils/admin-read-rules');
@@ -27,8 +27,7 @@ beforeEach(() => {
 afterAll(() => { process.env = env; });
 
 test('every listed screen is still a plain read. If this fails: npm run claude:open-reads, and commit the result', () => {
-  const now = new Map(buildOpenReads().map(entry => [entry.endpoint, JSON.stringify(entry)]));
-  expect(listed.filter(entry => now.get(entry.endpoint) !== JSON.stringify(entry)).map(entry => entry.endpoint)).toEqual([]);
+  expect(staleReads()).toEqual([]);
 }, 120000);
 
 test.each([
