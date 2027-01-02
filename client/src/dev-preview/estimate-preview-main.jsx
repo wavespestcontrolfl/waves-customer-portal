@@ -10,6 +10,7 @@ import ReactDOM from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import EstimateViewPage from '../pages/EstimateViewPage';
 import WavesShell from '../components/brand/WavesShell';
+import { ProposalPrototypeScreen } from './ProposalPrototype';
 import { ESTIMATE_SCENARIOS } from './estimate-scenarios';
 import { documentRenderAffirmed, synthesizeDocumentProposal } from './estimate-document-proposal';
 import { addETDays, etDateString } from '../lib/timezone';
@@ -1300,13 +1301,17 @@ function ScenarioBar() {
   );
 }
 
+// ?proto=1 (web page) or ?proto=pdf (one-page PDF): the commercial proposal mock-up in place of the real page.
+const proto = new URLSearchParams(window.location.search).get('proto');
+const page = proto ? <ProposalPrototypeScreen data={PAYLOADS[scenario]()} pdf={proto === 'pdf'} /> : <EstimateViewPage />;
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <MemoryRouter initialEntries={['/estimate/preview-token']}>
       <Routes>
         {/* Same shell chrome as the real /estimate/:token route in App.jsx —
             previews must show the universal header/footer (owner 2026-07-09). */}
-        <Route path="/estimate/:token" element={<WavesShell><EstimateViewPage /></WavesShell>} />
+        <Route path="/estimate/:token" element={<WavesShell>{page}</WavesShell>} />
       </Routes>
     </MemoryRouter>
     <ScenarioBar />
