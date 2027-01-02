@@ -241,7 +241,6 @@ async function findOwnDiagnosableFailedPayment(conn, customerId) {
 }
 
 async function failedPaymentDiagnosisLines(conn, customer, { spfDkimPass = false, senderMatchesPayer = false, customerAskedWhy = false } = {}) {
-  if (!require('../../config/feature-gates').paymentDeclineDiagnosisLive()) return [];
   if (spfDkimPass !== true || senderMatchesPayer !== true) return [];
   try {
     const ownRow = await findOwnDiagnosableFailedPayment(conn, customer.id);
