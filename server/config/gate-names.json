@@ -247,7 +247,6 @@
   "GATE_DEAD_ANIMAL_REMOVAL": ["Dead rodent removal pricing", "New estimates can include a priced one-time dead rodent removal."],
   "GATE_DICTATION_CLEANUP": ["Dictation cleanup", "AI removes filler words and fixes punctuation in staff dictation, at a small cost."],
   "GATE_DICTATION_LIVE_WORDS": ["Live words while dictating", "Staff see a paid live preview of their words while speaking into a mic."],
-  "GATE_DICTATION_PILOT_CAPTURE": ["Save dictation clips for comparison", "The date through which admin dictation clips are saved to compare speech services."],
   "GATE_DISCOUNT_STACKING": ["Multiple discounts per service", "Lets several discounts stack on one service, with each percentage applied to what is left."],
   "GATE_DOC_CROSS_SELL": ["Cross-sell cards on receipts", "Paid receipts and finished visit trackers show add-a-service and referral cards."],
   "GATE_DOC_CROSS_SELL_EMAIL": ["Cross-sell line in customer emails", "Receipt and report emails to marketing subscribers add a line offering a service or referral."],

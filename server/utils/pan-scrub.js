@@ -789,4 +789,4 @@ function scrubPans(text) {
   return scrubPansDetailed(text).text;
 }
 
-module.exports = { CARD_CONTEXT_RE, CVV_KEYWORD, luhnValid, scrubPans, scrubPansDetailed, scrubSegments, createEditTracker, applyTrackedEdits, trackedEditList, scrubPansTracked };
+module.exports = { luhnValid, scrubPans, scrubPansDetailed, scrubSegments, createEditTracker, applyTrackedEdits, trackedEditList, scrubPansTracked };

@@ -1,9 +1,7 @@
 /**
- * Dictation pilot deletion: clips outlive the capture gate, so the purge must run with that gate and
- * GATE_CRON_JOBS both off. Mock baseline shared by the scheduler cron tests.
+ * Dictation pilot deletion: clips outlive the pilot, so the purge must run with GATE_CRON_JOBS off. Mock baseline shared by the scheduler cron tests.
  */
 process.env.GATE_CRON_JOBS = 'false';
-delete process.env.GATE_DICTATION_PILOT_CAPTURE;
 
 jest.mock('../utils/scheduled-cron', () => ({
   schedule: jest.fn(), scheduleTimeout: jest.fn(), scheduleInterval: jest.fn(),
@@ -49,7 +47,7 @@ function hourlyTick() {
 
 beforeEach(() => jest.clearAllMocks());
 
-test('every hour, with the pilot gate and cron jobs off, the pilot purge runs even when the job before it fails', async () => {
+test('every hour, with cron jobs off, the pilot purge runs even when the job before it fails', async () => {
   reconcileOpenConsultationOutcomes.mockRejectedValueOnce(new Error('reconcile down'));
   await hourlyTick();
   expect(runExclusive).toHaveBeenCalledWith('dictation-pilot-purge', expect.any(Function));

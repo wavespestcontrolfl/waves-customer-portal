@@ -1965,9 +1965,7 @@ async function hearClip(context, { audio, mimeType, filename, durationSeconds = 
   // Same guard as field dictation: far more characters than the clip's seconds can
   // hold is a fabricated transcript. Unknown duration fails open.
   if (isImplausibleTranscript(text, Number(durationSeconds) || 0)) return { ok: false, reason: 'transcription_unreliable' };
-  if (!text) return { ok: false, reason: 'nothing_heard' };
-  // The transcriber already masked any card number; the count is how a caller knows the audio still speaks one.
-  return { ok: true, text, ...(heard.panCount ? { panCount: heard.panCount } : {}) };
+  return text ? { ok: true, text } : { ok: false, reason: 'nothing_heard' };
 }
 
 /**

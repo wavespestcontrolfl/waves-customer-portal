@@ -146,11 +146,11 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
     else if (assist.undo && note !== assist.undo.afterNote) setAssist((p) => ({ ...p, undo: null }));
   }, [note, assist.undo]);
 
-  const onDictated = useCallback((text, meta) => {
+  const onDictated = useCallback((text) => {
     const said = String(text || '').trim();
     if (!said) return;
     const prevNote = typeof refs.current.note === 'string' ? refs.current.note : '';
-    refs.current.outcome?.onDictationInsert(prevNote, joinNoteText(prevNote, said), said.length, meta?.pilotClipId);
+    refs.current.outcome?.onDictationInsert(prevNote, joinNoteText(prevNote, said), said.length);
     onText(said);
   }, [onText]);
 
@@ -158,7 +158,7 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
     const text = String(data?.text || '').trim();
     if (!text) return setState((p) => ({ ...p, error: "Didn't catch anything. Tap the mic and try again.", retrying: false }));
     const nextUndo = buildNoteUndo(refs.current.note, refs.current.setNote, text, data?.rawText);
-    onDictated(text, data);
+    onDictated(text);
     setAssist((p) => ({
       undo: nextUndo || p.undo,
       money: data?.money ? mergeMoneyWarnings(p.money, data.money) : p.money,
