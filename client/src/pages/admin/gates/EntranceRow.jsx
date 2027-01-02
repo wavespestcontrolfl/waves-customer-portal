@@ -5,7 +5,7 @@ import { OpenRow } from '../../../components/protocols/SheetRows';
 import { ActionFeedback, Button } from '../../../components/ui';
 import useOneAtATime from '../../../hooks/useOneAtATime';
 import { adminFetch } from '../../../utils/admin-fetch';
-import { KINDS, NOT_CONFIRMED, reason, whyConfirm } from './gateWords';
+import { KINDS, NOT_CONFIRMED, reason, whyConfirm, workedOn } from './gateWords';
 
 // `shown` is the code this row shows: the server confirms that one, and no other that came since.
 const confirmEntrance = ({ id, code }) => adminFetch(`/admin/neighborhood-access/entries/${id}`, { method: 'PATCH', body: JSON.stringify({ action: 'confirm', shown: code }) });
@@ -17,7 +17,7 @@ const endOf = ({ code, instructions }, why) => code || (!why && instructions?.le
 export default function EntranceRow({ entry, hood, to, own = false, onChanged }) {
   const [state, setState] = useState({}); // { busy, failed }
   const once = useOneAtATime();
-  const { gateLabel, accessType, instructions, markedWrongAt } = entry;
+  const { gateLabel, accessType, instructions, markedWrongAt, lastWorkedAt } = entry;
   const why = whyConfirm(entry);
   const end = endOf(entry, why);
   const confirmIt = () => once(async () => {
@@ -37,6 +37,7 @@ export default function EntranceRow({ entry, hood, to, own = false, onChanged })
       note={<>
         {hood ? gateLabel : KINDS[accessType]}
         {instructions && instructions !== end && <span className="block whitespace-pre-line">{instructions}</span>}
+        {lastWorkedAt && <span className="block">{workedOn(lastWorkedAt)}</span>}
         {why && !(hood && why === NOT_CONFIRMED) && <span className={markedWrongAt ? 'block text-alert-fg' : 'block'}>{why}</span>}
       </>}
       action={why && !own && <Button aria-label={`Confirm ${hood ? `${hood.name}, ` : ''}${gateLabel}`} loading={Boolean(state.busy)} onClick={confirmIt}>Confirm</Button>}>

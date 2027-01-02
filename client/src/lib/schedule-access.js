@@ -43,6 +43,7 @@ export function accessLinesOf(service) {
       unconfirmed: !!tag && tag[1] !== 'neighborhood',
       entryId: alert.neighborhoodEntryId || null,
       entryCode: alert.neighborhoodEntryCode || null,
+      lastWorkedAt: alert.neighborhoodLastWorkedAt,
       reportedWrong: alert.reportedWrong === true,
       failedHere: alert.failedHere === true,
     });
