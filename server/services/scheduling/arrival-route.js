@@ -269,6 +269,9 @@ function readRouteBlocks(conn, { routeDays, date, technicianId, includeScheduleB
   return routeDays ? routeDays.blocks(date, { technicianId, includeScheduleBlocks })
     : loadDayBlocks(conn, { date, technicianId, includeScheduleBlocks, includeReminders: Boolean(technicianId), keepInvalid: true });
 }
+function readRouteRamp(conn, { routeDays, technicianId, rampExtraMinutes }) {
+  return routeDays && rampExtraMinutes === undefined ? routeDays.ramp(technicianId) : resolveTechRampMinutes(conn, technicianId, rampExtraMinutes);
+}
 
 async function loadArrivalRouteContext({
   conn = db, serviceId, prospective, date, technicianId, excludeServiceIds = [], excludeEstimateId,
@@ -363,9 +366,9 @@ async function loadArrivalRouteContext({
     && (row.window_start || row.time_window || ['completed', 'en_route', 'on_site'].includes(row.status))
     && !(excludeEstimateId && row.source_estimate_id === excludeEstimateId && row.reservation_expires_at
       && (!includeClaimedReservations || row.customer_id == null))), planningMinutes);
-  const resolvedRamp = await resolveTechRampMinutes(conn, techId, rampExtraMinutes === undefined && routeDays ? await routeDays.ramp(techId) : rampExtraMinutes);
+  const resolvedRamp = await readRouteRamp(conn, { routeDays, technicianId: techId, rampExtraMinutes });
   const activeStop = fromActiveStop && date === etDateString(now) ? await loadActiveStop(conn, dayRows, techId) : null;
-  return { target: movedTarget || target, rows: await require('./told-window').withToldRanges(conn, dayRows, now, routeDays && await routeDays.toldStarts(date)),
+  return { target: movedTarget || target, rows: await require('./told-window').withToldRanges(conn, dayRows, now, { routeDays, date }),
   date, now, grouped, activeTarget, activeStop, prospective: !!prospective,
   insertTarget: isInsertTarget(stored, changes, date, techId, forceInsert),
   // Where the visit is saved now (staffPlacement).

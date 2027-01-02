@@ -40,7 +40,7 @@ const { expectedMinutesForServices } = require('../services/scheduling/expected-
 const { loadPackingAnchors } = require('../services/scheduling/packing-geometry');
 const { capExpectedMinutesWithRamp } = require('../services/scheduling/tech-ramp');
 const { createRouteDays } = require('../services/scheduling/route-days');
-const { pickerRouteOffersOn } = require('../services/scheduling/picker-route-offers');
+const { listsDrivenHours } = require('../services/scheduling/picker-route-offers');
 
 // Series-creator owner-move guard (Codex #4716 r3 P1): shared by every
 // post-commit recurring-series creator in this file (the quarterly pest
@@ -2557,9 +2557,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
   const zoneSlug = selfServeNotice ? await resolveZoneRouteDaySlug({ lat, lng, conn: db }) : null;
   // The route check and the driven hours below judge the same technician-days: each day is read once for this list
   // (route-days.js), and for a page that asks for driven hours the reads start now, beside the search.
-  const routeDays = createRouteDays({
-    conn: db, dateFrom: rangeFrom, dateTo: rangeTo, start: Boolean(routeOffers) && pickerRouteOffersOn(),
-  });
+  const routeDays = createRouteDays({ conn: db, dateFrom: rangeFrom, dateTo: rangeTo, start: listsDrivenHours(routeOffers) });
   const result = await findAvailableSlots({
     lat,
     lng,

@@ -101,9 +101,9 @@ async function atToldStart(conn, rows, now) {
   return starts.size ? rows.map((row) => (starts.has(String(row?.id)) ? { ...row, window_start: `${starts.get(String(row.id))}:00` } : row)) : rows;
 }
 
-/** The rows as a route model must drive them: a stop moved later still closes when its told window does. `read`: toldStarts already read. */
-async function withToldRanges(conn, rows, now, read = null) {
-  const starts = read || await toldStarts(conn, rows, now);
+/** The rows as a route model must drive them: a stop moved later still closes when its told window does. `routeDays`: an offer list's shared reads. */
+async function withToldRanges(conn, rows, now, { routeDays = null, date = null } = {}) {
+  const starts = routeDays ? await routeDays.toldStarts(date) : await toldStarts(conn, rows, now);
   return starts.size ? rows.map((row) => {
     const told = starts.get(String(row.id));
     return told ? { ...row, arrivalRange: { startMin: minutesOf(row.window_start), endMin: minutesOf(told) + TOLD_WINDOW_MIN } } : row;
