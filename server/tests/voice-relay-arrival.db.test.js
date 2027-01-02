@@ -14,7 +14,8 @@ jest.mock('../services/bouncie', () => ({ ...jest.requireActual('../services/bou
 const bouncie = require('../services/bouncie');
 const { testPhone } = require('./helpers/test-phone');
 
-const maybeDescribe = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const maybeDescribe = SKIP ? describe.skip : describe;
 const GATES = ['GATE_VOICE_ARRIVAL_TIME', 'GATE_SMS_ARRIVAL_TIME', 'GATE_SMS_REAL_ANSWERS', 'GATE_STOPS_AWAY', 'VOICE_RELAY_CONTEXT_ENABLED'];
 
 maybeDescribe('the phone agent says when we will be there (live Postgres)', () => {
