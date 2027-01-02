@@ -313,6 +313,7 @@ describe('the pest lead: headline, rows with the why, dated steps', () => {
     { product_id: 'fc', product_name: 'Onslaught Fastcap', epa_reg_number: '1021-2574', product_category: 'insecticide' },
     { product_id: 'les', product_name: 'LESCO 90/10 Nonionic Surfactant', product_category: 'adjuvant' },
     { product_id: 'tau', product_name: 'Taurus SC', product_category: 'insecticide' },
+    { product_id: 'cyz', product_name: 'Cyzmic CS', epa_reg_number: '53883-389', product_category: 'insecticide' },
     { product_id: 'gel', product_name: 'Advion Ant Bait Gel', product_category: 'insecticide' },
     { product_id: 'x', product_name: 'Unreviewed Product', product_category: 'insecticide' },
   ];
@@ -334,6 +335,17 @@ describe('the pest lead: headline, rows with the why, dated steps', () => {
     }]);
     expect(report.expectationSteps.map((step) => step.when)).toEqual(['Next few days', 'By January 6', 'After January 6']);
     expect(report.expectationSteps[1].text).toMatch(/A slow spider/);
+  });
+
+  test('spiders and Cyzmic CS: its own approved why, and no why for another pest', () => {
+    expect(lead(['Spiders'], ['cyz']).items[0]).toMatchObject({
+      line: 'We treated for spiders with Cyzmic CS.',
+      why: {
+        title: 'Why Cyzmic CS',
+        text: 'Spiders are listed on its EPA label.\nIt’s held in tiny capsules that stay on the surfaces we treated. A spider that walks across picks them up, even if it was hidden while we were here.',
+      },
+    });
+    expect(JSON.stringify(lead(['Ants'], ['cyz']).items[0])).not.toMatch(/tiny capsules/);
   });
 
   test('the copy follows the pest named, whatever it is', () => {

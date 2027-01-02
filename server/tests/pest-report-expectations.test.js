@@ -67,6 +67,13 @@ describe('classifyProductExpectation — explicit product-name map (no heuristic
 // products_catalog.name — the same spelling client/src/lib/pest-default-mix.js's
 // house-mix matcher resolves against for the standard recurring-pest tank
 // mix (Taurus SC + Atticus Talak + LESCO 90/10 Nonionic Surfactant).
+test('Cyzmic CS prints the two approved lines: outside confirmed, and not (owner 2027-01-02)', () => {
+  const outside = buildWhatToExpect({ products: [{ name: 'Cyzmic CS', applicationArea: 'Foundation perimeter' }] });
+  expect(outside.lines).toEqual(['We applied a residual lambda-cyhalothrin barrier around the outside of your home. Lambda-cyhalothrin binds to the treated surfaces and eliminates insects on contact as they cross it. Finding a few affected insects near doors and windows over the next couple of weeks means the barrier is working.']);
+  const unknown = buildWhatToExpect({ products: [{ name: 'Cyzmic CS' }] });
+  expect(unknown.lines).toEqual(['We applied lambda-cyhalothrin, a residual insecticide that binds to treated surfaces and eliminates insects on contact. Finding a few affected insects over the next couple of weeks means it\'s working.']);
+});
+
 describe('every catalog product name this map claims to know classifies (codex P2 2026-09-29 round 2)', () => {
   const CATALOG_NAMES = [
     ['Taurus SC', 'non_repellent'],
@@ -74,6 +81,7 @@ describe('every catalog product name this map claims to know classifies (codex P
     ['Atticus Antapex WSG', 'non_repellent'],
     ['Atticus Talak', 'pyrethroid'],
     ['Demand CS', 'pyrethroid'],
+    ['Cyzmic CS', 'pyrethroid'],
     ['Onslaught Fastcap', 'pyrethroid'],
     ['Delta Dust', 'dust'],
     ['Advion Evolution Cockroach Gel Bait', 'roach_gel_bait'],
