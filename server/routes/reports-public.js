@@ -2,6 +2,7 @@ const express = require('express');
 const { withoutLateLines, notesNow } = require('../services/lawn-weed-mix');
 const router = express.Router();
 const crypto = require('crypto');
+const { asStopReport } = require('../services/service-report/stop-one-report');
 const rateLimit = require('express-rate-limit');
 const db = require('../models/db');
 const logger = require('../services/logger');
@@ -2864,8 +2865,7 @@ router.get('/:token/data', async (req, res, next) => {
       }
       // Glass is the report theme on live views only: pdf/static/sms_preview renders never mount the scene and stay byte-identical.
       if (mode === 'live') {
-        Object.assign(v1Data, { glassDefault: true }, await require('../services/stop-reports').sameStopPayload(service, v1Data, db));
-        v1Data = await require('../services/service-report/stop-one-report').asStopReport(v1Data, { load: loadServiceRecordForData, build: buildServiceReportV1ResponseData, held: serviceReportSuppressedOrHeld, seen: trackServiceReportView, track: shouldTrackView });
+        v1Data = await asStopReport({ ...v1Data, glassDefault: true, ...await require('../services/stop-reports').sameStopPayload(service, v1Data, db) }, { load: loadServiceRecordForData, build: buildServiceReportV1ResponseData, held: serviceReportSuppressedOrHeld, seen: trackServiceReportView, track: shouldTrackView });
       }
       // The writer-rules state this PDF payload was built in: the report page
       // shows it on its root, and the renderer prints only once it matches
