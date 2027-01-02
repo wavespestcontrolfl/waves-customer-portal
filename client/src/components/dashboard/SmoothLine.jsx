@@ -3,7 +3,7 @@
 // names any other. A point is { key, name, label, value, text, spoken, bad }: `label` is under the chart, `name` and
 // `spoken` are read aloud. Two more lines can be drawn: `bad` in red (what failed or was lost) and `soft` in pale blue
 // (what to compare with). A `value` or `soft` that is null is not known: the line leaves a gap there, never joined over. `unfinished` dashes the way to the last point, for a month still running. A card that shows the
-// tapped point itself passes `picked` and `onPick`. Colors and motion are the .waves-line rules in admin-waves.css.
+// tapped point itself passes `picked` and `onPick`. `zeroName` names the line at zero, such as a target, and dashes it: pass it when a value is how far from it. Colors and motion are the .waves-line rules in admin-waves.css.
 import { useId, useState } from "react";
 import { cn } from "../ui";
 
@@ -45,7 +45,7 @@ function parts(spots, unfinished) {
   return [[start, ...bends.slice(0, -1)].join(" C"), `M${from.x},${from.y} C${bends.at(-1)}`];
 }
 
-function Marks({ main, lines, soft, bad, shown, zero, under, unfinished }) {
+function Marks({ main, lines, soft, bad, shown, zero, under, unfinished, zeroName }) {
   const fade = useId();
   const alone = lines.filter((run) => run.length === 1).map(([spot]) => main.indexOf(spot));
   return (
@@ -55,12 +55,13 @@ function Marks({ main, lines, soft, bad, shown, zero, under, unfinished }) {
           <stop offset="0" stopColor="var(--waves-bar)" stopOpacity="0.28" />
           <stop offset="1" stopColor="var(--waves-bar)" stopOpacity="0" />
         </linearGradient>
-        {under && <path d={`M0,${zero} L100,${zero}`} className="waves-line-zero" />}
+        {under && <path d={`M0,${zero} L100,${zero}`} className={zeroName ? "waves-line-target" : "waves-line-zero"} />}
         {lines.map((run) => <path key={run[0].x} d={`${curve(run)} L${run.at(-1).x},${zero} L${run[0].x},${zero} Z`} fill={`url(#${fade})`} />)}
         {soft && soft.map((run) => <path key={run[0].x} d={curve(run)} className="waves-line-stroke waves-line-soft" />)}
         {lines.map((run) => parts(run, unfinished && run.includes(main.at(-1))).map((d, i) => <path key={d} d={d} className={cn("waves-line-stroke", i === 1 && "waves-line-open")} />))}
         {bad && <path d={curve(bad)} className="waves-line-stroke waves-line-bad" />}
       </svg>
+      {zeroName && <span className={cn("absolute left-0 text-14 leading-none text-ink-secondary", main[0].y < zero ? "pt-1" : "-translate-y-full pb-1")} style={{ top: `${zero}%` }}>{zeroName}</span>}
       {[...new Set([...shown, ...alone])].map((i) => <i key={i} className={main[i].y > zero ? "waves-line-below" : undefined} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }} />)}
     </div>
   );
@@ -75,7 +76,7 @@ function runs(spots, values) {
   return out.filter((run) => run.length > 0);
 }
 
-export default function SmoothLine({ points, unfinished = false, label, picked: held, onPick }) {
+export default function SmoothLine({ points, unfinished = false, label, picked: held, onPick, zeroName }) {
   const [own, setOwn] = useState(null); // the point itself: its place moves when the period changes
   const [tapped, setTapped] = onPick ? [held, onPick] : [own, setOwn];
   const at = points.findIndex((p) => p.key === tapped);
@@ -103,7 +104,7 @@ export default function SmoothLine({ points, unfinished = false, label, picked: 
   return (
     <div role={label && "group"} aria-label={label}>
       <div className="relative h-40">
-        <Marks main={main} lines={runs(main, values)} soft={soft && runs(spots(soft), soft)} bad={bad && spots(bad)} shown={shown} zero={yOf(0)} under={low < 0} unfinished={unfinished} />
+        <Marks main={main} lines={runs(main, values)} soft={soft && runs(spots(soft), soft)} bad={bad && spots(bad)} shown={shown} zero={yOf(0)} under={low < 0 || Boolean(zeroName)} zeroName={zeroName} unfinished={unfinished} />
         {shown.map((i) => (
           <span key={points[i].key} aria-hidden="true" className={cn("absolute -translate-x-1/2 whitespace-nowrap text-14 font-semibold leading-none u-nums", values[i] < 0 && "text-alert-fg", under(i) ? "mt-2.5" : "-mt-2.5 -translate-y-full")} style={{ left: `${main[i].x}%`, top: `${main[i].y}%` }}>
             {points[i].text}

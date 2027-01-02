@@ -6,6 +6,8 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/real-margins', () => ({ PERIODS: [3, 12], getRealMargins: (...args) => mockGetRealMargins(...args) }));
 jest.mock('../services/planned-margins', () => ({ plannedServices: async (...args) => mockPlanned(...args), besideMade: async (_db, ...args) => args }));
+const mockTrend = jest.fn(async () => ({ lines: [] }));
+jest.mock('../services/margin-trend', () => ({ getMarginTrend: () => mockTrend() }));
 jest.mock('../services/margin-rows', () => ({ offeredServices: async () => ({ names: ['Flea Control Service'] }) }));
 jest.mock('../middleware/admin-auth', () => ({
   ...jest.requireActual('../middleware/admin-auth'),
@@ -20,6 +22,7 @@ const get = async (query = '') => {
   const response = await fetch(`http://127.0.0.1:${server.address().port}/job-costs/margins${query}`);
   return { status: response.status, body: await response.json() };
 };
+const trend = async () => (await fetch(`http://127.0.0.1:${server.address().port}/job-costs/margins/trend`)).status;
 
 beforeAll((done) => { server = app.listen(0, '127.0.0.1', done); });
 afterAll((done) => { server.close(done); });
@@ -41,5 +44,11 @@ it.each(['?months=6', '?months=abc', '?months=', '?months=3&months=12'])('refuse
 it('refuses a technician', async () => {
   mockRole = 'technician';
   expect((await get()).status).toBe(403);
+  expect(await trend()).toBe(403);
+  expect(mockTrend).not.toHaveBeenCalled();
   expect(mockGetRealMargins).not.toHaveBeenCalled();
+});
+
+it('sends the chart to an admin', async () => {
+  expect(await trend()).toBe(200);
 });
