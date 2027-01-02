@@ -5,6 +5,7 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/pest-forecast/history', () => ({
   ...jest.requireActual('../services/pest-forecast/history'), historyEnabled: jest.fn(() => false), readPreviousForecast: jest.fn(async () => null),
+  readSnapshot: jest.fn(async () => null),
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/mrms-qpe', () => ({ fetchMrmsDailyRain: jest.fn() }));
@@ -85,27 +86,74 @@ describe('the pest forecast', () => {
     const { ask } = setup({ nwsMs: 1000 });
     const history = require('../services/pest-forecast/history');
     history.historyEnabled.mockReturnValue(true);
-    history.readPreviousForecast.mockImplementation(() => after(700, null));
+    history.readPreviousForecast.mockImplementation(() => after(2600, null));
     const first = await ask();
     expect(first).toMatchObject({ ms: 2500, value: { freshUntil: 0, forecast: { weather: { temp_high_f: 94, recent_rain_in: 1.25 } } } });
   });
 
-  test('a newer reading that is in counts before the one from this morning, and last week stays compared', async () => {
+  test('today\'s forecast past its time is shown at once, last week still compared, and the newer one next', async () => {
     const { waits, ask } = setup({});
     const history = require('../services/pest-forecast/history');
     history.historyEnabled.mockReturnValue(true);
-    history.readPreviousForecast.mockImplementation(async (forecast) => ({
-      ...forecast, as_of_date: history.weekBefore(forecast.as_of_date), generated_at: '2026-07-08T14:00:00Z',
-    }));
-    await ask();
+    const { computeForecast } = require('../services/pest-forecast/forecast');
+    const place = require('../services/pest-forecast/locations').BY_SLUG.get('bradenton-fl');
+    const lastWeek = computeForecast(place, { hasWeather: true, tempHighF: 94, precipChance: 60, recentRainIn: 1.25, source: 'nws+mrms' }, new Date('2026-07-08T14:00:00Z'));
+    history.readPreviousForecast.mockImplementation(async () => lastWeek);
+    const morning = await ask();
     waits.rain = 2.5;
     waits.nwsMs = 3000;
     jest.setSystemTime(START.getTime() + 200 * MIN);
     const { value, ms } = await ask();
-    expect(ms).toBe(2500);
-    expect(value.forecast.weather).toMatchObject({ temp_high_f: 94, recent_rain_in: 2.5 });
+    expect(ms).toBe(0);
+    expect(value).toEqual({ forecast: morning.value.forecast, freshUntil: 0 });
+    await jest.advanceTimersByTimeAsync(7000);
+    const next = await ask();
+    expect(next.value.forecast.weather.recent_rain_in).toBe(2.5);
+    expect(next.value.freshUntil).toBeGreaterThan(Date.now());
     expect(value.forecast.pests[0].week_over_week).toMatchObject({ previous_date: '2026-07-08', current_date: '2026-07-15' });
   });
+
+  test('after a release, the forecast the daily history saved today is shown at once, and the live one next', async () => {
+    const { ask } = setup({ nwsMs: 1000 });
+    const history = require('../services/pest-forecast/history');
+    history.historyEnabled.mockReturnValue(true);
+    const { computeForecast } = require('../services/pest-forecast/forecast');
+    const place = require('../services/pest-forecast/locations').BY_SLUG.get('bradenton-fl');
+    const at = (iso) => computeForecast(place, { hasWeather: true, tempHighF: 88, precipChance: 60, recentRainIn: 0.5, source: 'nws+mrms' }, new Date(iso));
+    const rows = { '2026-07-15': at('2026-07-15T12:15:00Z'), '2026-07-08': at('2026-07-08T12:15:00Z') };
+    history.readSnapshot.mockImplementation((_forecast, day) => after(10, rows[day] || null));
+    history.readPreviousForecast.mockImplementation((forecast) => after(10, rows[history.weekBefore(forecast.as_of_date)] || null));
+    const first = await ask();
+    expect(first.ms).toBeLessThanOrEqual(100);
+    expect(first.value.freshUntil).toBe(0);
+    expect(first.value.forecast.weather.temp_high_f).toBe(88);
+    expect(first.value.forecast.pests[0].week_over_week).toMatchObject({ previous_date: '2026-07-08', current_date: '2026-07-15' });
+    await jest.advanceTimersByTimeAsync(5000);
+    expect((await ask()).value.forecast.weather.temp_high_f).toBe(94);
+  });
+
+  test('many visitors at once cost one read of each saved forecast, shared with the live one', async () => {
+    const { ask } = setup({});
+    const history = require('../services/pest-forecast/history');
+    history.historyEnabled.mockReturnValue(true);
+    history.readSnapshot.mockImplementation(() => after(10, null));
+    history.readPreviousForecast.mockImplementation(() => after(10, null));
+    await Promise.all([ask(), ask(), ask()]);
+    expect(history.readSnapshot).toHaveBeenCalledTimes(1);
+    expect(history.readPreviousForecast).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([['no saved forecast', async () => null], ['a history that cannot be read', async () => { throw new Error('down'); }]])(
+    'after a release with %s: the live forecast, as before', async (_name, read) => {
+      const { ask } = setup({});
+      const history = require('../services/pest-forecast/history');
+      history.historyEnabled.mockReturnValue(true);
+      history.readSnapshot.mockImplementation(read);
+      const { value } = await ask();
+      expect(value.forecast.weather.temp_high_f).toBe(94);
+      expect(value.freshUntil).toBe(START.getTime() + 180 * MIN);
+    },
+  );
 
   test('a saved forecast from today is shown before one with missing weather; one from yesterday is not', async () => {
     const { waits, ask } = setup({});
@@ -113,7 +161,7 @@ describe('the pest forecast', () => {
     Object.assign(waits, { nwsMs: 3000, rainMs: 3000 });
     jest.setSystemTime(START.getTime() + 200 * MIN);
     const today = await ask();
-    expect(today).toMatchObject({ ms: 2500, value: { freshUntil: 0, forecast: { weather: { recent_rain_in: 1.25 } } } });
+    expect(today).toMatchObject({ ms: 0, value: { freshUntil: 0, forecast: { weather: { recent_rain_in: 1.25 } } } });
     await jest.advanceTimersByTimeAsync(20000);
     jest.setSystemTime(START.getTime() + 24 * 60 * MIN);
     const tomorrow = await ask();
@@ -191,25 +239,25 @@ describe('the social feed', () => {
   }
   afterEach(() => { delete process.env.YOUTUBE_CHANNEL_ID; });
 
-  test('an old copy is shown at once for an hour while the next is read, then only after 2.5 seconds', async () => {
+  test('an old copy is shown at once for a day while the next is read, then only after 2.5 seconds', async () => {
     const { waits, ask } = setup();
     const first = await ask();
     expect(first.value.posts).toHaveLength(1);
     waits.ms = 4000;
-    jest.setSystemTime(START.getTime() + 30 * MIN);
+    jest.setSystemTime(START.getTime() + 20 * 60 * MIN);
     const stale = await ask();
     expect(stale.ms).toBe(0);
     expect(stale.value).toBe(first.value);
     await jest.advanceTimersByTimeAsync(5000);
     const second = await ask();
     expect(second.value).not.toBe(first.value);
-    jest.setSystemTime(Date.now() + 3 * 60 * MIN);
+    jest.setSystemTime(Date.now() + 25 * 60 * MIN);
     const old = await ask();
     expect(old.ms).toBe(2500);
     expect(old.value).toBe(second.value);
     await jest.advanceTimersByTimeAsync(5000);
     waits.ms = 1000;
-    jest.setSystemTime(Date.now() + 3 * 60 * MIN);
+    jest.setSystemTime(Date.now() + 25 * 60 * MIN);
     const quick = await ask();
     expect(quick.ms).toBe(1000);
     expect(quick.value.generatedAt > second.value.generatedAt).toBe(true);

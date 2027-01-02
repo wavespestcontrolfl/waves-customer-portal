@@ -37,7 +37,7 @@ const INSTAGRAM_ACCOUNT_ID = process.env.INSTAGRAM_ACCOUNT_ID;
 
 const TTL_MS = 15 * 60 * 1000; // 15 minutes
 // A copy up to this long past its time is shown at once while the next one is read; an older one only after 2.5 seconds.
-const SHOW_WHILE_READING_MS = 60 * 60 * 1000;
+const SHOW_WHILE_READING_MS = 24 * 60 * 60 * 1000;
 const CAPTION_MAX = 300;
 const IG_LIMIT = 8;
 const FB_LIMIT = 8;

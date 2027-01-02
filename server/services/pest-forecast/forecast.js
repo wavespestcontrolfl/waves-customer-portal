@@ -15,7 +15,7 @@ const { scorePests, MODEL_VERSION } = require('./pests');
 const { resolveLocation } = require('./locations');
 const { getWeatherSignals, signalsSoFar, flags } = require('./weather');
 const { answerWithin } = require('../../utils/answer-within');
-const { historyEnabled, compareForecasts, readPreviousForecast } = require('./history');
+const { historyEnabled, compareForecasts, readPreviousForecast, readSnapshot } = require('./history');
 const logger = require('../logger');
 
 const SITE = 'https://www.wavespestcontrol.com';
@@ -28,6 +28,7 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
 
 const _cache = new Map(); // slug -> { forecast, freshUntil }
 const _inFlight = new Map(); // cacheKey -> Promise<{ forecast, freshUntil }>
+const _historyReads = new Map(); // kind:slug -> { day, reading }
 
 // Portal runs on Eastern Time end-to-end; derive the calendar month/day there
 // so the seasonal curve and the "as of" label don't shift around UTC midnight.
@@ -152,7 +153,7 @@ async function getForecastWithFreshness({ location, zip } = {}, { now } = {}) {
     let previous = null;
     if (withHistory) {
       try {
-        previous = await readPreviousForecast(forecast);
+        previous = await lastWeek(forecast);
         forecast = compareForecasts(forecast, previous);
       } catch (err) {
         // Missing migration / DB outage must not take the weather outlook down
@@ -171,14 +172,50 @@ async function getForecastWithFreshness({ location, zip } = {}, { now } = {}) {
   return promise;
 }
 
+// One read for everyone who asks while it runs, and for the rest of the day when `keep`. A failed read is tried again.
+function readOnce(kind, { location, as_of_date: day }, read, { keep = false } = {}) {
+  const key = `${kind}:${location.slug}`;
+  const held = _historyReads.get(key);
+  if (held?.day === day) return held.reading;
+  const entry = { day, reading: read() };
+  const forget = () => { if (_historyReads.get(key) === entry) _historyReads.delete(key); };
+  _historyReads.set(key, entry);
+  entry.reading.then(keep ? () => {} : forget, forget);
+  return entry.reading;
+}
+// Last week's forecast does not change today, so the saved and the live forecast are compared with the same one read.
+const lastWeek = (forecast) => readOnce('lastWeek', forecast, () => readPreviousForecast(forecast), { keep: true });
+const savedSnapshot = (today) => readOnce('saved', today, () => readSnapshot(today, today.as_of_date));
+
+/** Today's forecast as it was last read, or after a release as the daily history saved it. Null when there is none. */
+async function savedToday(loc, cached, now) {
+  const today = { as_of_date: etParts(now).dateStr, location: { slug: loc.slug }, model_version: MODEL_VERSION };
+  if (cached?.forecast.as_of_date === today.as_of_date && cached.forecast.weather.available) return cached.forecast;
+  if (!historyEnabled()) return null;
+  try {
+    const [saved, previous] = await Promise.all([
+      savedSnapshot(today), lastWeek(today).catch(() => null),
+    ]);
+    return saved && compareForecasts(saved, previous);
+  } catch (err) {
+    logger.warn(`[pest-forecast] saved forecast unavailable: ${err.message}`);
+    return null;
+  }
+}
+
 /**
- * getForecastWithFreshness for a page that is waiting: after 2.5 seconds it answers from what is known by then. That is
+ * getForecastWithFreshness for a page that is waiting: today's saved forecast is shown at once while the next is read.
+ * With none saved, after 2.5 seconds it answers from what is known by then. That is
  * today's latest reading of each part of the weather, and last week's forecast when one was read for an earlier answer.
- * It is already past its freshness (0), so nothing keeps it, and the full forecast still fills the cache for the next ask.
+ * Both are already past their freshness (0), so nothing keeps them, and the full forecast still fills the cache for the next ask.
  */
 async function getForecastForPage({ location, zip } = {}) {
   const loc = resolveLocation({ location, zip });
-  return answerWithin(getForecastWithFreshness({ location, zip }), () => {
+  const cached = _cache.get(`${loc.slug}:${historyEnabled()}`);
+  const reading = getForecastWithFreshness({ location, zip });
+  if (cached && Date.now() < cached.freshUntil) return reading;
+  const saved = savedToday(loc, cached, new Date()).then((forecast) => (forecast ? { forecast, freshUntil: 0 } : reading));
+  return answerWithin(Promise.race([saved, reading]), () => {
     const now = new Date();
     const previous = _cache.get(`${loc.slug}:${historyEnabled()}`)?.previous;
     return { forecast: compareForecasts(computeForecast(loc, signalsSoFar(loc, now), now), previous), freshUntil: 0 };
@@ -228,6 +265,7 @@ async function getForecastFast({ location, zip } = {}, { timeoutMs = 350, now } 
 function _clearCache() {
   _cache.clear();
   _inFlight.clear();
+  _historyReads.clear();
 } // test hook
 
 module.exports = { getForecast, getForecastWithFreshness, getForecastForPage, getForecastFast, computeForecast, _clearCache, LANDING, BRAND };
