@@ -410,8 +410,8 @@ function tallyStillDeciding(card, signalAt, row, outcome) {
   if (disposition === 'expired_viewed') card.expiredViewedAfter += 1;
 }
 
-// Estimates resolved from `fromMs` up to `beforeMs`, dated by resolutionDateMs. `narrow` adds a caller's own exclusions.
-async function resolvedRows(fromMs, { beforeMs = Infinity, narrow = () => {} } = {}) {
+// Estimates resolved from `fromMs` up to `beforeMs`, dated by resolutionDateMs. `narrow` adds a caller's own exclusions, `columns` its own fields.
+async function resolvedRows(fromMs, { beforeMs = Infinity, narrow = () => {}, columns = SLICE_COLUMNS } = {}) {
   const cutoff = new Date(fromMs);
   // Window prefilter is a deliberate SUPERSET built from every column the
   // resolution-date chain can pick (the admin decline patch stamps
@@ -431,7 +431,7 @@ async function resolvedRows(fromMs, { beforeMs = Infinity, narrow = () => {} } =
       .orWhere('updated_at', '>=', cutoff)
       .orWhere('created_at', '>=', cutoff));
   narrow(query);
-  const rows = await query.select(...SLICE_COLUMNS);
+  const rows = await query.select(...columns);
   return rows.filter((row) => {
     const at = resolutionDateMs(row);
     return at != null && at >= fromMs && at < beforeMs;
@@ -677,6 +677,7 @@ module.exports = {
   isBookedOtherWayRow,
   excludedFromRatesRow,
   outcomeOf,
+  SLICE_COLUMNS,
   resolvedRows,
   // Canonical sent anchor (first durable delivery evidence) and resolution
   // date — shared with the dashboard's service-line card so no second copy of

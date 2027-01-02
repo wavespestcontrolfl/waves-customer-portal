@@ -21,6 +21,26 @@ function charged(result) {
   return { ...result, lineItems: keep(result.lineItems), oneTime: oneTime && { ...oneTime, items: keep(oneTime.items), specItems: keep(oneTime.specItems) } };
 }
 
+const PROFILE_SIZES = ['homeSqFt', 'lotSqFt', 'measuredTurfSf', 'lawnSqFt', 'estimatedTurfSf', 'bedArea', 'estimatedBedAreaSf'];
+const sizesOf = (profile) => PROFILE_SIZES.map((field) => `'${field}', ${profile}->'${field}'`).join(', ');
+
+/**
+ * The saved estimate without what nothing here and no size (dimensionsFrom) reads: the copy frozen when it was sent, the property
+ * look-up and the pricing a server reprice replaced. Those are most of it, and a year of them took longer to send and read than the
+ * rest of the screen together. An estimate with no saved result comes whole: an old one holds its lines beside the other fields.
+ * `#> '{}'` and OFFSET 0 unpack the saved value once, not once a field.
+ */
+const PRICED_DATA = `(SELECT CASE WHEN jsonb_typeof(doc->'result') = 'object' OR jsonb_typeof(doc->'engineResult') = 'object' THEN json_build_object(
+    'result', doc->'result',
+    'engineResult', CASE WHEN UPPER(estimates.pricing_authority) = 'SERVER' AND jsonb_typeof(doc->'result') = 'object' THEN NULL ELSE doc->'engineResult' END,
+    'pricingAuthorityAtLock', doc->'pricingAuthorityAtLock', 'proposal', json_build_object('enabled', doc#>'{proposal,enabled}'),
+    'manualQuoteLines', doc->'manualQuoteLines', 'commercialManualQuoteLines', doc->'commercialManualQuoteLines',
+    'inputs', doc->'inputs', 'engineInputs', doc->'engineInputs', 'engineInput', doc->'engineInput',
+    'engineRequest', json_build_object('options', json_build_object('areaAddOns', doc#>'{engineRequest,options,areaAddOns}'),
+      'profile', CASE WHEN jsonb_typeof(doc#>'{engineRequest,profile}') = 'object' THEN json_build_object(${sizesOf("doc#>'{engineRequest,profile}'")}) END),
+    'automation', json_build_object('draftEstimateAutomation', json_build_object('engineInput', doc#>'{automation,draftEstimateAutomation,engineInput}')))
+  ELSE doc::json END FROM (SELECT estimates.estimate_data #> '{}' AS doc OFFSET 0) AS saved) AS estimate_data`;
+
 /** What was sold on it, each once: plans by service, one-time jobs by name. */
 function soldOn(data, plan) {
   const words = (line) => `${line.label} ${line.serviceKey}`.replace(/_/g, ' ');
@@ -65,4 +85,4 @@ function oneServiceOf(row) {
   return !plan && only ? { count, key: only.key, name: only.name } : { count, key, name: SERVICE_LINE_LABELS[key], visits: only?.visits };
 }
 
-module.exports = { currentData, oneServiceOf };
+module.exports = { PRICED_DATA, currentData, oneServiceOf };

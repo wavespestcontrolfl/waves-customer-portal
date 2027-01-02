@@ -10,14 +10,15 @@
  * What was never opened is left out: a price nobody saw lost nothing. Margins are the Margins screen's own (real-margins.js).
  */
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
-const { resolvedRows, outcomeOf } = require('./estimate-winloss');
-const { currentData, oneServiceOf } = require('./estimate-one-service');
+const { SLICE_COLUMNS, resolvedRows, outcomeOf } = require('./estimate-winloss');
+const { PRICED_DATA, currentData, oneServiceOf } = require('./estimate-one-service');
 const { dimensionsFrom } = require('./estimate-pricing-audit');
 const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { basisOf, pricedVisits } = require('./real-margins');
 const { TARGET_PCT } = require('./customer-margins');
 const { KINDS, lineOf, plain } = require('./margin-rows');
 const { SERVICE_LINE_LABELS } = require('./estimate-service-lines');
+const { mapInTurns } = require('../utils/yield-to-loop');
 
 const DAYS = 365;
 const ENOUGH = 10; // estimates on each side of the middle price, and visits behind a margin
@@ -219,8 +220,7 @@ function sizeLookup(list) {
 }
 
 /** Finished visits with what the study adds: whether they belong to a plan, the estimate they came from, and the size. */
-async function sizedVisits(db, from, to, sizeOfVisit) {
-  const { visits } = await pricedVisits(db, from, to);
+async function sizedVisits(db, visits, sizeOfVisit) {
   // An included second visit has no price and no estimate of its own: it is a cost of the visit it follows.
   const booked = await db('scheduled_services as ss')
     .joinRaw('LEFT JOIN scheduled_services AS source ON ss.followup_included AND source.id = COALESCE(ss.followup_source_service_id, ss.parent_service_id)')
@@ -243,15 +243,21 @@ function visitsBehind(own, visits) {
   return visits.filter((visit) => sizes.has(visit.estimateId)).map((visit) => ({ ...visit, size: sizes.get(visit.estimateId) }));
 }
 
-const realCustomers = (query) => query.select('pricing_authority')
+const COLUMNS = ['pricing_authority', ...SLICE_COLUMNS.filter((column) => column !== 'estimate_data')];
+const realCustomers = (query) => query.whereNull('estimates.archived_at')
   .whereRaw(`NOT (LOWER(COALESCE(estimates.customer_name, '')) = ANY(?))`, [INTERNAL_TEST_CUSTOMERS])
   .modify(whereNotInternalTestCustomer, 'estimates.customer_id');
 
 async function getPriceStudy(db, { now = new Date() } = {}) {
   const [from, to] = [etDateString(addETDays(now, -DAYS)), etDateString(now)];
-  const rows = (await resolvedRows(parseETDateTime(`${from}T00:00`).getTime(), { beforeMs: now.getTime(), narrow: realCustomers })).map(studied).filter(Boolean);
+  const [decided, { visits: finished }, competitors] = await Promise.all([
+    resolvedRows(parseETDateTime(`${from}T00:00`).getTime(), { beforeMs: now.getTime(), narrow: realCustomers, columns: [...COLUMNS, db.raw(PRICED_DATA)] }),
+    pricedVisits(db, from, to, { buyerOnly: true, supplies: true }),
+    require('./competitor-prices').getCompetitorPrices(db, { from, now }),
+  ]);
+  const rows = (await mapInTurns(decided, studied)).filter(Boolean);
   const list = rows.filter((one) => !one.out);
-  const visits = await sizedVisits(db, from, to, sizeLookup(list));
+  const visits = await sizedVisits(db, finished, sizeLookup(list));
   const rowsOf = new Map();
   for (const one of list) rowsOf.set(rowKeyOf(one), [...(rowsOf.get(rowKeyOf(one)) || []), one]);
   // A job done once or twice has nothing to compare, so it is counted and not listed. A plan always has its row.
@@ -265,7 +271,7 @@ async function getPriceStudy(db, { now = new Date() } = {}) {
     services,
     rareJobs: rare.flat().length,
     bundles: count(rows, (one) => one.out === 'bundles'),
-    competitors: await require('./competitor-prices').getCompetitorPrices(db, { from, now }),
+    competitors,
   };
 }
 
