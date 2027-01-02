@@ -83,7 +83,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
   });
 
   test('a tree & shrub visit still to do has its card: the plan, the next visit and the amounts for the home, none of it saved', async () => {
-    const id = await visit('tree_shrub_program', { recurring_pattern: 'bimonthly', scheduled_date: '2026-06-10' });
+    const id = await visit('tree_shrub_program', { recurring_pattern: 'bimonthly', scheduled_date: '2026-06-10', created_at: '2026-05-01' }); // booked before bed weeds became their own service
     const { customer_id: customerId, service_id: serviceId } = await mockPg('scheduled_services').where({ id }).first();
     const [{ id: propertyId }] = await mockPg('customer_properties').insert({ customer_id: customerId, address_line1: '1 Fixture Way', city: 'Bradenton',
       zip: '34205', address_key: `fixture-${id}`, active: true, is_primary: true, bed_sqft: 2000 }).returning('id');
