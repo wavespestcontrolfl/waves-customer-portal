@@ -44,6 +44,16 @@ test('the difference of two proven figures in the answer is proven', () => {
   expect(counts('One says $38,719 and one $39,797, so the gap is $2,500.', lines).unproven).toBe(1);
 });
 
+test('two proven figures of one row divided are proven: a price for each pound, or what a bag covers', () => {
+  const lines = [result('price 50.25, pack 12 lb, bag 25 lb, rate 2.3 lb')];
+  expect(counts('| Bait | $50.25 for 12 lb | $4.19 |', lines).unproven).toBe(0);
+  expect(counts('| Granules, 25 lb | 2.3 lb | 10,900 sq ft |', lines).unproven).toBe(0);
+  expect(counts('| Bait | $25 for 25 lb | $1 |', lines).unproven).toBe(0);
+  expect(counts('| Bait | $50.25 for 12 lb | $4.75 |', lines).unproven).toBe(1);
+  expect(counts('The bait is $50.25. The pack is 12 lb. That is $4.19 a pound.', lines).unproven).toBe(1);
+  expect(counts('| Bait | $50.25 for 13 lb | $3.87 |', lines).unproven).toBe(2);
+});
+
 test('a guess counts until the chat has looked in this turn', () => {
   const guess = 'The tank is probably the small one.';
   const looked = [adam('What tank?'), call('Bash', { command: 'curl https://portal.wavespestcontrol.com/api/mcp-admin' })];

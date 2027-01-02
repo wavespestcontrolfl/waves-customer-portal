@@ -3,7 +3,8 @@
  * Checks an answer to Adam against what the chat looked up. `.claude/settings.json` runs it when a turn ends (owner 2027-01-01: "no guessing").
  *
  * - A figure (money, percent, or a number with a unit) is proven when a tool result or Adam's own words in this chat hold that number,
- *   or when it is the sum or the difference of two such figures in the same answer.
+ *   or when it is the sum or the difference of two such figures in the same answer, or one divided by the other in the same sentence
+ *   or table row: a price for each pound, or the square feet a bag covers at a rate for each 1,000.
  * - A guess ("probably", "I think") is allowed once the chat has asked the portal or the rulings in this turn: then it is honest doubt.
  *
  * It sends the counts, and up to three sentences, to the owner's own portal (`proof_count`), where the nightly job reads them
@@ -56,6 +57,13 @@ function withSums(figures, numbers) {
   return [...numbers, ...own.flatMap((a) => own.flatMap((b) => [a + b, Math.abs(a - b)]))];
 }
 
+/** What two proven figures of one sentence give when divided, also for each 1,000 sq ft, and rounded to three digits as he is told it. */
+function withRates(sentence, numbers) {
+  const own = (sentence.match(FIGURE) || []).filter((figure) => proven(figure, numbers)).flatMap(numbersIn).filter(Boolean);
+  const rates = own.flatMap((a, at) => own.filter((_, other) => other !== at).flatMap((b) => [a / b, (a / b) * 1000]));
+  return [...numbers, ...rates, ...rates.map((rate) => Number(rate.toPrecision(3)))];
+}
+
 const withoutCode = (text) => text.replace(/```[\s\S]*?```|`[^`\n]*`|\]\([^)]*\)/g, ' ');
 const sentencesOf = (text) => withoutCode(text).split(/(?<=[.!?])\s+|\n+/).map((part) => part.trim()).filter(Boolean);
 
@@ -65,7 +73,8 @@ function judge(message, lines) {
   const numbers = withSums(sentences.flatMap((sentence) => sentence.match(FIGURE) || []), given);
   const judged = sentences.map((sentence) => {
     const figures = sentence.match(FIGURE) || [];
-    return { sentence, figures: figures.length, unproven: figures.filter((figure) => !proven(figure, numbers)).length, guess: !looked && GUESS.test(sentence) };
+    const shown = withRates(sentence, numbers);
+    return { sentence, figures: figures.length, unproven: figures.filter((figure) => !proven(figure, shown)).length, guess: !looked && GUESS.test(sentence) };
   });
   const sum = (key) => judged.reduce((total, row) => total + Number(row[key]), 0);
   return {
