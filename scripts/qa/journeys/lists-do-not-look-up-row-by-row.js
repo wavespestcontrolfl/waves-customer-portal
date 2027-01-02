@@ -52,13 +52,21 @@ function madeUpRows(fixture, now = new Date()) {
   return rows;
 }
 
+// Each read is sent twice in a row and the second one counts. The server remembers some answers for a while (the bell's
+// alerts for 30 seconds), and working one out again takes many lookups at once. Sent once, a read could be counted
+// remembered before the rows were added and worked out again after, and look as if it had grown.
 async function lookupsOf(addresses, baseUrl, token) {
   const found = {};
   const waiting = [...addresses];
+  const ask = async (address) => {
+    const response = await fetch(baseUrl + address, { headers: { Authorization: `Bearer ${token}`, 'Cache-Control': 'no-cache' } }); // server/utils/route-cache.js
+    await response.arrayBuffer();
+    return response;
+  };
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let address = waiting.shift(); address; address = waiting.shift()) {
-      const response = await fetch(baseUrl + address, { headers: { Authorization: `Bearer ${token}`, 'Cache-Control': 'no-cache' } }); // server/utils/route-cache.js
-      await response.arrayBuffer();
+      await ask(address);
+      const response = await ask(address);
       const lookups = lookupsIn(response.headers.get('server-timing'));
       if (response.ok && Number.isFinite(lookups)) found[address] = lookups;
     }
@@ -87,10 +95,8 @@ function problemsOf(before, after) {
 
 module.exports = {
   name: 'lists-do-not-look-up-row-by-row', MORE_ROWS, ALLOWED_GROWTH,
-  madeUpRows, lookupsIn, grewWithRows, problemsOf,
+  madeUpRows, lookupsIn, lookupsOf, grewWithRows, problemsOf,
   async run({ db, fixture, baseUrl, adminToken, adminReads }) {
-    // The first round fills what the server remembers (columns, settings), so the second is the fair start.
-    await lookupsOf(adminReads, baseUrl, adminToken);
     const before = await lookupsOf(adminReads, baseUrl, adminToken);
     const added = Object.entries(madeUpRows(fixture));
     let after;

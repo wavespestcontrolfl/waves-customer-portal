@@ -118,6 +118,7 @@ it('never has more than 6 reads going, and stops asking when the phone goes away
     new Promise((resolve) => { setTimeout(resolve, 150); }),
   ]);
   expect(response).toBeUndefined();
+  for (let i = 0; i < 400 && !(held.length >= 6); i += 1) await new Promise((r) => { setTimeout(r, 25); });
   expect(held).toHaveLength(6);
   left.abort();
   await new Promise((resolve) => { setTimeout(resolve, 150); });
