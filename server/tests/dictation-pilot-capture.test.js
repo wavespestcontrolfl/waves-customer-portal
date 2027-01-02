@@ -41,12 +41,14 @@ jest.mock('../middleware/admin-auth', () => ({
 
 const express = require('express');
 const config = require('../config');
+const logger = require('../services/logger');
 const { transcribeVisitClip } = require('../services/fast-complete-voice-fill');
 const dispatch = require('../routes/admin-dispatch');
 
 const CLIP = '11111111-1111-4111-8111-111111111111';
 const savedEnv = { ...process.env };
 const savedBucket = config.s3.bucket;
+const logged = () => JSON.stringify([logger.info, logger.warn, logger.error].map((f) => f.mock.calls));
 const flush = () => new Promise((r) => setTimeout(r, 20));
 
 let server;
@@ -109,6 +111,8 @@ test('an admin clip is answered with its words and nothing is saved, on both rou
   transcribeVisitClip.mockResolvedValue({ ok: false, reason: 'nothing_heard' });
   expect(await dictateVisitNote()).toEqual({ text: '' });
   expect(mockSend).not.toHaveBeenCalled();
+  expect(logger.info).toHaveBeenCalled();
+  expect(logged()).not.toMatch(/lanai/i);
 });
 
 test('the wording endpoint is gone', async () => {
