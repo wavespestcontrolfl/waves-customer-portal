@@ -58,12 +58,15 @@ function formatETTime(dt) {
 
 // Returns the ET wall-clock parts for a given absolute Date.
 // Server runs UTC, so getHours/getDay/etc read UTC — use this instead.
+// The formatter is built once: building it took 30 times as long as using it, and the 13-week cash forecast asks
+// thousands of times in a row.
+const ET_PARTS_FORMAT = new Intl.DateTimeFormat('en-US', {
+  timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  weekday: 'short',
+});
 function etParts(date = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-    weekday: 'short',
-  }).formatToParts(date);
+  const parts = ET_PARTS_FORMAT.formatToParts(date);
   const get = (t) => parts.find(x => x.type === t)?.value;
   let hour = parseInt(get('hour'), 10);
   if (hour === 24) hour = 0; // Intl quirk: midnight reports as 24
