@@ -198,6 +198,15 @@ const achBouncePI = (over = {}) => ({
   ...over,
 });
 
+const { addETDays, etDateString, etParts } = require('../utils/datetime-et');
+
+// Armed on the ET date two days out, before that day's 10:07 AM sweep.
+function expectRetryRunsInTwoDays(nextRetryAt, before) {
+  const armed = new Date(nextRetryAt);
+  expect(etDateString(armed)).toBe(etDateString(addETDays(new Date(before), 2)));
+  expect(etParts(armed).hour).toBeLessThan(10);
+}
+
 const armUpdates = () => mockState.updates.filter(
   (u) => u.table === 'payments' && u.patch.next_retry_at !== undefined && u.patch.retry_count !== undefined,
 );
@@ -221,10 +230,7 @@ describe('async monthly-autopay bounce arming', () => {
     expect(arms).toHaveLength(1);
     expect(arms[0].patch.retry_count).toBe(0);
     // Mirror of billing-cron's first rung: RETRY_DELAYS_DAYS[0] = 2 days out.
-    const nextRetryMs = new Date(arms[0].patch.next_retry_at).getTime();
-    const twoDays = 2 * 24 * 60 * 60 * 1000;
-    expect(nextRetryMs - before).toBeGreaterThanOrEqual(twoDays - 60 * 1000);
-    expect(nextRetryMs - before).toBeLessThanOrEqual(twoDays + 60 * 1000);
+    expectRetryRunsInTwoDays(arms[0].patch.next_retry_at, before);
     // Idempotency guards must ride the arming update itself.
     expect(arms[0].wheres).toContainEqual({ whereNull: ['superseded_by_payment_id'] });
     expect(arms[0].wheres).toContainEqual({ whereNull: ['next_retry_at'] });
@@ -313,10 +319,7 @@ describe('async monthly-autopay bounce arming', () => {
     const arms = armUpdates();
     expect(arms).toHaveLength(1);
     // +2 days normal ACH retry (NOT capped immediately)
-    const nextRetryMs = new Date(arms[0].patch.next_retry_at).getTime();
-    const twoDays = 2 * 24 * 60 * 60 * 1000;
-    expect(nextRetryMs - before).toBeGreaterThanOrEqual(twoDays - 60 * 1000);
-    expect(nextRetryMs - before).toBeLessThanOrEqual(twoDays + 60 * 1000);
+    expectRetryRunsInTwoDays(arms[0].patch.next_retry_at, before);
   });
 
   test('2 prior ACH attempts = NACHA 2-retry cap reached: routes to immediate terminal finalization (ach_no_retry + ach_cap_exhausted), NOT a +2d bank retry', async () => {

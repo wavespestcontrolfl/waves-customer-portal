@@ -24,7 +24,10 @@
  */
 const { isPaused, customerOnAutopay } = require('./autopay-eligibility');
 const { resolveBillingLane } = require('./billing-lane');
-const { etDateString } = require('../utils/datetime-et');
+const { etDateString, etParts, startOfETMonth } = require('../utils/datetime-et');
+const { billingDayThisMonth } = require('./billing-helpers');
+const { billingMonthlyCatchupLive } = require('../config/feature-gates');
+const logger = require('./logger');
 const { assertNoCollectionHold, isCollectionHoldRefusal } = require('./collections/collection-hold');
 
 // Columns the cron selects for each cohort customer (plus ach_status, which
@@ -43,6 +46,37 @@ function applyDuesCohort(q) {
     .where('monthly_rate', '>', 0)
     .whereNull('service_paused_at')
     .whereNull('deleted_at');
+}
+
+/**
+ * customer -> the day this ET month's dues are charged: the stored billing day, unless the customer
+ * changed it this month (billingDayThisMonth). GATE_BILLING_MONTHLY_CATCHUP off, or a failed read:
+ * the stored day for everyone, so it never stops the run.
+ */
+async function readDuesDays(dbh, now = new Date()) {
+  const changes = billingMonthlyCatchupLive() ? await readBillingDayChanges(dbh, now) : new Map();
+  return ({ id, billing_day: storedDay }) => (changes.has(String(id)) ? billingDayThisMonth(changes.get(String(id))) : storedDay);
+}
+
+async function readBillingDayChanges(dbh, now) {
+  const byCustomer = new Map();
+  try {
+    const rows = await dbh('autopay_log')
+      .where({ event_type: 'billing_day_changed' })
+      .where('created_at', '>=', startOfETMonth(now))
+      .orderBy('created_at', 'asc')
+      .select('customer_id', 'details', 'created_at');
+    for (const row of rows) {
+      const { previous, next } = typeof row.details === 'string' ? JSON.parse(row.details) : row.details;
+      const id = String(row.customer_id);
+      const change = { on: etParts(new Date(row.created_at)).day, previous: Number(previous) || 1, next: Number(next) };
+      byCustomer.set(id, [...(byCustomer.get(id) || []), change]);
+    }
+    return byCustomer;
+  } catch (err) {
+    logger.error(`[monthly-dues] billing day changes could not be read (${err.message}); using each customer's stored day`);
+    return new Map();
+  }
 }
 
 // GUARD 1 + GUARD 2. Returns { event, details? } (the autopay_log event the
@@ -137,6 +171,7 @@ async function monthlyDuesVerdict(dbh, customerId, { overrides = {}, now = new D
 module.exports = {
   DUES_COHORT_COLUMNS,
   applyDuesCohort,
+  readDuesDays,
   autopayGuard,
   laneGuard,
   prepayGuard,
