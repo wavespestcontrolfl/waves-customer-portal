@@ -40,7 +40,7 @@ function Bring({ card, layer }) {
     {spread.length > 0 && <RowCard title={home ? "Spread" : "Spread, if due"}>
       {spread.map((product) => <Item key={product.key} url={product.picture} name={product.name} value={pounds(product)} />)}
       {spread.some(({ kind }) => kind === "beds") && <Item url={pictures.handSpreader} name="Hand spreader" onOpen={opens("handSpreader", "Hand spreader")} />}
-      <Item name="1 lb scoop" />
+      <Item url={pictures.scoop} name="1 lb scoop" note="Choice 32 oz, not bought yet" />
     </RowCard>}
     <RowCard title="Spray">
       <Item url={pictures.bg} name="B&G" onOpen={opens("bg", "B&G")} />
