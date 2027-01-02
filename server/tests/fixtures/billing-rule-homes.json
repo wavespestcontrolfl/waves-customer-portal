@@ -172,7 +172,6 @@
     "services/sms-operational-actions.js": 2,
     "services/sms-scheduling-funnel.js": 1,
     "services/sms-shadow-drafter.js": 6,
-    "services/stale-visit-sweep.js": 1,
     "services/stops-ahead.js": 1,
     "services/street-level-hold.js": 1,
     "services/tax-ledger-rules.js": 1,
