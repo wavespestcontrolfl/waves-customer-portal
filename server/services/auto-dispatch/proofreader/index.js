@@ -2,8 +2,9 @@
  * MOVE PROOFREADER (owner 2026-10-09, "proofreader yes"): one model reads the
  * customer record before an automatic move and answers allow / hold / unknown.
  *
- * Two callers: the nightly run, behind GATE_AUTO_DISPATCH_PROOFREADER
- * (nightly.js), and the replay over past moves
+ * Three callers: the 4:10 run (nightly.js) and the 4:40 re-plan
+ * (day-replan/move-check.js), both behind GATE_AUTO_DISPATCH_PROOFREADER, and
+ * the replay over past moves
  * (server/scripts/auto-dispatch-proofreader-replay.js).
  *
  * The code is the judge of the model's answer:
